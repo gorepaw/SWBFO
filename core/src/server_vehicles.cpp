@@ -79,6 +79,64 @@ net::VehicleState GameServer::describe(const Vehicle& v) const {
     return s;
 }
 
+void GameServer::vehicle_blockers(Vec3 at, std::vector<MoveBlocker>& out, double margin) const {
+    out.clear();
+    if (vehicles_.empty() || !vehicles_block(at)) return;
+    const auto classes = vehicle_classes();
+    for (const Vehicle& v : vehicles_) {
+        // (As the client has them: VehicleState's alive, flag_grounded, and
+        // a driven one's place as update_vehicles last took it from its
+        // driver, a tick behind them, as a snapshot has it.)
+        if (v.dead_for >= 0 || v.cls < 0 || size_t(v.cls) >= classes.size()) continue;
+        add_vehicle_blockers(classes[size_t(v.cls)], v.state.position, v.state.yaw, v.state.velocity, v.state.grounded,
+                             at, out, margin);
+    }
+}
+
+bool GameServer::vehicles_block(Vec3 at) const {
+    // (The circles as the client has them: the towns from the same hub
+    // files, the cities as sent, the battle's area as its snapshot's.)
+    std::optional<GroundCircle> battle;
+    if (city_battle_ && city_battle_->state().phase != CityPhase::ended) {
+        battle = GroundCircle{city_battle_->state().center, double(city_battle_->state().area_radius)};
+    }
+    std::vector<GroundCircle> towns;
+    towns.reserve(towns_.size() + city_marks_.size());
+    for (const TownArea& town : towns_) towns.push_back({town.center, town.radius});
+    for (const net::CityMark& city : city_marks_) towns.push_back({city.center, double(city.radius)});
+    return vehicles_block_at(at, towns, battle ? &*battle : nullptr);
+}
+
+void GameServer::shove_from_vehicles() {
+    // Those on the move (driven, or coasting): a still one is met by those
+    // walking into it (simulate_move), and one that came down on a body
+    // lets it walk out.
+    const auto classes = vehicle_classes();
+    std::vector<const Vehicle*> moving;
+    for (const Vehicle& v : vehicles_) {
+        if (v.dead_for >= 0 || v.cls < 0 || size_t(v.cls) >= classes.size()) continue;
+        if (std::hypot(v.state.velocity.x, v.state.velocity.z) > 0.3) moving.push_back(&v);
+    }
+    if (moving.empty()) return;
+    std::vector<MoveBlocker> near;
+    for (Client& client : clients_) {
+        // (Players alone, as vehicle_blockers: bots walk through them.)
+        if (client.bot || client.bot_ticketed || client.life != Life::alive || client.state.vehicle >= 0) continue;
+        MoveState& s = client.state;
+        if (!vehicles_block(s.position)) continue;
+        const MoveParams& body = client.stats.move;
+        near.clear();
+        for (const Vehicle* v : moving) {
+            add_vehicle_blockers(classes[size_t(v->cls)], v->state.position, v->state.yaw, v->state.velocity,
+                                 v->state.grounded, s.position, near, body.radius + 1.0);
+        }
+        if (near.empty()) continue;
+        const Vec3 to = shove_out_of_blockers(world_, s.position, near, body, client.locked_structures);
+        s.position.x = to.x;
+        s.position.z = to.z;
+    }
+}
+
 GameServer::Vehicle* GameServer::vehicle_of(uint32_t driver) {
     for (Vehicle& v : vehicles_) {
         if (v.driver == driver && v.dead_for < 0) return &v;
@@ -742,9 +800,10 @@ void GameServer::use_vehicle(Client& client) {
         if (seat < 0 || (aboard && !ours)) continue;
         const double reach = cls.kind == VehicleKind::flyer ? enter_reach + 1.5 : enter_reach;
         // (A flyer landed on a slope: its box tilted as it lies.)
-        const bool lying = cls.kind == VehicleKind::flyer && v.state.grounded;
+        // (And as it stands then: the droid starfighter on its folded wings, admin report 375.)
+        const bool lying = landed_box(cls, v.state);
         const double d = distance_to_vehicle(chest, v.state.position, v.state.yaw, cls, lying ? v.state.pitch : 0.0,
-                                             lying ? v.state.roll : 0.0);
+                                             lying ? v.state.roll : 0.0, lying);
         if (d <= reach && d < best_distance) {
             best_distance = d;
             best = &v;

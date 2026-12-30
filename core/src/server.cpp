@@ -2808,12 +2808,24 @@ void GameServer::step() {
             // Doors shut to them are walls to them (docs/HOUSING.md, Locked doors).
             refresh_locks(client);
             client.stats.move.locked_structures = client.locked_structures;
+            // Landed ships are solid to players on foot, as their clients
+            // predict (the owner, 2026-12-30: "yes, landed ships should block
+            // players"), and ground vehicles; outside towns, and not to bots
+            // (the owner, 2026-12-30: "Outside towns only", "All walk
+            // through": vehicles_block). (A bot's client knows it's one: its
+            // EntityState's bot.)
+            std::vector<MoveBlocker> blockers;
+            if (!client.bot && !client.bot_ticketed && client.state.vehicle < 0) {
+                vehicle_blockers(client.state.position, blockers);
+            }
+            client.stats.move.blockers = blockers;
             client.pushing = input.forward != 0 || input.right != 0;  // (update_unstuck)
             const std::optional<double> falling = fall_watch(client);  // (fall_damage.h)
             const auto shot = simulate_character(client.state, input, client.life == Life::alive, world_,
                                                  loadout_of(client), client.stats, dt, vehicle_classes(), field,
                                                  &client.body);
             client.stats.move.locked_structures = {};
+            client.stats.move.blockers = {};
             if (falling) land(client, *falling, dt);
             stepped = true;
             update_targeting(client, input, dt);
@@ -3036,6 +3048,7 @@ void GameServer::step() {
     rescue_fallen(1 / config_.tick_rate);
     update_unstuck(1 / config_.tick_rate);  // (wedged in the world: admin report 282)
     update_vehicles(1 / config_.tick_rate);
+    shove_from_vehicles();  // (players on foot a vehicle on the move came into: aside of it)
     update_tow_cables(1 / config_.tick_rate);  // Stage 11
     advance_bolts();
     if (conquest_) {
@@ -4711,9 +4724,11 @@ void GameServer::advance_bolts() {
                                             ? pose_at(v.history, driver->state, double(tick_) - bolt.rewind)
                                             : pose_at({}, v.state, 0);
                 const bool tilts = cls.kind == VehicleKind::flyer;
+                // (A landed flyer's box as it stands: admin report 375.)
+                const bool landed = landed_box(cls, driver != nullptr ? driver->state : v.state);
                 const auto hits = [&](Vec3 end) {
                     return segment_hits_vehicle(from, end, seen.position, seen.yaw, cls, tilts ? seen.pitch : 0.0,
-                                                tilts ? seen.roll : 0.0);
+                                                tilts ? seen.roll : 0.0, landed);
                 };
                 std::optional<double> t;
                 if (behind_hull) {
@@ -5353,7 +5368,9 @@ void GameServer::explode(const Blast& blast, std::vector<Blast>& blasts) {
                                     v.driver != bolt.owner)) {
                 continue;
             }
-            const double distance = distance_to_vehicle(blast.at, v.state.position, v.state.yaw, classes[size_t(v.cls)]);
+            const VehicleClass& cls = classes[size_t(v.cls)];
+            const double distance = distance_to_vehicle(blast.at, v.state.position, v.state.yaw, cls, 0, 0,
+                                                        landed_box(cls, v.state));  // (as it stands: admin report 375)
             const double full = def.explosion_damage * (blast.droid || blast.destructible >= 0 || blast.vehicle >= 0
                                                             ? 1.0
                                                             : def.explosion_vehicle_factor);

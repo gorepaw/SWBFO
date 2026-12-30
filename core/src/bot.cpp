@@ -2098,8 +2098,13 @@ void Bot::update(GameClient& client, const World& world, double now) {
             if (v.id != vehicle_) continue;
             destination = v.position;
             const auto classes = client.vehicle_classes();
+            // (A landed ship's reach from its box as it stands, as the
+            // server's use_vehicle measures it.)
+            const bool landed = v.vehicle < classes.size() && classes[v.vehicle].kind == VehicleKind::flyer &&
+                                (v.flags & net::VehicleState::flag_grounded) != 0;
             if (v.vehicle < classes.size() &&
-                distance_to_vehicle(me.position + Vec3{0, 1.0, 0}, v.position, v.yaw, classes[v.vehicle]) < 2.0 &&
+                distance_to_vehicle(me.position + Vec3{0, 1.0, 0}, v.position, v.yaw, classes[v.vehicle], 0, 0,
+                                    landed) < 2.0 &&
                 now >= next_use_) {
                 use_until_ = now + 0.1;  // a press: held a moment, then let go
                 next_use_ = now + 0.5;

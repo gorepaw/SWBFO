@@ -221,7 +221,7 @@ double GameServer::fire_repair(Client& shooter, const Shot& shot, const WeaponDe
         // the old 2.5 m about its middle), else near its middle.
         std::optional<double> d;
         if (const auto t = segment_hits_vehicle(shot.origin, shot.origin + aim * reach, v.state.position, v.state.yaw, cls,
-                                                v.state.pitch, v.state.roll)) {
+                                                v.state.pitch, v.state.roll, landed_box(cls, v.state))) {
             d = *t * reach;
         } else {
             d = ahead(v.state.position + Vec3{0, 1.0, 0}, 2.5);

@@ -738,6 +738,84 @@ void test_tilted_box() {
               .has_value());
 }
 
+// A flyer landed takes its landed pose's box (LandedBounds; admin report
+// 375): the droid starfighter stands on its folded wings, its body 5-8 m up,
+// and its flying box lay flat on the sand between its legs, where shots at
+// whoever stood there stopped on nothing and shots at its body passed
+// through it. Landed: shots hit what's drawn, its landed height is its feet's,
+// its pilot gets out clear of its legs, its landing points are its feet's;
+// flying (or a class without one), its Bounds as before. A class built on it
+// with a model of its own doesn't take its landed box; a veteran does.
+std::filesystem::path repo_root();  // (below)
+
+void test_landed_box() {
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_landed_box_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    // (The droid starfighter's export: Bounds its flying pose's, LandedBounds
+    // its takeoff clip's first frame's.)
+    std::ofstream(dir / "test_vulture.ini")
+        << "[vehicle]\nName = test_vulture\nKind = flyer\nModel = base.gltf\n"
+           "Bounds = -3.042 -1.056 -3.039 3.042 1.539 7.057\nLandedBounds = -4.610 -1.500 -2.290 4.070 8.420 4.040\n";
+    std::ofstream(dir / "test_vulture_vet.ini") << "[vehicle]\nName = test_vulture_vet\nBase = test_vulture\n";
+    std::ofstream(dir / "test_vulture_own.ini")
+        << "[vehicle]\nName = test_vulture_own\nBase = test_vulture\nModel = own.gltf\nBounds = -2 -1 -3 2 1 3\n";
+    const VehicleClass v = load_vehicle_class(dir / "test_vulture.ini");
+    CHECK(v.has_landed_box && near(v.landed_max.y, 8.42, 1e-6) && near(v.bounds_max.y, 1.539, 1e-6));
+    CHECK(near(v.landed_height, 1.5, 1e-6));  // (its feet's, not its flying belly's 1.056)
+    CHECK(near(v.box(false).second.z, 7.057, 1e-6) && near(v.box(true).second.z, 4.04, 1e-6));
+    MoveState state;
+    state.position = {0, v.landed_height, 0};  // (yaw 0: its nose toward -z, its left toward -x)
+    state.vehicle = 0;
+    state.grounded = true;
+    CHECK(landed_box(v, state));
+    MoveState flying = state;
+    flying.grounded = false;
+    CHECK(!landed_box(v, flying) && !landed_box(bike(), state));
+    // Across its body, 6 m up: hit landed, not flying.
+    const Vec3 body{0, v.landed_height + 6, -1};
+    const auto across = [&](Vec3 at, bool landed) {
+        return segment_hits_vehicle(at + Vec3{-10, 0, 0}, at + Vec3{10, 0, 0}, state.position, state.yaw, v, 0, 0,
+                                    landed)
+            .has_value();
+    };
+    CHECK(across(body, true) && !across(body, false));
+    // At a body's chest 6 m ahead of its middle (past its legs, inside its
+    // flying box): nothing there landed.
+    const Vec3 ahead{0, v.landed_height, -6};
+    CHECK(!across(ahead, true) && across(ahead, false));
+    CHECK(near(distance_to_vehicle(ahead, state.position, state.yaw, v, 0, 0, true), 6 - 4.04, 1e-6));
+    CHECK(near(distance_to_vehicle(ahead, state.position, state.yaw, v), 0, 1e-9));
+    // Its landing points: its feet's.
+    const std::array<Vec3, 5> feet = landed_contacts(v);
+    CHECK(near(feet[0].z, 4.04, 1e-6) && near(feet[1].z, -2.29, 1e-6) && near(feet[2].x, 4.07, 1e-6) &&
+          near(feet[0].y, -1.5, 1e-6));
+    // Out on its left, clear of its folded wings (4.07 m out), not among them.
+    Heightfield flat{101, 1.0, -50, -50, std::vector<float>(101 * 101, 0.0f)};
+    const World world(flat);
+    const Vec3 out = vehicle_exit(world, state, v, MoveParams{});
+    CHECK(near(out.x, -(4.07 + 0.8), 1e-3) && near(out.z, 0, 1e-3) && near(out.y, 0, 1e-3));
+    // A veteran on it keeps it; a class with its own model and box doesn't.
+    const VehicleClass vet = load_vehicle_class(dir / "test_vulture_vet.ini");
+    CHECK(vet.has_landed_box && near(vet.landed_max.y, 8.42, 1e-6) && near(vet.landed_height, 1.5, 1e-6));
+    const VehicleClass own = load_vehicle_class(dir / "test_vulture_own.ini");
+    CHECK(!own.has_landed_box && near(own.landed_height, 1.0, 1e-6) && near(own.box(true).second.z, 3, 1e-6));
+    std::filesystem::remove_all(dir);
+    // The droid starfighter's own export (bf2tool export-vehicle 16 on): its
+    // landed box stands tall, its feet under its flying belly.
+    const auto exported =
+        repo_root() / "game" / "imported_assets" / "vehicles" / "cis_fly_droidfighter_sc" / "cis_fly_droidfighter_sc.ini";
+    if (std::filesystem::exists(exported)) {
+        const VehicleClass vulture = load_vehicle_class(exported);
+        if (vulture.has_landed_box) {
+            CHECK(vulture.landed_max.y > 6 && vulture.landed_min.y < vulture.bounds_min.y - 0.2);
+            CHECK(vulture.landed_max.z < vulture.bounds_max.z - 2);
+        } else {
+            std::printf("landed box: the droid starfighter's export has no LandedBounds (before export-vehicle 16)\n");
+        }
+    }
+}
+
 // A damage region round a bike: on foot it hurts; in the bike, the rider
 // loses nothing to it. One that names no vehicle rate (Polis Massa's
 // vacuum) leaves the bike be too; one that does (Mustafar's lava) burns
@@ -3057,6 +3135,495 @@ void test_world_vehicle_keeps_the_stack() {
     CHECK(qty() == left);
 }
 
+// Landed ships are solid to players on foot (the owner, 2026-12-30: "yes,
+// landed ships should block players", following admin report 375), in the
+// shape that's drawn: a ship standing high on legs (the droid starfighter's
+// body 5 m up on its folded wings) stops a body at its legs and lets it walk
+// under its belly between them. One landed on a body, or summoned onto it,
+// never shuts it in: it walks out, and is stopped coming back. Its pilot gets
+// out clear of it. A low part is stepped onto and stood on.
+void test_landed_solids() {
+    // Its landed pose: a body 5-8 m up over 6 x 6 m on two legs (plates
+    // from the ground up to it, 2 m long, at x = -2.75 and 2.75).
+    std::vector<std::array<Vec3, 3>> drawn;
+    const auto quad = [&](Vec3 a, Vec3 b, Vec3 c, Vec3 d) {
+        drawn.push_back({a, b, c});
+        drawn.push_back({a, c, d});
+    };
+    quad({-3, 5, -3}, {3, 5, -3}, {3, 5, 3}, {-3, 5, 3});
+    quad({-3, 8, -3}, {3, 8, -3}, {3, 8, 3}, {-3, 8, 3});
+    for (const double x : {-2.75, 2.75}) quad({x, 0, -1}, {x, 0, 1}, {x, 5, 1}, {x, 5, -1});
+    const auto solids = landed_solids_of(drawn);
+    // Its legs only, each from the ground to its body; nothing over its middle.
+    CHECK(solids.size() == 2);
+    for (const auto& [lo, hi] : solids) {
+        CHECK(lo.y < 0.1 && hi.y > 7.9 && lo.z <= -1 && hi.z >= 1 && hi.x - lo.x <= 0.6);
+        CHECK(!(lo.x < 0 && hi.x > 0));
+    }
+    VehicleClass ship;
+    ship.name = "test_lander";
+    ship.kind = VehicleKind::flyer;
+    ship.bounds_min = {-3, 3, -3}, ship.bounds_max = {3, 6, 3};
+    ship.landed_min = {-3, 0, -3}, ship.landed_max = {3, 8, 3}, ship.has_landed_box = true;
+    ship.landed_height = 0;
+    ship.landed_solids = solids;
+    Heightfield flat{101, 1.0, -50, -50, std::vector<float>(101 * 101, 0.0f)};
+    const World world(flat);
+    // At the origin, yaw 0 (its model turned half round: its legs at world
+    // x -3..-2.5 and 2.5..3).
+    std::vector<MoveBlocker> blockers;
+    add_landed_blockers(ship, {0, 0, 0}, 0, {40, 0, 0}, blockers);
+    CHECK(blockers.empty());  // (far off: none)
+    add_landed_blockers(ship, {0, 0, 0}, 0, {-5, 0, 0}, blockers);
+    CHECK(blockers.size() == 2);
+    MoveParams params;
+    params.blockers = blockers;
+    const auto walk = [&](MoveState s, float yaw, double seconds) {
+        MoveInput in;
+        in.forward = 127;
+        in.yaw = yaw;
+        for (double t = 0; t < seconds; t += dt) s = simulate_move(s, in, world, params, dt);
+        return s;
+    };
+    const float east = float(-std::numbers::pi / 2), west = float(std::numbers::pi / 2);
+    const float south = float(std::numbers::pi);  // (toward +z)
+    MoveState body;
+    body.position = {-8, 0, 0};
+    // Into its leg: stopped against it, a body's radius off.
+    MoveState stopped = walk(body, east, 2);
+    CHECK(near(stopped.position.x, -3 - params.radius, 1e-6) && near(stopped.position.z, 0, 1e-3));
+    // Under its belly between its legs: through.
+    body.position = {0, 0, -8};
+    MoveState under = walk(body, south, 2.5);
+    CHECK(under.position.z > 8 && near(under.position.x, 0, 1e-3) && near(under.position.y, 0, 1e-9));
+    // As one box (no LandedSolid), its belly would have stopped it.
+    VehicleClass boxed = ship;
+    boxed.landed_solids.clear();
+    std::vector<MoveBlocker> whole;
+    add_landed_blockers(boxed, {0, 0, 0}, 0, {0, 0, -5}, whole);
+    CHECK(whole.size() == 1);
+    params.blockers = whole;
+    CHECK(walk(body, south, 2.5).position.z < -3);
+    params.blockers = blockers;
+    // Landed on a body (its middle in its leg): it walks out, then is stopped coming back.
+    body.position = {-2.75, 0, 0};
+    MoveState out = walk(body, west, 1);
+    CHECK(out.position.x < -4);
+    CHECK(near(walk(out, east, 2).position.x, -3 - params.radius, 1e-6));
+    // Landed right beside it (its middle out, its body in): pushed clear.
+    body.position = {-3.1, 0, 0};
+    CHECK(near(walk(body, east, dt / 2).position.x, -3 - params.radius, 1e-6));
+    // Its pilot gets out clear of its legs (and of its whole landed box).
+    MoveState parked;
+    parked.position = {0, 0, 0};
+    parked.vehicle = 0;
+    parked.grounded = true;
+    const Vec3 exit = vehicle_exit(world, parked, ship, MoveParams{});
+    for (const MoveBlocker& b : blockers) {
+        const double dx = exit.x - b.x, dz = exit.z - b.z;
+        const double lx = dx * b.cos_yaw - dz * b.sin_yaw, lz = dx * b.sin_yaw + dz * b.cos_yaw;
+        CHECK(std::abs(lx) >= b.half_x + params.radius || std::abs(lz) >= b.half_z + params.radius);
+    }
+    // A part a step high (a wing 0.4 m up) is stepped onto and stood on.
+    MoveBlocker wing;
+    wing.x = 10, wing.z = 0, wing.half_x = 1, wing.half_z = 1, wing.bottom = 0, wing.top = 0.4;
+    params.blockers = std::span(&wing, 1);
+    body.position = {7, 0, 0};
+    MoveState on = walk(body, east, 3.0 / 7);
+    CHECK(on.position.x > 9.2 && on.position.x < 10.8 && near(on.position.y, 0.4, 1e-9) && on.grounded);
+    // A class file's LandedSolid lines, kept by a veteran on it and not by a
+    // class with a model of its own.
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_landed_solids_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    std::ofstream(dir / "test_lander.ini")
+        << "[vehicle]\nName = test_lander\nKind = flyer\nModel = base.gltf\nBounds = -3 3 -3 3 6 3\n"
+           "LandedBounds = -3 0 -3 3 8 3\nLandedSolid = -3 0 -1 -2.5 8 1.5\nLandedSolid = 2.5 0 -1 3 8 1.5\n";
+    std::ofstream(dir / "test_lander_vet.ini") << "[vehicle]\nName = test_lander_vet\nBase = test_lander\n";
+    std::ofstream(dir / "test_lander_own.ini")
+        << "[vehicle]\nName = test_lander_own\nBase = test_lander\nModel = own.gltf\nBounds = -2 0 -3 2 2 3\n";
+    const VehicleClass read = load_vehicle_class(dir / "test_lander.ini");
+    CHECK(read.landed_solids.size() == 2 && near(read.landed_solids[1].first.x, 2.5, 1e-9) &&
+          near(read.landed_solids[1].second.y, 8, 1e-9));
+    CHECK(load_vehicle_class(dir / "test_lander_vet.ini").landed_solids.size() == 2);
+    CHECK(load_vehicle_class(dir / "test_lander_own.ini").landed_solids.empty());
+    std::filesystem::remove_all(dir);
+    // The droid starfighter's own export (bf2tool export-vehicle 16 on): its
+    // belly open to walk under, its legs solid.
+    const auto exported =
+        repo_root() / "game" / "imported_assets" / "vehicles" / "cis_fly_droidfighter_sc" / "cis_fly_droidfighter_sc.ini";
+    if (std::filesystem::exists(exported)) {
+        const VehicleClass vulture = load_vehicle_class(exported);
+        if (!vulture.landed_solids.empty()) {
+            const double feet = vulture.box(true).first.y;
+            CHECK(std::any_of(vulture.landed_solids.begin(), vulture.landed_solids.end(),
+                              [&](const auto& s) { return s.first.y < feet + 0.5; }));
+            // (Under its middle: nothing lower than a head over its feet.)
+            for (const auto& [lo, hi] : vulture.landed_solids) {
+                if (lo.x < 0 && hi.x > 0 && lo.z < 0 && hi.z > 0) CHECK(lo.y > feet + 1.8);
+            }
+        } else {
+            std::printf("landed solids: the droid starfighter's export has no LandedSolid (before export-vehicle 16)\n");
+        }
+    }
+}
+
+// Ground vehicles are solid to players on foot too, in the shape that's drawn
+// (the owner, 2026-12-30: "lets handle speedersm tanks walkers bots and
+// creatures then", following admin report 375): a tank stops a body at its
+// side, a walker at its legs, and a body walks under an AT-AT's belly between
+// them. A class file's Solid lines are read (a hover vehicle or walker
+// without any is its Bounds whole, a turret without any isn't solid), and a
+// class with a model of its own drops its base's. A vehicle's pieces carry
+// its speed. Who rides one is never on foot: its driver gets out clear of it,
+// and walking back to it is stopped within reach to get in. A flyer in the
+// air is solid to no one. (Where: test_vehicles_outside_towns.)
+void test_ground_vehicle_solids() {
+    Heightfield flat{101, 1.0, -50, -50, std::vector<float>(101 * 101, 0.0f)};
+    const World world(flat);
+    MoveParams params;
+    const auto walk = [&](MoveState s, float yaw, double seconds) {
+        MoveInput in;
+        in.forward = 127;
+        in.yaw = yaw;
+        for (double t = 0; t < seconds; t += dt) s = simulate_move(s, in, world, params, dt);
+        return s;
+    };
+    const float east = float(-std::numbers::pi / 2), south = float(std::numbers::pi);  // (+x, +z)
+    // A hover tank riding 0.5 m up, no Solid lines: its Bounds whole.
+    VehicleClass tank;
+    tank.name = "test_tank";
+    tank.kind = VehicleKind::hover;
+    tank.altitude = 0.5;
+    tank.bounds_min = {-2.5, 0, -4.4};
+    tank.bounds_max = {2.5, 2.4, 2.5};
+    std::vector<MoveBlocker> blockers;
+    add_vehicle_blockers(tank, {0, 0.5, 0}, 0, {}, true, {40, 0, 0}, blockers);
+    CHECK(blockers.empty());  // (far off: none)
+    add_vehicle_blockers(tank, {0, 0.5, 0}, 0, {1, 0, -2}, true, {-8, 0, 0}, blockers);
+    CHECK(blockers.size() == 1 && near(blockers[0].vx, 1, 1e-9) &&
+          near(blockers[0].vz, -2, 1e-9) && near(blockers[0].bottom, 0.5, 1e-9) && near(blockers[0].top, 2.9, 1e-9));
+    params.blockers = blockers;
+    MoveState body;
+    body.position = {-8, 0, 0};
+    // Into its side: stopped a body's radius off it.
+    CHECK(near(walk(body, east, 2).position.x, -2.5 - params.radius, 1e-6));
+    // A turret with no Solid lines isn't solid; with them, it is.
+    VehicleClass gun = tank;
+    gun.kind = VehicleKind::turret;
+    std::vector<MoveBlocker> none;
+    add_vehicle_blockers(gun, {0, 0, 0}, 0, {}, true, {-3, 0, 0}, none);
+    CHECK(none.empty());
+    gun.solids = {{Vec3{-1, 0, -1}, Vec3{1, 2, 1}}};
+    add_vehicle_blockers(gun, {0, 0, 0}, 0, {}, true, {-3, 0, 0}, none);
+    CHECK(none.size() == 1 && near(none[0].half_x, 1, 1e-9));
+    // A walker: two legs (Solid lines) 12 m tall at its sides, its body over
+    // them from 10 m up (no column of it starts low enough to walk into, so
+    // the export writes none of it).
+    VehicleClass walker;
+    walker.name = "test_atat";
+    walker.kind = VehicleKind::walker;
+    walker.bounds_min = {-4.35, 0, -8.3};
+    walker.bounds_max = {4.35, 20, 15};
+    walker.solids = {{Vec3{-4, 0, -1}, Vec3{-3, 12, 1}}, {Vec3{3, 0, -1}, Vec3{4, 12, 1}}};
+    std::vector<MoveBlocker> legs;
+    add_vehicle_blockers(walker, {0, 0, 0}, 0, {}, true, {-10, 0, 0}, legs);
+    CHECK(legs.size() == 2);
+    params.blockers = legs;
+    // Into a leg (yaw 0: its model turned half round, a leg at world x -4..-3).
+    body.position = {-10, 0, 0};
+    CHECK(near(walk(body, east, 2).position.x, -4 - params.radius, 1e-6));
+    // Under its belly, between its legs: through (from outside its Bounds,
+    // world z -15..8.3).
+    body.position = {0, 0, -20};
+    const MoveState under = walk(body, south, 5);
+    CHECK(under.position.z > 10 && near(under.position.x, 0, 1e-3));
+    // As one box (no Solid lines), its Bounds would have stopped it.
+    VehicleClass boxed = walker;
+    boxed.solids.clear();
+    std::vector<MoveBlocker> whole;
+    add_vehicle_blockers(boxed, {0, 0, 0}, 0, {}, true, {0, 0, -16}, whole);
+    params.blockers = whole;
+    CHECK(whole.size() == 1 && walk(body, south, 3.5).position.z < -15);
+    // Its rider out: clear of every piece, and walking back to it stopped
+    // within the bot's reach to get in (2 m from its box at the chest).
+    params.blockers = blockers;
+    MoveState driven;
+    driven.position = {0, 0.5, 0};
+    driven.vehicle = 0;
+    const Vec3 out = vehicle_exit(world, driven, tank, MoveParams{});
+    for (const MoveBlocker& b : blockers) {
+        const double dx = out.x - b.x, dz = out.z - b.z;
+        const double lx = dx * b.cos_yaw - dz * b.sin_yaw, lz = dx * b.sin_yaw + dz * b.cos_yaw;
+        CHECK(std::abs(lx) >= b.half_x + params.radius || std::abs(lz) >= b.half_z + params.radius);
+    }
+    MoveState got_out;
+    got_out.position = out;
+    const float back = float(std::atan2(out.x, out.z));  // (toward the tank's middle)
+    const MoveState at_it = walk(got_out, back, 2);
+    CHECK(distance_to_vehicle(at_it.position + Vec3{0, 1.0, 0}, driven.position, 0, tank) < 2.0);
+    // A flyer is solid only landed: in the air, none.
+    VehicleClass ship;
+    ship.kind = VehicleKind::flyer;
+    ship.bounds_min = {-3, 0, -3};
+    ship.bounds_max = {3, 2.5, 6};
+    ship.landed_height = 0;
+    std::vector<MoveBlocker> landed, flying;
+    add_vehicle_blockers(ship, {0, 0, 0}, 0, {}, true, {0, 0, -8}, landed, 10);
+    add_vehicle_blockers(ship, {0, 0, 0}, 0, {}, false, {0, 0, -8}, flying, 10);
+    CHECK(landed.size() == 1 && flying.empty());
+    // Class files: Solid read; kept by a class on it, dropped by one with its own model.
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_ground_solids_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    std::ofstream(dir / "test_atat.ini")
+        << "[vehicle]\nName = test_atat\nKind = walker\nModel = base.gltf\nBounds = -4.35 0 -8.3 4.35 20 15\n"
+           "Solid = -4 0 -1 -3 12 1\nSolid = 3 0 -1 4 12 1\n";
+    std::ofstream(dir / "test_atat_vet.ini") << "[vehicle]\nName = test_atat_vet\nBase = test_atat\n";
+    std::ofstream(dir / "test_atat_own.ini")
+        << "[vehicle]\nName = test_atat_own\nBase = test_atat\nModel = own.gltf\nBounds = -2 0 -3 2 2 3\n";
+    const VehicleClass read = load_vehicle_class(dir / "test_atat.ini");
+    CHECK(read.solids.size() == 2 && read.landed_solids.empty() && near(read.solids[1].first.x, 3, 1e-9) &&
+          near(read.solids[1].second.y, 12, 1e-9));
+    CHECK(load_vehicle_class(dir / "test_atat_vet.ini").solids.size() == 2);
+    CHECK(load_vehicle_class(dir / "test_atat_own.ini").solids.empty());
+    std::filesystem::remove_all(dir);
+    // The AT-AT's own export (bf2tool export-vehicle 16 on): its legs reach
+    // the ground, and nothing over its middle line is low enough to walk into.
+    const auto exported = repo_root() / "game" / "imported_assets" / "vehicles" / "imp_walk_atat" / "imp_walk_atat.ini";
+    if (std::filesystem::exists(exported)) {
+        const VehicleClass atat = load_vehicle_class(exported);
+        if (!atat.solids.empty()) {
+            CHECK(std::any_of(atat.solids.begin(), atat.solids.end(), [](const auto& s) { return s.first.y < 0.5; }));
+            for (const auto& [lo, hi] : atat.solids) {
+                if (lo.x < 0 && hi.x > 0) CHECK(lo.y > 1.8);
+            }
+        } else {
+            std::printf("ground solids: the AT-AT's export has no Solid (before export-vehicle 16)\n");
+        }
+    }
+}
+
+// A vehicle driven into a player on foot puts them aside of it (the owner,
+// 2026-12-30; outside towns, as its blockers: test_vehicles_outside_towns):
+// a speeder coming at a body standing in its way puts it out the
+// side it stood on, never ahead of it, and never into a wall: with a wall on
+// that side, out behind it. Standing still, a vehicle puts a body out its
+// nearest side. One standing on a vehicle's top, or under a belly, isn't
+// moved. Nothing hurts them.
+void test_vehicle_shove() {
+    Heightfield flat{101, 1.0, -50, -50, std::vector<float>(101 * 101, 0.0f)};
+    const MoveParams body;
+    // A speeder (yaw 0: going -z) at 25 m/s, its middle at the origin.
+    const VehicleClass speeder = bike();
+    std::vector<MoveBlocker> blockers;
+    add_vehicle_blockers(speeder, {0, speeder.altitude, 0}, 0, {0, 0, -25}, true, {0, 0, 0}, blockers);
+    CHECK(blockers.size() == 1);
+    {
+        const World world(flat);
+        // In its way, a little to its +x: out on +x, its side, a radius clear.
+        const Vec3 out = shove_out_of_blockers(world, {0.2, 0, 0}, blockers, body);
+        CHECK(near(out.x, 0.5 + body.radius + 0.05, 1e-6) && near(out.z, 0, 1e-9));
+        // Already clear of it: not moved.
+        const Vec3 clear = shove_out_of_blockers(world, {2, 0, 0}, blockers, body);
+        CHECK(near(clear.x, 2, 1e-9) && near(clear.z, 0, 1e-9));
+    }
+    {
+        // A wall on that side, 0.6 m off its middle: never into it. Out behind
+        // it (+z, the way it came from), not ahead.
+        MapCollision wall;
+        add_box(wall, {0.6, -1, -10}, {3, 4, 10});
+        World world(flat);
+        world.add_map_collision(wall);
+        const Vec3 out = shove_out_of_blockers(world, {0.2, 0, 0}, blockers, body);
+        CHECK(out.x < 0.6 - body.radius + 1e-6);
+        CHECK(near(out.z, 1.5 + body.radius + 0.05, 1e-6) && near(out.x, 0.2, 1e-9));
+        // Walled in both sides and behind (an alley's end): left where it is
+        // (it walks out: simulate_move), never through a wall.
+        MapCollision shut;
+        add_box(shut, {0.6, -1, -10}, {3, 4, 10});
+        add_box(shut, {-3, -1, -10}, {-0.6, 4, 10});
+        add_box(shut, {-3, -1, 1.0}, {3, 4, 4});
+        World boxed(flat);
+        boxed.add_map_collision(shut);
+        const Vec3 stays = shove_out_of_blockers(boxed, {0.2, 0, 0}, blockers, body);
+        CHECK(near(stays.x, 0.2, 1e-9) && near(stays.z, 0, 1e-9));
+    }
+    const World world(flat);
+    // Standing still (a tank parked on it, its middle 1 m into the tank's
+    // -x side from its edge at x = -2.5): out its nearest side.
+    VehicleClass tank;
+    tank.kind = VehicleKind::hover;
+    tank.bounds_min = {-2.5, 0, -4};
+    tank.bounds_max = {2.5, 2.4, 4};
+    std::vector<MoveBlocker> parked;
+    add_vehicle_blockers(tank, {0, 0.5, 0}, 0, {}, true, {-1.5, 0, 0}, parked);
+    const Vec3 out = shove_out_of_blockers(world, {-1.5, 0, 0}, parked, body);
+    CHECK(near(out.x, -2.5 - body.radius - 0.05, 1e-6) && near(out.z, 0, 1e-9));
+    // On its top (feet at 2.9 m) or under a walker's belly (from 10 m up): not moved.
+    CHECK(near(shove_out_of_blockers(world, {-1.5, 2.9, 0}, parked, body).x, -1.5, 1e-9));
+    MoveBlocker belly;
+    belly.half_x = belly.half_z = 4, belly.bottom = 10, belly.top = 16, belly.vz = -2;
+    CHECK(near(shove_out_of_blockers(world, {0, 0, 0}, std::span(&belly, 1), body).x, 0, 1e-9));
+}
+
+// Vehicles are solid to players on foot outside towns only, and to no bot
+// (the owner, 2026-12-30: "maybe we disable speeder/ship collision for other
+// players in cities so no blocking, and yeah we cant do full bot collision
+// it will go pporly i think", then "Outside towns only" and "All walk
+// through"). The rule: not in a town (or a player city), unless a city
+// battle's area takes the spot in while it's on. On a server and its client
+// (which knows the towns from the hub files, ClientConfig::town_areas): a
+// city battle's tanks, one in Testville inside the battle's area, one past
+// the area beside a town (East End, round its east side). A player walking
+// into the first (in a town, in the battle) is stopped; into the second from
+// the west (no town) stopped; from the east (in East End) through it. A bot
+// walks through it. The client predicts each as the server has it.
+void test_vehicles_outside_towns() {
+    const std::vector<GroundCircle> circles{{{0, 0, 0}, 100}, {{500, 0, 0}, 50}};
+    const GroundCircle area{{80, 0, 0}, 60};
+    CHECK(!vehicles_block_at({10, 0, 10}, circles));           // in a town
+    CHECK(!vehicles_block_at({520, 0, 0}, circles));           // in another
+    CHECK(vehicles_block_at({200, 0, 0}, circles));            // between them
+    CHECK(vehicles_block_at({300, 0, 0}, {}));                 // no towns (a match)
+    CHECK(vehicles_block_at({50, 0, 0}, circles, &area));      // in a town and the battle's area: a battlefield
+    CHECK(!vehicles_block_at({-50, 0, 0}, circles, &area));    // in the town, past the battle's area
+    CHECK(vehicles_block_at({130, 0, 0}, circles, &area));     // past the town, in the battle's area
+
+    Heightfield ground{301, 2.0, -300, -300, std::vector<float>(301 * 301, 0.0f)};
+    World world{ground};
+    MemoryCharacterStore store;
+    net::LoopbackHub hub;
+    const net::Endpoint server_at{1, 1};
+    net::LoopbackLink server_link{hub, server_at};
+    ServerConfig config;
+    config.spawn = {0, 0, 0};
+    config.pvp_enabled = false;  // the open world
+    VehicleClass tank;
+    tank.name = "test_tank";
+    tank.label = "Tank";
+    tank.kind = VehicleKind::hover;
+    tank.max_health = 3000;
+    tank.altitude = 0.5;
+    tank.bounds_min = {-2.5, 0, -4};
+    tank.bounds_max = {2.5, 2.4, 4};
+    config.world_vehicles = {tank};
+    GameServer server{server_link, world, config, &store};
+    server.bot_ticket = 77;
+    server.set_towns({{"testville", "Testville", {0, 0, 0}, 100}, {"eastend", "East End", {145, 0, 0}, 16}});
+    auto towns = std::make_shared<std::map<std::string, std::vector<GroundCircle>>>();
+    (*towns)["testplanet"] = {{{0, 0, 0}, 100}, {{145, 0, 0}, 16}};  // (as load_galaxy_town_areas has them)
+    std::vector<std::unique_ptr<net::LoopbackLink>> links;
+    std::vector<std::unique_ptr<GameClient>> clients;
+    const auto join = [&](const std::string& name, uint64_t ticket) -> GameClient& {
+        links.push_back(std::make_unique<net::LoopbackLink>(hub, net::Endpoint{uint32_t(2 + links.size()), 1}));
+        ClientConfig cc{.server = server_at, .name = name, .ticket = ticket};
+        cc.world_vehicles = config.world_vehicles;
+        cc.town_areas = towns;
+        cc.planet = "testplanet";
+        clients.push_back(std::make_unique<GameClient>(*links.back(), world, cc));
+        return *clients.back();
+    };
+    GameClient& ann = join("Ann", 0);
+    GameClient& bob = join("Bob", 0);
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 30.0) {
+            server.update(now);
+            for (auto& c : clients) c->update(now);
+        }
+    };
+    const auto put = [&](GameClient& who, Vec3 at) {
+        MoveState s = *server.state_of(who.entity_id());
+        s.position = at;
+        s.velocity = {};
+        server.set_state(who.entity_id(), s);
+    };
+    run(1.0);
+    // The battle: Testville's, its area 60 m round its middle; a tank at
+    // each spawn once the Empire holds the first post.
+    CityBattleSetup setup;
+    setup.town_name = "Testville";
+    setup.town_id = "testville";
+    setup.center = {0, 0, 0};
+    setup.area_radius = 60;
+    CommandPost post;
+    post.name = "cp";
+    post.label = "Post";
+    post.radius = 8;
+    post.position = {20, 0, 0};
+    setup.posts.push_back(post);
+    post.position = {-20, 0, 0};
+    setup.posts.push_back(post);
+    setup.staging = {Vec3{0, 0, 50}, Vec3{50, 0, 0}, Vec3{0, 0, -50}, Vec3{-50, 0, 0}};
+    setup.tickets = 150;
+    setup.bleed = 0.5;
+    setup.warning = 1;
+    setup.results = 2;
+    setup.abandon_after = 1e9;
+    const Vec3 in_battle{20, 0, 30}, past_it{130, 0, 0};
+    setup.vehicle_spawns = {CityVehicleSpawn{.position = in_battle, .post = 0, .cls = "test_tank"},
+                            CityVehicleSpawn{.position = past_it, .post = 0, .cls = "test_tank"}};
+    server.start_city_battle(setup);
+    server.add_city_bot("EB-1", 1);  // an Empire bot, as a hub drafts one
+    GameClient& eb = join("EB-1", 77);
+    put(ann, {-40, 0, 40});
+    put(bob, {-40, 0, -40});
+    run(1.5);
+    ann.service(net::ServiceRequest::battle_side, "", 1, 0);  // the Empire
+    bob.service(net::ServiceRequest::battle_side, "", 3, 0);  // the Separatists
+    run(0.5);
+    ann.request_spawn(0, int(setup.posts.size()));
+    bob.request_spawn(0, int(setup.posts.size()));
+    run(0.5);
+    CHECK(server.alive(ann.entity_id()) && server.alive(bob.entity_id()) && server.alive(eb.entity_id()));
+    put(eb, {20, 0, 0});
+    run(setup.posts[0].capture_time + 2.5);
+    CHECK(server.city_battle() && server.city_battle()->state().posts[0].owner == 1);
+    int tanks = 0;
+    for (const net::VehicleState& v : server.vehicles()) {
+        if (std::hypot(v.position.x - in_battle.x, v.position.z - in_battle.z) < 1 ||
+            std::hypot(v.position.x - past_it.x, v.position.z - past_it.z) < 1) {
+            ++tanks;
+        }
+    }
+    CHECK(tanks == 2);
+    if (tanks != 2) return;
+    // Walks `who` from `from` along `yaw` (east -pi/2, west pi/2) for
+    // `seconds`, then stands: where the server has them. Its client
+    // predicted it all as the server had it (no correction on the way).
+    const auto walk = [&](GameClient& who, Vec3 from, double yaw, double seconds) {
+        put(who, from);
+        who.set_input(GameClient::Controls{});
+        run(0.5);
+        const auto corrections = who.stats().corrections;
+        who.set_input(GameClient::Controls{.forward = 1, .yaw = yaw});
+        run(seconds);
+        who.set_input(GameClient::Controls{});
+        run(0.5);
+        CHECK(who.stats().corrections == corrections);
+        const Vec3 at = server.state_of(who.entity_id())->position;
+        CHECK(std::hypot(who.predicted().position.x - at.x, who.predicted().position.z - at.z) < 0.05);
+        return at;
+    };
+    const double east = -std::numbers::pi / 2, west = std::numbers::pi / 2;
+    const double radius = MoveParams{}.radius;
+    // In Testville, in the battle's area: stopped at the tank's side (its
+    // west side at x 17.5).
+    const Vec3 stopped = walk(ann, {10, 0, 30}, east, 3);
+    CHECK(near(stopped.x, 17.5 - radius, 0.05));
+    // Past the area, west of the tank (out of East End): stopped at its
+    // west side (x 127.5).
+    const Vec3 outside = walk(ann, {121, 0, 0}, east, 3);
+    CHECK(near(outside.x, 127.5 - radius, 0.05));
+    // From the east, in East End (to x 129): through it, and on.
+    const Vec3 through = walk(ann, {140, 0, 0}, west, 4);
+    CHECK(through.x < 124);
+    // The bot from the west, where it stopped Ann: through it.
+    const Vec3 bot = walk(eb, {121, 0, 0}, east, 3.5);
+    CHECK(bot.x > 134);
+}
+
 int main() {
     test_hover();
     test_hover_into_a_rise();
@@ -3084,6 +3651,7 @@ int main() {
     test_flyer_city_hull();
     test_flyer_real_city_hulls();
     test_tilted_box();
+    test_landed_box();
     test_vehicle_lag_compensation();
     test_shot_off_a_bike();
     test_killed_from_a_vehicle();
@@ -3096,5 +3664,9 @@ int main() {
     test_battlefield_vehicle_spawns();
     test_vehicle_swaps();
     test_exported_wheels();
+    test_landed_solids();
+    test_ground_vehicle_solids();
+    test_vehicle_shove();
+    test_vehicles_outside_towns();
     return swbfo::test::finish("vehicle_test");
 }

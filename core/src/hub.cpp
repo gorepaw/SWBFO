@@ -1037,6 +1037,36 @@ HubConfig load_hub(const std::filesystem::path& path) {
     return hub;
 }
 
+std::vector<GroundCircle> load_hub_town_areas(const std::filesystem::path& path) {
+    const Ini ini = load_hub_ini(path);
+    std::vector<GroundCircle> out;
+    const auto point = [](std::string_view text) -> std::optional<Vec3> {
+        std::istringstream fields{std::string(text)};
+        double x = 0, z = 0;
+        if (!(fields >> x >> z)) return std::nullopt;
+        return Vec3{-x, 0, z};  // Galaxies to game coordinates
+    };
+    // (As load_hub reads them: the hub's own town first, its Center, else
+    // its Spawn, and its Radius; then each [town]'s.)
+    if (const Ini::Section* main = ini.section("hub")) {
+        GroundCircle own;
+        if (const auto center = main->get("Center")) {
+            own.center = point(*center).value_or(Vec3{});
+        } else if (const auto spawn = main->get("Spawn")) {
+            own.center = point(*spawn).value_or(Vec3{});
+        }
+        own.radius = std::max(50.0, main->number("Radius", 700));
+        out.push_back(own);
+    }
+    for (const Ini::Section& s : ini.sections()) {
+        if (s.name != "town") continue;
+        const auto center = point(s.get("Center").value_or(""));
+        if (!center) continue;
+        out.push_back({*center, std::max(50.0, s.number("Radius", HubTown{}.radius))});
+    }
+    return out;
+}
+
 std::unique_ptr<net::Link> UdpHubNetwork::open_server(uint16_t& port) {
     if (first_ == 0) {
         auto link = std::make_unique<net::UdpLink>(uint16_t(0), true);  // a server: challenges unknown addresses

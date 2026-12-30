@@ -18,6 +18,7 @@
 #include "swg/object_template.h"
 #include "swg/portal_layout.h"
 #include "swg/static_mesh.h"
+#include "swbfo/core/vehicle.h"
 
 namespace swbfo::swg {
 
@@ -405,6 +406,28 @@ void export_ship(TreLibrary& library, const ShipExportEntry& entry, const std::f
     };
     std::map<std::string, Wing> wings;
     Box shut_box = box;
+    // What's drawn with its wings shut, triangle by triangle (glTF space), for
+    // its solids landed (core landed_solids_of: the owner, 2026-12-30, "yes,
+    // landed ships should block players").
+    std::vector<std::array<core::Vec3, 3>> shut_triangles;
+    const auto add_shut = [&](const StaticMesh& mesh) {
+        for (const StaticMesh::Part& part : mesh.parts) {
+            for (size_t k = 0; k + 2 < part.indices.size(); k += 3) {
+                std::array<core::Vec3, 3> t;
+                bool whole = true;
+                for (size_t c = 0; c < 3; ++c) {
+                    if (part.indices[k + c] >= part.positions.size()) {
+                        whole = false;
+                        break;
+                    }
+                    const Vec3 g = to_gltf(part.positions[part.indices[k + c]]);
+                    t[c] = core::Vec3{g.x, g.y, g.z};
+                }
+                if (whole) shut_triangles.push_back(t);
+            }
+        }
+    };
+    add_shut(body);
     const auto place = [&](const std::string& node, const std::string& name, const std::string& path,
                            const Mat4& at, const std::string& rides) {
         StaticMesh mesh = load_static_appearance(library, path);
@@ -412,10 +435,12 @@ void export_ship(TreLibrary& library, const ShipExportEntry& entry, const std::f
         box.add(mesh);
         if (rides.empty()) {
             shut_box.add(mesh);
+            add_shut(mesh);
         } else {
             StaticMesh shut = mesh;
             transform_mesh(shut, wings.at(rides).close);
             shut_box.add(shut);
+            add_shut(shut);
         }
         nodes.push_back({.name = node, .mesh = assets.add_static_mesh(mesh, entry.id + "_" + name)});
         Placed p{node, name, {}, rides};
@@ -461,6 +486,7 @@ void export_ship(TreLibrary& library, const ShipExportEntry& entry, const std::f
             transform_mesh(part.mesh, where);
             box.add(part.mesh);
             shut_box.add(part.mesh);
+            add_shut(part.mesh);
             Mat4 back;  // its mesh about its hinge
             back.at(0, 3) = -where.at(0, 3), back.at(1, 3) = -where.at(1, 3), back.at(2, 3) = -where.at(2, 3);
             transform_mesh(part.mesh, back);
@@ -683,6 +709,17 @@ void export_ship(TreLibrary& library, const ShipExportEntry& entry, const std::f
     // Each wing and what swings with it (its pieces and their hardpoints' nodes).
     json << std::format("  \"shut_bounds\": [{}, {}],\n", json_vec(shut_box.empty() ? Vec3{} : shut_box.lo),
                         json_vec(shut_box.empty() ? Vec3{} : shut_box.hi));
+    // Its solids landed, wings shut (lo x y z, hi x y z each): galaxies_ship_classes.py's LandedSolid.
+    json << "  \"landed_solids\": [";
+    {
+        const auto solids = core::landed_solids_of(shut_triangles);
+        for (size_t i = 0; i < solids.size(); ++i) {
+            const auto& [lo, hi] = solids[i];
+            json << std::format("{}[{:.3f}, {:.3f}, {:.3f}, {:.3f}, {:.3f}, {:.3f}]", i ? ", " : "", lo.x, lo.y, lo.z,
+                                hi.x, hi.y, hi.z);
+        }
+    }
+    json << "],\n";
     json << "  \"wings\": {";
     bool first_wing = true;
     for (const auto& [node, w] : wings) {

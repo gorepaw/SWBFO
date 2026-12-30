@@ -202,6 +202,11 @@ struct HubConfig {
 // Count, Template repeated, Area x z radius). Throws std::runtime_error if it, or a
 // battlefield, can't be read, or a battlefield has no team for a side.
 HubConfig load_hub(const std::filesystem::path& path);
+// A hub file's towns as load_hub has them (HubTown's center and radius:
+// GameServer::TownArea), and nothing else of it: for a client, which loads no
+// hub, to know where vehicles aren't solid (vehicles_block_at). Throws
+// std::runtime_error if it can't be read.
+std::vector<GroundCircle> load_hub_town_areas(const std::filesystem::path& path);
 
 // Which of a battlefield's teams is each side (by name, ignoring case).
 // Throws std::runtime_error if one isn't there.

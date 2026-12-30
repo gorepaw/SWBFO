@@ -231,6 +231,16 @@ def write_class(ship_id, base, label, tier, data):
     shut = data.get("shut_bounds")
     if shut and shut[0][1] > lo[1] + 0.05:
         lines.append("LandedBottom = %.3f" % shut[0][1])
+    # Its box landed, as it's drawn then, its wings shut (admin report 375:
+    # the B-wing's box hung 12 m into the ground under it while its wing lay
+    # flat 12 m out to its side, where shots passed through it).
+    if shut and shut[0] != shut[1] and any(abs(a - b) > 0.05 for a, b in zip(shut[0] + shut[1], list(lo) + list(hi))):
+        lines.append("LandedBounds = %s %s" % (vec(shut[0]), vec(shut[1])))
+    # Its solids landed, to players on foot (swgtool export-ships 4: boxes
+    # round the columns of what's drawn with its wings shut; the owner,
+    # 2026-12-30: "yes, landed ships should block players").
+    for solid in data.get("landed_solids") or []:
+        lines.append("LandedSolid = %s %s" % (vec(solid[:3]), vec(solid[3:])))
     exhausts = hardpoints_named(data, "exhaust", "engine") or [[0.0, (lo[1] + hi[1]) / 2, lo[2]]]
     for p in exhausts[:4]:
         lines.append("Thrust = com_sfx_exhaust_xwing %s 0.7 2" % vec(p))

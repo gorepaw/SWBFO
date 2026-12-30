@@ -921,12 +921,24 @@ def run(steps, log_dir):
 # explosions' debris trails (com_sfx_chunktrail, com_sfx_chunktrail_xs); and
 # the ordnance's CollisionSounds (the snowspeeder's harpoon's
 # all_weap_fly_snowspeeder_towcable_attach, com_sticky_stick).
-EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 8, "bf2tool export-map": 7, "bf2tool export-vehicle": 15, "bf2tool export-effects": 9,
+# bf2tool export-vehicle 16: a flyer's box landed (LandedBounds: its takeoff
+# clip's first frame, where that pose isn't its model's own: the droid
+# starfighter stands on its folded wings, its body 5 m up, and its box lay
+# flat on the sand under it; admin report 375). And a flyer's solids landed
+# (LandedSolid: boxes round the columns of what's drawn of that pose low
+# enough to walk into), which players on foot meet; swgtool export-ships 4
+# writes a Galaxies ship's, its wings shut, for galaxies_ship_classes.py (the
+# owner, 2026-12-30: "yes, landed ships should block players"). And a ground
+# vehicle's (Solid: the same boxes of a hover vehicle's or turret's model, a
+# walker's through every step of its clips), which players on foot meet
+# outside towns (the owner, 2026-12-30: "lets handle speedersm tanks walkers
+# bots and creatures then").
+EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 8, "bf2tool export-map": 7, "bf2tool export-vehicle": 16, "bf2tool export-effects": 9,
                    "bf2tool export-loadout": 8, "bf2tool export-character": 8, "bf2tool export-hud": 4,
                    "bf2tool export-loadscreens": 2, "bf2tool export-shell": 1, "bf2tool export-audio": 8, "swgtool": 1,
                    "swgtool export-city": 26, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 7, "swgtool export-decor": 1, "swgtool export-people": 7,
-                   "swgtool export-effects": 2, "swgtool export-flora": 5, "swgtool export-ships": 3,
+                   "swgtool export-effects": 2, "swgtool export-flora": 5, "swgtool export-ships": 4,
                    # (At the tools' own versions, which they had before: a
                    # bump to one command's re-runs only its steps.)
                    "bf2tool export-combos": 3, "swgtool export-items": 1, "swgtool export-socials": 1,

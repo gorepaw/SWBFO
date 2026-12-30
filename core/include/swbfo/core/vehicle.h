@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <numbers>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -99,6 +100,36 @@ struct VehicleClass {
     // forward), for walls and hits.
     Vec3 bounds_min{-0.6, 0, -1.2};
     Vec3 bounds_max{0.6, 1.4, 1.2};
+    // A flyer landed, as it's drawn then (LandedBounds; none: its Bounds):
+    // its landed pose's box, where that isn't its flying one (admin report
+    // 375: the droid starfighter stands on its folded wings, its body 5 m up;
+    // a Galaxies B-wing's wing lies flat, shut). Its hits, the reach to get
+    // in, where its pilot gets out, its landing points and its landed height
+    // (box(landed)).
+    Vec3 landed_min{-0.6, 0, -1.2};
+    Vec3 landed_max{0.6, 1.4, 1.2};
+    bool has_landed_box = false;
+    // Its box: landed (a flyer on the ground) or as it flies, drives or stands.
+    std::pair<Vec3, Vec3> box(bool landed) const {
+        return landed && has_landed_box ? std::pair{landed_min, landed_max} : std::pair{bounds_min, bounds_max};
+    }
+    // A flyer landed, solid to players on foot (LandedSolid, a line each: lo
+    // x y z, hi x y z, its model's space; none: its landed box whole): boxes
+    // round what's drawn of its landed pose low enough to walk into, column
+    // by column (landed_solids_of), so a body walks under a belly standing
+    // high on legs (the droid starfighter's, 5 m up on its folded wings) and
+    // is stopped by the legs (the owner, 2026-12-30: "yes, landed ships
+    // should block players").
+    std::vector<std::pair<Vec3, Vec3>> landed_solids;
+    // A ground vehicle (hover, walker, turret), solid to players on foot
+    // outside towns (Solid, a line each, as LandedSolid; none: a turret isn't, the others
+    // are their Bounds whole): boxes round what's drawn of it, as
+    // landed_solids_of makes them, so a body walks under an AT-AT's belly
+    // and is stopped by its legs; a walker's round where its legs go in any
+    // step of its clips (bf2tool export-vehicle 16), not one pose (the owner,
+    // 2026-12-30: "lets handle speedersm tanks walkers bots and creatures
+    // then").
+    std::vector<std::pair<Vec3, Vec3>> solids;
     double step_up = 0.6;  // m: the highest ledge it goes up (StepUp; else from its altitude or height)
     // m: the step its body has against walls (resolve_walls): its altitude's
     // step, whatever StepUp says. A wall stops a body only between its feet
@@ -332,13 +363,74 @@ Vec3 vehicle_to_world(Vec3 position, double yaw, Vec3 local);
 Vec3 vehicle_to_world(Vec3 position, double yaw, double pitch, double roll, Vec3 local);
 // Where along the segment a..b (0..1) it first enters the vehicle's box,
 // if it does (the box tilted as a flyer's is drawn: nose up `pitch`, banked
-// `roll`).
+// `roll`; a flyer on the ground, `landed`, its landed box: VehicleClass::box).
 std::optional<double> segment_hits_vehicle(Vec3 a, Vec3 b, Vec3 position, double yaw, const VehicleClass& vehicle,
-                                           double pitch = 0, double roll = 0);
+                                           double pitch = 0, double roll = 0, bool landed = false);
 // How far a point is from the vehicle's box (0 inside), tilted by `pitch`
-// and `roll` as segment_hits_vehicle's (a flyer landed on a slope).
+// and `roll` as segment_hits_vehicle's (a flyer landed on a slope), landed
+// as its.
 double distance_to_vehicle(Vec3 point, Vec3 position, double yaw, const VehicleClass& vehicle, double pitch = 0,
-                           double roll = 0);
+                           double roll = 0, bool landed = false);
+// Whether a vehicle in `state` takes its landed box: a flyer on the ground.
+bool landed_box(const VehicleClass& vehicle, const MoveState& state);
+
+// A landed flyer (VehicleClass::landed_solids) at `position` turned `yaw`,
+// as MoveBlockers for a player on foot at `body_at` (none if it's no flyer, or
+// its solids are all more than `margin` from them): each of its solids, else
+// its landed box. Not turned by its pitch or roll on a slope (its solids
+// stand upright). The server (GameServer::vehicle_blockers) and the client
+// (GameClient's prediction) both call it on the same ships: grounded and not
+// destroyed (add_vehicle_blockers).
+inline constexpr double landed_blocker_margin = 3;  // m: past a body's reach in a tick
+void add_landed_blockers(const VehicleClass& vehicle, Vec3 position, double yaw, Vec3 body_at,
+                         std::vector<MoveBlocker>& out, double margin = landed_blocker_margin);
+// A landed flyer's solids (LandedSolid) from the triangles drawn of its
+// landed pose (model space; the exporters', bf2tool export-vehicle and
+// swgtool export-ships): the columns of a grid over them, each from the
+// lowest to the highest point drawn in it, those that reach from under 3 m
+// over its lowest point to over 0.3 m above it (lower: stepped over;
+// higher: walked under), joined into boxes of columns starting at about the
+// same height (under 1.5 m, a wall to anyone on the ground, all one; over,
+// 0.75 m bands). The finest grid (0.5 m) that gives `most` boxes or fewer,
+// up to 2 m (a Battlefront starfighter's are 10 to 25 boxes at 0.5 m, the
+// LAAT's 51; Galaxies' YT-1300 81 at 1 m).
+std::vector<std::pair<Vec3, Vec3>> landed_solids_of(std::span<const std::array<Vec3, 3>> triangles,
+                                                    size_t most = 96);
+// Any vehicle (at `position` turned `yaw`, going at `velocity`) solid to a
+// player on foot at `body_at`, as MoveBlockers tagged with its speed
+// (MoveBlocker::vx, vz): a flyer only grounded (add_landed_blockers); a
+// hover vehicle, walker or turret always, its Solid boxes (else a hover
+// vehicle's or walker's Bounds whole; a turret's none). None more than
+// `margin` off. The server (GameServer::vehicle_blockers) and the client
+// (GameClient's prediction) call it on the same vehicles, alive, for a
+// player where vehicles_block_at says they're solid (the owner, 2026-12-30:
+// "lets handle speedersm tanks walkers bots and creatures then"). Who rides
+// one is never on foot, so never stopped by it.
+void add_vehicle_blockers(const VehicleClass& vehicle, Vec3 position, double yaw, Vec3 velocity, bool grounded,
+                          Vec3 body_at, std::vector<MoveBlocker>& out, double margin = landed_blocker_margin);
+
+// A circle on the ground (game space, its y unused): a town's limits, a
+// player city's, a city battle's area.
+struct GroundCircle {
+    Vec3 center;
+    double radius = 0;
+    bool contains(Vec3 p) const {
+        const double dx = p.x - center.x, dz = p.z - center.z;
+        return dx * dx + dz * dz <= radius * radius;
+    }
+};
+// Whether vehicles are solid to a player on foot at `at` (their blockers,
+// and the shove of one on the move): outside towns only (the owner,
+// 2026-12-30: "maybe we disable speeder/ship collision for other players in
+// cities so no blocking"). Not inside any of `towns` (a planet's towns, as
+// its hub files give them, and its players' cities), unless `battle` (a
+// city battle's area while it's on, not ended) takes it in: a battlefield.
+// The open world beyond them, queued matches (no towns) and city battles,
+// always. The server (GameServer::vehicles_block) and the client
+// (GameClient's prediction) ask it with the same circles. Bots, NPCs,
+// creatures and companions walk through vehicles anywhere ("we cant do full
+// bot collision it will go pporly i think").
+bool vehicles_block_at(Vec3 at, std::span<const GroundCircle> towns, const GroundCircle* battle = nullptr);
 
 // Where a rider getting out of a vehicle (at `state`: its place and heading)
 // stands, feet: beside it on its left, else its right, behind it or ahead of

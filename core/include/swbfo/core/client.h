@@ -67,6 +67,13 @@ struct ClientConfig {
     // A hub's bots, in the server's own world (the ships' collision in it
     // already): its ships, lifted; the world is left alone.
     std::shared_ptr<const std::vector<CityShip>> city_ships;
+    // Every planet's towns by its bake's stem (load_galaxy_town_areas, from
+    // the server's own hub files), and the planet we're on (its stem;
+    // ClientSession keeps it): vehicles aren't solid to us on foot in one,
+    // as the server has it (vehicles_block_at). None: solid in every town
+    // but the players' cities (a hub not in the galaxy file).
+    std::shared_ptr<const std::map<std::string, std::vector<GroundCircle>>> town_areas;
+    std::string planet;
 };
 
 // Game client. Predicts its own character by running each input locally as
@@ -482,6 +489,15 @@ private:
     void assist(Shot& shot) const;
     std::optional<Vec3> drawn_position(uint32_t entity) const;
     void reconcile(uint32_t last_input, const net::EntityState& server, double now);
+    // Whether vehicles are solid to us on foot at `at`, as the server has it
+    // (GameServer::vehicles_block): never to a bot (our EntityState's bot),
+    // else vehicles_block_at with our planet's towns, the players' cities
+    // (StructureSync) and the city battle's area (not ended).
+    bool vehicles_block(Vec3 at) const;
+    // The vehicles in our snapshot solid to us on foot at `at`
+    // (add_vehicle_blockers), as the server's (GameServer::vehicle_blockers),
+    // into `out`: none where vehicles_block says they aren't.
+    void vehicle_blockers(Vec3 at, std::vector<MoveBlocker>& out) const;
     void tick(double now);
     void advance_clocks(double now);
 
@@ -534,6 +550,7 @@ private:
     CharacterStats character_stats_;  // of loadout()
     std::optional<MatchState> match_;
     std::optional<CityBattleState> city_battle_;
+    const std::vector<GroundCircle>* towns_ = nullptr;  // our planet's (ClientConfig::town_areas); none in a match
     std::vector<CityShipPlacement> city_ship_placements_;  // the ships lifted (city_ships_), as the snapshot had them
     std::vector<CityShip> city_ships_;                     // (their collision in world_ too: kept for a ship gone, bug report 88)
     std::optional<CityFleet> city_fleet_;                  // their parts (C9)

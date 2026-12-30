@@ -142,6 +142,14 @@ GalaxyConfig load_galaxy(const std::filesystem::path& path) {
     return galaxy;
 }
 
+std::map<std::string, std::vector<GroundCircle>> load_galaxy_town_areas(const std::filesystem::path& path) {
+    const GalaxyConfig galaxy = load_galaxy(path);
+    std::map<std::string, std::vector<GroundCircle>> out;
+    for (const PlanetConfig& p : galaxy.planets) out[p.stem()] = load_hub_town_areas(p.hub);
+    for (const InstanceConfig& i : galaxy.instances) out.try_emplace(i.stem(), load_hub_town_areas(i.hub));
+    return out;
+}
+
 Galaxy::Galaxy(GameServer& home, uint16_t home_port, GalaxyConfig config, const ServerConfig& base,
                CharacterStore* store, HubNetwork& network, std::function<void(const std::string&)> log)
     : config_(std::move(config)), log_(std::move(log)), base_(base), store_(store), network_(network) {

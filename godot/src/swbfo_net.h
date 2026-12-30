@@ -403,6 +403,12 @@ public:
     // Outside a match: the world's vehicle classes (game/vehicles/, an OS
     // path), as the server has them; call before start().
     godot::Error set_world_vehicles(const godot::String& dir);
+    // Every planet's towns, from the galaxy file (game/hubs/galaxy.ini, an
+    // OS path) and its hub files, as the servers have them; and a hosted
+    // server's own hub file (optional: its planet's, ours at start), where
+    // that isn't the galaxy's. Vehicles aren't solid to us on foot in a town
+    // (core::vehicles_block_at); call before start().
+    godot::Error set_town_areas(const godot::String& galaxy, const godot::String& hub);
     // The vehicle classes in play (the battlefield's in a match, else the
     // world's), as get_battlefield()["vehicles"] gives them.
     godot::Array get_vehicle_classes() const;
@@ -593,6 +599,7 @@ private:
     core::Loadout loadout_;
     std::optional<core::Battlefield> battlefield_;
     std::vector<core::VehicleClass> world_vehicles_;
+    std::shared_ptr<const std::map<std::string, std::vector<core::GroundCircle>>> town_areas_;  // set_town_areas
     std::string battlefield_dir_;
     std::string join_token_;
     std::string species_, gender_, appearance_;

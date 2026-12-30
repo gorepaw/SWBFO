@@ -2284,6 +2284,22 @@ private:
     void damage_vehicle(Vehicle& vehicle, double amount, uint32_t attacker, std::vector<Blast>& blasts,
                         bool explosive = false);
     net::VehicleState describe(const Vehicle& vehicle) const;
+    // The vehicles near a player on foot at `at`, solid to them
+    // (add_vehicle_blockers: landed ships and ground vehicles, not
+    // destroyed), into `out`; none where vehicles_block says they aren't
+    // (the owner, 2026-12-30: "lets handle speedersm tanks walkers bots and
+    // creatures then", then "Outside towns only").
+    void vehicle_blockers(Vec3 at, std::vector<MoveBlocker>& out, double margin = landed_blocker_margin) const;
+    // Whether vehicles are solid to a player on foot at `at`
+    // (vehicles_block_at): not in a town (towns_) or a player city
+    // (city_marks_, as clients have them), unless the city battle on (not
+    // ended) takes it in. Its client asks the same of the same circles.
+    bool vehicles_block(Vec3 at) const;
+    // Players on foot a vehicle on the move has come into, where vehicles
+    // are solid to them, put aside of it (shove_out_of_blockers), never into
+    // a wall; after update_vehicles. Not bots, NPCs or creatures (they walk
+    // through vehicles).
+    void shove_from_vehicles();
     // Professions (server_professions.cpp).
     std::string held_profession(const Client& client) const;   // the weapon in hand's
     // Whether a profession is open to the character: its Unlock quest done

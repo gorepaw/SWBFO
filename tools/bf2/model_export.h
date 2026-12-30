@@ -72,6 +72,27 @@ struct ModelExport {
     // clips: with them, segments are in their bones' spaces).
     std::array<float, 3> min{1e9f, 1e9f, 1e9f};
     std::array<float, 3> max{-1e9f, -1e9f, -1e9f};
+    // With a flyer's takeoff clip (named "takeoff", or by its hash
+    // 2e85b141, as vehicles.gd finds it): the box round what's drawn at its
+    // first frame, its landed pose, in game space, the whole body
+    // (dummyroot) held where it rests as the client holds it (admin report
+    // 375: the droid starfighter stands on its folded wings, its body 5 m
+    // up). `landed` false without one.
+    bool landed = false;
+    std::array<float, 3> landed_min{1e9f, 1e9f, 1e9f};
+    std::array<float, 3> landed_max{-1e9f, -1e9f, -1e9f};
+    // What's drawn as it stands landed, triangle by triangle, in game space:
+    // its landed pose's (with `landed`), else, exported without clips, its
+    // model's own; none for one with clips and no takeoff clip. Engine glows
+    // left out. bf2tool export-vehicle makes a flyer's LandedSolid of them
+    // (core landed_solids_of: the owner, 2026-12-30, "yes, landed ships
+    // should block players").
+    // A walker's, exported with clips and sweep_solids: every step's
+    // (export_model), and bf2tool makes its Solid of them; a hover
+    // vehicle's or turret's (no clips), its model's own (the owner,
+    // 2026-12-30: "lets handle speedersm tanks walkers bots and creatures
+    // then").
+    std::vector<std::array<std::array<float, 3>, 3>> solid_triangles;
 };
 
 // A model's own skeleton ("skel": its bones' rest transforms, which an
@@ -132,13 +153,16 @@ Animation fit_clip_to_body(const AnimationSkeleton& body, const AnimationSkeleto
 // blue; its own texture isn't shipped at all).
 // `extra_bones` (animated only) are added to its skeleton, after its own: a
 // hold point for a body without one (General Grievous's).
+// `sweep_solids` (animated only; a walker's): its solid_triangles are those
+// of its rest pose and of a dozen poses of each of its clips but its fall
+// (death*), all of them: where its legs go in any step.
 // Throws std::runtime_error if there's no such model.
 ModelExport export_model(const AssetLibrary& library, std::string_view name, const std::filesystem::path& model_dir,
                          const std::filesystem::path& texture_dir, std::set<std::string>& textures_written,
                          const std::vector<ModelClip>& clips = {},
                          const std::map<std::string, std::string>& bone_rename = {},
                          std::string_view out_name = {}, std::string_view override_texture = {},
-                         const std::vector<ModelBone>& extra_bones = {});
+                         const std::vector<ModelBone>& extra_bones = {}, bool sweep_solids = false);
 
 // A model's collision, in its model space (Battlefront coordinates): its
 // collision mesh, and its primitives as triangles (boxes, 12-sided

@@ -55,7 +55,36 @@ MoveState lerp_state(const MoveState& a, const MoveState& b, double t) {
 } // namespace
 
 GameClient::GameClient(net::Link& link, const World& world, ClientConfig config)
-    : link_(link), world_(world), config_(std::move(config)), character_stats_(stats_for(config_.loadout, config_.base_stats)) {}
+    : link_(link), world_(world), config_(std::move(config)), character_stats_(stats_for(config_.loadout, config_.base_stats)) {
+    // Our planet's towns (a match has none, as its server).
+    if (!config_.battlefield && config_.town_areas) {
+        const auto it = config_.town_areas->find(config_.planet);
+        if (it != config_.town_areas->end()) towns_ = &it->second;
+    }
+}
+
+bool GameClient::vehicles_block(Vec3 at) const {
+    if (self_.bot) return false;
+    std::optional<GroundCircle> battle;
+    if (city_battle_ && city_battle_->phase != CityPhase::ended) {
+        battle = GroundCircle{city_battle_->center, double(city_battle_->area_radius)};
+    }
+    std::vector<GroundCircle> towns;
+    if (towns_ != nullptr) towns = *towns_;
+    for (const net::CityMark& city : structures_.cities) towns.push_back({city.center, double(city.radius)});
+    return vehicles_block_at(at, towns, battle ? &*battle : nullptr);
+}
+
+void GameClient::vehicle_blockers(Vec3 at, std::vector<MoveBlocker>& out) const {
+    out.clear();
+    if (vehicles_.empty() || !vehicles_block(at)) return;
+    const auto classes = vehicle_classes();
+    for (const net::VehicleState& v : vehicles_) {
+        if (!v.alive || v.vehicle >= classes.size()) continue;
+        add_vehicle_blockers(classes[v.vehicle], v.position, v.yaw, v.velocity,
+                             (v.flags & net::VehicleState::flag_grounded) != 0, at, out);
+    }
+}
 
 GameClient::~GameClient() {
     if (!city_ships_.empty() && !config_.city_ships) world_.set_battle_collision({});  // (the next client lifts them anew)
@@ -1459,12 +1488,17 @@ void GameClient::reconcile(uint32_t last_input, const net::EntityState& server, 
     MoveState state = server_state;
     const Battlefield* field = config_.battlefield ? &*config_.battlefield : nullptr;
     const BodySize body = body_size(self_);  // (its walls as the server's: fit_move)
+    std::vector<MoveBlocker> blockers;  // (vehicles, as the server's: vehicle_blockers)
     for (Pending& p : pending_) {
         if (self_.life != Life::waiting) {
             character_stats_.move.locked_structures = locked_structures_;
+            if (state.vehicle < 0) vehicle_blockers(state.position, blockers);
+            else blockers.clear();
+            character_stats_.move.blockers = blockers;
             simulate_character(state, p.input, alive(), world_, loadout(), character_stats_, dt,
                                vehicle_classes(), field, &body);  // shots were drawn already
             character_stats_.move.locked_structures = {};
+            character_stats_.move.blockers = {};
         }
         p.result = state;
     }
@@ -1502,11 +1536,17 @@ void GameClient::tick(double now) {
     if (self_.life != Life::waiting) {
         const Battlefield* field = config_.battlefield ? &*config_.battlefield : nullptr;
         character_stats_.move.locked_structures = locked_structures_;
+        // Landed ships and ground vehicles solid to us on foot (outside
+        // towns), as the server has them.
+        std::vector<MoveBlocker> blockers;
+        if (current_.vehicle < 0) vehicle_blockers(current_.position, blockers);
+        character_stats_.move.blockers = blockers;
         // (Our shots from our own body's eyes, as the server fires them: body_size.)
         const BodySize body = body_size(self_);
         auto shot = simulate_character(current_, input, alive(), world_, loadout(), character_stats_, 1 / tick_rate_,
                                        vehicle_classes(), field, &body);
         character_stats_.move.locked_structures = {};
+        character_stats_.move.blockers = {};
         // A starfighter's aim assist: the craft the guns hold, sent to the
         // server with the input (it checks it), and our shot drawn bent.
         input.assist = assist_ = held_by_guns(input);
@@ -1681,6 +1721,7 @@ ClientSession::ClientSession(net::Link& link, const World& world, ClientConfig c
     : link_(link), world_(world), config_(std::move(config)), battlefields_(std::move(battlefields)),
       worlds_(std::move(worlds)), planets_(std::move(planets)), home_planet_(std::move(home_planet)) {
     if (!config_.find_battlefield) config_.find_battlefield = battlefields_;  // (a city battle's ships' space maps)
+    if (config_.planet.empty()) config_.planet = home_planet_;  // (its towns: ClientConfig::town_areas)
     client_ = std::make_unique<GameClient>(link_, world_, config_);
 }
 
@@ -1727,6 +1768,7 @@ void ClientSession::update(double now) {
         if (error_.empty()) {
             if (!next.battlefield) {
                 planet_ = planet;  // a battle leaves it: its hub sends us back to its planet
+                next.planet = planet.empty() ? home_planet_ : planet;  // (its towns)
             }
             client_ = std::make_unique<GameClient>(link_, world ? *world : world_, next);
             battle_world_ = std::move(world);  // after: the old client referred to the old one

@@ -4,6 +4,7 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <sstream>
 #include <stdexcept>
@@ -142,12 +143,21 @@ Ini merged_class_ini(const Ini& ini, const std::filesystem::path& path, int dept
             kv.second = (near.empty() ? file : near).generic_string();
         }
     };
+    // A class with a model or box of its own drops its base's landed box
+    // (made for the base's model: a Galaxies Hutt Light Fighter on the droid
+    // starfighter's, admin report 375).
+    const bool own_body = std::any_of(main->values.begin(), main->values.end(), [](const auto& mine) {
+        return same_key(mine.first, "Model") || same_key(mine.first, "Bounds");
+    });
     std::vector<Ini::Section> out;
     for (const Ini::Section& section : base.sections()) {
         if (same_key(section.name, "vehicle")) {
             Ini::Section merged = section;
             std::erase_if(merged.values, [&](const auto& kv) {
                 return same_key(kv.first, "Base") || same_key(kv.first, "Drop") ||
+                       (own_body && same_key(kv.first, "LandedBounds")) ||
+                       (own_body && same_key(kv.first, "LandedSolid")) ||
+                       (own_body && same_key(kv.first, "Solid")) ||
                        std::any_of(main->values.begin(), main->values.end(),
                                    [&](const auto& mine) { return same_key(mine.first, kv.first); });
             });
@@ -284,14 +294,54 @@ VehicleClass parse_vehicle_class(const Ini& ini, const std::filesystem::path& pa
             v.bounds_max = {hi.x, std::max(hi.y, lo.y + 0.5), hi.z};
         }
     }
+    v.landed_min = v.bounds_min, v.landed_max = v.bounds_max;
+    if (const auto bounds = s.get("LandedBounds"); bounds && v.kind == VehicleKind::flyer) {
+        // Landed, as it's drawn then (admin report 375): bf2tool's from its
+        // takeoff clip's first frame (Battlefront's landed pose, the client's
+        // Vehicles.landed_pose), a Galaxies ship's with its wings shut.
+        std::istringstream in(*bounds);
+        Vec3 lo, hi;
+        if (in >> lo.x >> lo.y >> lo.z >> hi.x >> hi.y >> hi.z && hi.x > lo.x && hi.z > lo.z) {
+            v.landed_min = lo;
+            v.landed_max = {hi.x, std::max(hi.y, lo.y + 0.5), hi.z};
+            v.has_landed_box = true;
+        }
+    }
+    if (v.kind == VehicleKind::flyer) {
+        // Its solids landed, to players on foot (the owner, 2026-12-30):
+        // the exporters' columns of its landed pose (landed_solids_of).
+        for (const auto& [key, val] : s.values) {
+            if (!same_key(key, "LandedSolid")) continue;
+            std::istringstream in(val);
+            Vec3 lo, hi;
+            if (in >> lo.x >> lo.y >> lo.z >> hi.x >> hi.y >> hi.z && hi.x > lo.x && hi.y > lo.y && hi.z > lo.z) {
+                v.landed_solids.emplace_back(lo, hi);
+            }
+        }
+    } else {
+        // A ground vehicle's solids, to players on foot (the owner,
+        // 2026-12-30): bf2tool's columns of what's drawn of it (a walker's
+        // through its clips' steps).
+        for (const auto& [key, val] : s.values) {
+            if (!same_key(key, "Solid")) continue;
+            std::istringstream in(val);
+            Vec3 lo, hi;
+            if (in >> lo.x >> lo.y >> lo.z >> hi.x >> hi.y >> hi.z && hi.x > lo.x && hi.y > lo.y && hi.z > lo.z) {
+                v.solids.emplace_back(lo, hi);
+            }
+        }
+    }
     if (v.kind == VehicleKind::flyer) {
         // Landed, on its lowest point: most starfighters give no
         // LandedHeight (and some too little), and sat on their middle sank
         // half into a hangar's deck.
         // (LandedBottom: its lowest point with its wings shut, where a
         // Galaxies ship's open ones reach lower: the B-wing's wing, open,
-        // hangs 12 m under the cockpit and lies flat landed.)
-        v.landed_height = std::max(v.landed_height, -s.number("LandedBottom", v.bounds_min.y));
+        // hangs 12 m under the cockpit and lies flat landed. LandedBounds'
+        // lowest, where it has one: the droid starfighter's feet, on its
+        // folded wings, 0.44 m under its flying belly.)
+        const double bottom = v.has_landed_box ? v.landed_min.y : v.bounds_min.y;
+        v.landed_height = std::max(v.landed_height, -s.number("LandedBottom", bottom));
         v.takeoff_height = std::max(v.takeoff_height, v.landed_height + 1.0);  // (it lifts before it flies)
     }
     // A walker steps over a third of its height (ASSUMPTION); a hover
@@ -658,7 +708,7 @@ double ease_toward(double from, double to, double step) {
 } // namespace
 
 std::array<Vec3, 5> landed_contacts(const VehicleClass& vehicle) {
-    const Vec3 lo = vehicle.bounds_min, hi = vehicle.bounds_max;
+    const auto [lo, hi] = vehicle.box(true);  // (where it stands landed: admin report 375)
     const double x = (lo.x + hi.x) / 2, z = (lo.z + hi.z) / 2, y = -vehicle.landed_height;
     // Its nose, tail, left side (+x), right side, and middle.
     return {Vec3{x, y, hi.z}, Vec3{x, y, lo.z}, Vec3{hi.x, y, z}, Vec3{lo.x, y, z}, Vec3{x, y, z}};
@@ -1262,14 +1312,204 @@ Vec3 seat_muzzle(const MoveState& state, const VehicleSeat& seat) {
     return vehicle_to_world(state.position, state.yaw, seat.eye);
 }
 
+bool landed_box(const VehicleClass& vehicle, const MoveState& state) {
+    return vehicle.kind == VehicleKind::flyer && state.grounded;
+}
+
+void add_landed_blockers(const VehicleClass& vehicle, Vec3 position, double yaw, Vec3 body_at,
+                         std::vector<MoveBlocker>& out, double margin) {
+    if (vehicle.kind != VehicleKind::flyer) return;
+    const auto [box_lo, box_hi] = vehicle.box(true);
+    // How far its landed box reaches from its middle (XZ), for skipping it
+    // far off (its solids are inside it: the exporters make both of what's
+    // drawn of the same pose).
+    const double reach = std::hypot(std::max(std::abs(box_lo.x), std::abs(box_hi.x)),
+                                    std::max(std::abs(box_lo.z), std::abs(box_hi.z)));
+    const double dx = body_at.x - position.x, dz = body_at.z - position.z;
+    if (dx * dx + dz * dz > (reach + margin) * (reach + margin)) return;
+    // Its model turned as vehicle_to_world turns it (yaw + pi).
+    const double t = yaw + std::numbers::pi, c = std::cos(t), s = std::sin(t);
+    const auto add = [&](Vec3 lo, Vec3 hi) {
+        const double mx = (lo.x + hi.x) / 2, mz = (lo.z + hi.z) / 2;
+        MoveBlocker b;
+        b.x = position.x + mx * c + mz * s;
+        b.z = position.z - mx * s + mz * c;
+        b.cos_yaw = c, b.sin_yaw = s;
+        b.half_x = (hi.x - lo.x) / 2, b.half_z = (hi.z - lo.z) / 2;
+        b.bottom = position.y + lo.y, b.top = position.y + hi.y;
+        out.push_back(b);
+    };
+    if (vehicle.landed_solids.empty()) add(box_lo, box_hi);
+    for (const auto& [lo, hi] : vehicle.landed_solids) add(lo, hi);
+}
+
+void add_vehicle_blockers(const VehicleClass& vehicle, Vec3 position, double yaw, Vec3 velocity, bool grounded,
+                          Vec3 body_at, std::vector<MoveBlocker>& out, double margin) {
+    const size_t first = out.size();
+    if (vehicle.kind == VehicleKind::flyer) {
+        if (grounded) add_landed_blockers(vehicle, position, yaw, body_at, out, margin);
+    } else if (!vehicle.solids.empty() || vehicle.kind != VehicleKind::turret) {
+        // (Its Solid boxes, else its Bounds: before bf2tool export-vehicle
+        // 16, and Galaxies' mounts and speeders, which have only that.)
+        Vec3 lo = vehicle.bounds_min, hi = vehicle.bounds_max;
+        // (Far off by its Bounds and a little more, which a walker's steps
+        // reach out past: passed over at once, its solids unlooked at. The
+        // server asks this for everyone on foot, every tick.)
+        const double box_reach =
+            std::hypot(std::max(std::abs(lo.x), std::abs(hi.x)), std::max(std::abs(lo.z), std::abs(hi.z))) + 2;
+        const double ox = body_at.x - position.x, oz = body_at.z - position.z;
+        if (ox * ox + oz * oz > (box_reach + margin) * (box_reach + margin)) return;
+        for (const auto& [a, b] : vehicle.solids) {
+            lo = {std::min(lo.x, a.x), lo.y, std::min(lo.z, a.z)};
+            hi = {std::max(hi.x, b.x), hi.y, std::max(hi.z, b.z)};
+        }
+        const double reach =
+            std::hypot(std::max(std::abs(lo.x), std::abs(hi.x)), std::max(std::abs(lo.z), std::abs(hi.z)));
+        const double dx = body_at.x - position.x, dz = body_at.z - position.z;
+        if (dx * dx + dz * dz <= (reach + margin) * (reach + margin)) {
+            // Its model turned as vehicle_to_world turns it (yaw + pi), as add_landed_blockers'.
+            const double t = yaw + std::numbers::pi, c = std::cos(t), s = std::sin(t);
+            const auto add = [&](Vec3 a, Vec3 b) {
+                const double mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2;
+                MoveBlocker m;
+                m.x = position.x + mx * c + mz * s;
+                m.z = position.z - mx * s + mz * c;
+                m.cos_yaw = c, m.sin_yaw = s;
+                m.half_x = (b.x - a.x) / 2, m.half_z = (b.z - a.z) / 2;
+                m.bottom = position.y + a.y, m.top = position.y + b.y;
+                out.push_back(m);
+            };
+            if (vehicle.solids.empty()) add(vehicle.bounds_min, vehicle.bounds_max);
+            for (const auto& [a, b] : vehicle.solids) add(a, b);
+        }
+    }
+    for (size_t i = first; i < out.size(); ++i) {
+        out[i].vx = velocity.x;
+        out[i].vz = velocity.z;
+    }
+}
+
+bool vehicles_block_at(Vec3 at, std::span<const GroundCircle> towns, const GroundCircle* battle) {
+    if (battle != nullptr && battle->contains(at)) return true;
+    for (const GroundCircle& town : towns) {
+        if (town.contains(at)) return false;
+    }
+    return true;
+}
+
+std::vector<std::pair<Vec3, Vec3>> landed_solids_of(std::span<const std::array<Vec3, 3>> triangles, size_t most) {
+    std::vector<std::pair<Vec3, Vec3>> out;
+    constexpr double inf = std::numeric_limits<double>::infinity();
+    Vec3 lo{inf, inf, inf}, hi{-inf, -inf, -inf};
+    for (const auto& t : triangles) {
+        for (const Vec3& p : t) {
+            lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+            hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+        }
+    }
+    if (triangles.empty() || !(hi.x > lo.x) || !(hi.z > lo.z)) return out;
+    // The finest grid, about 0.25 m: each column's lowest and highest point
+    // drawn, from points over every triangle at most half a column apart.
+    constexpr double fine = 0.25;
+    const int nx = std::clamp(int(std::ceil((hi.x - lo.x) / fine)), 1, 1024);
+    const int nz = std::clamp(int(std::ceil((hi.z - lo.z) / fine)), 1, 1024);
+    const double sx = (hi.x - lo.x) / nx, sz = (hi.z - lo.z) / nz;
+    std::vector<double> low(size_t(nx) * size_t(nz), inf), high(size_t(nx) * size_t(nz), -inf);
+    const auto mark = [&](Vec3 p) {
+        const int cx = std::clamp(int((p.x - lo.x) / sx), 0, nx - 1);
+        const int cz = std::clamp(int((p.z - lo.z) / sz), 0, nz - 1);
+        const size_t c = size_t(cz) * size_t(nx) + size_t(cx);
+        low[c] = std::min(low[c], p.y);
+        high[c] = std::max(high[c], p.y);
+    };
+    const double spacing = std::min(sx, sz) * 0.5;
+    for (const auto& t : triangles) {
+        const Vec3 ab = t[1] - t[0], ac = t[2] - t[0];
+        const double longest = std::max({ab.length(), ac.length(), (t[2] - t[1]).length()});
+        const int n = std::clamp(int(std::ceil(longest / spacing)), 1, 512);
+        for (int i = 0; i <= n; ++i) {
+            for (int j = 0; i + j <= n; ++j) mark(t[0] + ab * (double(i) / n) + ac * (double(j) / n));
+        }
+    }
+    // Coarser grids of those (0.5 m to 2 m), the first with `most` boxes or fewer.
+    // (A column starting under head_high is a wall to anyone on the ground
+    // however low it starts: one band, so a hull's curving belly joins up.)
+    constexpr double step_over = 0.3, walk_under = 3.0, head_high = 1.5, band = 0.75;
+    for (const int f : {2, 3, 4, 6, 8}) {
+        const int gx = (nx + f - 1) / f, gz = (nz + f - 1) / f;
+        const size_t cells = size_t(gx) * size_t(gz);
+        std::vector<double> cl(cells, inf), ch(cells, -inf);
+        for (int z = 0; z < nz; ++z) {
+            for (int x = 0; x < nx; ++x) {
+                const size_t from = size_t(z) * size_t(nx) + size_t(x), to = size_t(z / f) * size_t(gx) + size_t(x / f);
+                cl[to] = std::min(cl[to], low[from]);
+                ch[to] = std::max(ch[to], high[from]);
+            }
+        }
+        // Each column's band (-1: nothing a body meets there).
+        std::vector<int> bands(cells, -1);
+        for (size_t c = 0; c < cells; ++c) {
+            if (ch[c] > lo.y + step_over && cl[c] < lo.y + walk_under) {
+                bands[c] = cl[c] < lo.y + head_high ? 0 : 1 + int((cl[c] - lo.y - head_high) / band);
+            }
+        }
+        const double cell_x = sx * f, cell_z = sz * f;
+        // Columns joined greedily into boxes, row by row (along x first) or
+        // column by column (along z first): whichever makes fewer.
+        const auto join = [&](bool rows) {
+            std::vector<std::pair<Vec3, Vec3>> boxes;
+            std::vector<uint8_t> used(cells, 0);
+            const int na = rows ? gz : gx, nb = rows ? gx : gz;
+            const auto at = [&](int a, int b) {
+                return rows ? size_t(a) * size_t(gx) + size_t(b) : size_t(b) * size_t(gx) + size_t(a);
+            };
+            const auto open = [&](int a, int b, int want) { return !used[at(a, b)] && bands[at(a, b)] == want; };
+            for (int a = 0; a < na; ++a) {
+                for (int b = 0; b < nb; ++b) {
+                    const int want = bands[at(a, b)];
+                    if (want < 0 || used[at(a, b)]) continue;
+                    int w = 1;
+                    while (b + w < nb && open(a, b + w, want)) ++w;
+                    int h = 1;
+                    for (; a + h < na; ++h) {
+                        bool whole = true;
+                        for (int k = 0; k < w && whole; ++k) whole = open(a + h, b + k, want);
+                        if (!whole) break;
+                    }
+                    double y0 = inf, y1 = -inf;
+                    for (int i = 0; i < h; ++i) {
+                        for (int k = 0; k < w; ++k) {
+                            const size_t c = at(a + i, b + k);
+                            used[c] = 1;
+                            y0 = std::min(y0, cl[c]);
+                            y1 = std::max(y1, ch[c]);
+                        }
+                    }
+                    const int x0 = rows ? b : a, x1 = rows ? b + w : a + h;
+                    const int z0 = rows ? a : b, z1 = rows ? a + h : b + w;
+                    boxes.emplace_back(Vec3{lo.x + x0 * cell_x, y0, lo.z + z0 * cell_z},
+                                       Vec3{std::min(hi.x, lo.x + x1 * cell_x), std::max(y1, y0 + 0.05),
+                                            std::min(hi.z, lo.z + z1 * cell_z)});
+                }
+            }
+            return boxes;
+        };
+        std::vector<std::pair<Vec3, Vec3>> by_rows = join(true), by_columns = join(false);
+        out = by_rows.size() <= by_columns.size() ? std::move(by_rows) : std::move(by_columns);
+        if (out.size() <= most) break;
+    }
+    return out;
+}
+
 std::optional<double> segment_hits_vehicle(Vec3 a, Vec3 b, Vec3 position, double yaw, const VehicleClass& vehicle,
-                                           double pitch, double roll) {
+                                           double pitch, double roll, bool landed) {
     // Slab test in the vehicle's own space.
     const Vec3 la = to_local(a, position, yaw, pitch, roll), lb = to_local(b, position, yaw, pitch, roll);
     const Vec3 d = lb - la;
     double t0 = 0, t1 = 1;
-    const double lo[3] = {vehicle.bounds_min.x, vehicle.bounds_min.y, vehicle.bounds_min.z};
-    const double hi[3] = {vehicle.bounds_max.x, vehicle.bounds_max.y, vehicle.bounds_max.z};
+    const auto [box_lo, box_hi] = vehicle.box(landed);
+    const double lo[3] = {box_lo.x, box_lo.y, box_lo.z};
+    const double hi[3] = {box_hi.x, box_hi.y, box_hi.z};
     const double o[3] = {la.x, la.y, la.z};
     const double v[3] = {d.x, d.y, d.z};
     for (int k = 0; k < 3; ++k) {
@@ -1287,20 +1527,24 @@ std::optional<double> segment_hits_vehicle(Vec3 a, Vec3 b, Vec3 position, double
 }
 
 double distance_to_vehicle(Vec3 point, Vec3 position, double yaw, const VehicleClass& vehicle, double pitch,
-                           double roll) {
+                           double roll, bool landed) {
     const Vec3 p = to_local(point, position, yaw, pitch, roll);
-    const double dx = std::max({vehicle.bounds_min.x - p.x, 0.0, p.x - vehicle.bounds_max.x});
-    const double dy = std::max({vehicle.bounds_min.y - p.y, 0.0, p.y - vehicle.bounds_max.y});
-    const double dz = std::max({vehicle.bounds_min.z - p.z, 0.0, p.z - vehicle.bounds_max.z});
+    const auto [lo, hi] = vehicle.box(landed);
+    const double dx = std::max({lo.x - p.x, 0.0, p.x - hi.x});
+    const double dy = std::max({lo.y - p.y, 0.0, p.y - hi.y});
+    const double dz = std::max({lo.z - p.z, 0.0, p.z - hi.z});
     return std::sqrt(dx * dx + dy * dy + dz * dz);
 }
 
 Vec3 vehicle_exit(const World& world, const MoveState& state, const VehicleClass& vehicle, const MoveParams& body) {
     const Vec3 at = state.position;
     const double yaw = state.yaw;
-    // Clear of its body on its left, else its right, behind it, ahead of it.
-    const std::array<Vec3, 4> sides{Vec3{vehicle.bounds_max.x + 0.8, 0, 0}, Vec3{vehicle.bounds_min.x - 0.8, 0, 0},
-                                    Vec3{0, 0, vehicle.bounds_min.z - 0.8}, Vec3{0, 0, vehicle.bounds_max.z + 0.8}};
+    // Clear of its body on its left, else its right, behind it, ahead of it
+    // (a landed flyer's as it stands: the droid starfighter's folded wings
+    // reach up to 1.6 m wider than its flying ones, admin report 375).
+    const auto [lo, hi] = vehicle.box(landed_box(vehicle, state));
+    const std::array<Vec3, 4> sides{Vec3{hi.x + 0.8, 0, 0}, Vec3{lo.x - 0.8, 0, 0}, Vec3{0, 0, lo.z - 0.8},
+                                    Vec3{0, 0, hi.z + 0.8}};
     // What it's on, or over (a hover vehicle rides its altitude over it, a
     // landed flyer its landed height): never anything over it.
     const World::Ground under = world.ground_at(at.x, at.z, at.y, 0.5);

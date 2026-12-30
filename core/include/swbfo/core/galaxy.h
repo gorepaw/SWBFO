@@ -66,6 +66,11 @@ struct GalaxyConfig {
 // Exit = <planet> x z (Galaxies coordinates). Throws std::runtime_error if it
 // can't be read, names no planet, or an instance's exit isn't on one.
 GalaxyConfig load_galaxy(const std::filesystem::path& path);
+// Every planet's towns and every instance's (load_hub_town_areas: as their
+// servers' set_towns has them) by its bake's stem (PlanetConfig::stem: what
+// net::Transfer::planet names), for a client (ClientConfig::town_areas).
+// Throws std::runtime_error if a file can't be read.
+std::map<std::string, std::vector<GroundCircle>> load_galaxy_town_areas(const std::filesystem::path& path);
 
 // The planets other than the home one, each on a world server of its own
 // with its hub, in this process (as a hub's battles are), and the starports

@@ -34,6 +34,7 @@
 #include "swg/keyframe_animation.h"
 #include "swg/tre_library.h"
 #include "swbfo/core/conquest.h"
+#include "swbfo/core/vehicle.h"
 #include "swbfo/core/world.h"
 
 namespace {
@@ -1561,10 +1562,12 @@ int cmd_export_vehicle(const std::vector<std::string>& args) {
     }
     // Unposed first: its box (posed, segments sit in their bones' spaces).
     const ModelExport model = export_model(library, geometry, out_dir, out_dir / "textures", textures_written);
+    std::optional<ModelExport> posed;
     if (!clips.empty()) {
-        const ModelExport posed =
-            export_model(library, geometry, out_dir, out_dir / "textures", textures_written, clips);
-        std::cerr << std::format("  posed: {} segments, {} skipped, {} clips\n", posed.segments, posed.skipped,
+        // (A walker's solids through its steps: sweep_solids.)
+        posed = export_model(library, geometry, out_dir, out_dir / "textures", textures_written, clips, {}, {}, {}, {},
+                             kind == "walker");
+        std::cerr << std::format("  posed: {} segments, {} skipped, {} clips\n", posed->segments, posed->skipped,
                                  clips.size());
     }
     out << "Model = " << geometry << ".gltf\n";
@@ -1588,6 +1591,63 @@ int cmd_export_vehicle(const std::vector<std::string>& args) {
         }
         out << std::format("Bounds = {:.3f} {:.3f} {:.3f} {:.3f} {:.3f} {:.3f}\n", lo[0], lo[1], lo[2], hi[0], hi[1],
                            hi[2]);
+    }
+    // Its box landed, where its landed pose (the takeoff clip's first frame)
+    // stands apart from its model's own by more than a few centimeters: the
+    // droid starfighter on its folded wings, its body 5 m up, where its box
+    // lay flat on the ground under it (admin report 375). Every other
+    // flyer's model rests in its landed pose already.
+    if (model.segments > 0 && posed && posed->landed && posed->landed_min[1] < posed->landed_max[1]) {
+        float apart = 0;
+        for (size_t k = 0; k < 3; ++k) {
+            apart = std::max({apart, std::abs(posed->landed_min[k] - model.min[k]),
+                              std::abs(posed->landed_max[k] - model.max[k])});
+        }
+        if (apart > 0.05f) {
+            out << std::format("LandedBounds = {:.3f} {:.3f} {:.3f} {:.3f} {:.3f} {:.3f}\n", posed->landed_min[0],
+                               posed->landed_min[1], posed->landed_min[2], posed->landed_max[0],
+                               posed->landed_max[1], posed->landed_max[2]);
+        }
+    }
+    // A flyer's solids landed, to players on foot: boxes round the columns
+    // of what's drawn in its landed pose low enough to walk into (core
+    // landed_solids_of), so a body walks under the droid starfighter's belly,
+    // 5 m up, and is stopped by its legs (the owner, 2026-12-30: "yes,
+    // landed ships should block players").
+    if (kind == "flyer") {
+        const auto& drawn = posed && posed->landed ? posed->solid_triangles : model.solid_triangles;
+        std::vector<std::array<core::Vec3, 3>> triangles;
+        triangles.reserve(drawn.size());
+        for (const auto& t : drawn) {
+            triangles.push_back({core::Vec3{t[0][0], t[0][1], t[0][2]}, core::Vec3{t[1][0], t[1][1], t[1][2]},
+                                 core::Vec3{t[2][0], t[2][1], t[2][2]}});
+        }
+        const auto solids = core::landed_solids_of(triangles);
+        for (const auto& [lo, hi] : solids) {
+            out << std::format("LandedSolid = {:.3f} {:.3f} {:.3f} {:.3f} {:.3f} {:.3f}\n", lo.x, lo.y, lo.z, hi.x,
+                               hi.y, hi.z);
+        }
+        std::cerr << std::format("  landed: {} solids from {} triangles\n", solids.size(), triangles.size());
+    } else {
+        // A ground vehicle's solids, to players on foot: the same columns of
+        // what's drawn of it, a walker's through every step of its clips
+        // (where its legs go in any of them), so a body walks under an
+        // AT-AT's belly and is stopped by its legs; a hover vehicle's or
+        // turret's, its model as it stands (the owner, 2026-12-30: "lets
+        // handle speedersm tanks walkers bots and creatures then").
+        const auto& drawn = posed && !posed->solid_triangles.empty() ? posed->solid_triangles : model.solid_triangles;
+        std::vector<std::array<core::Vec3, 3>> triangles;
+        triangles.reserve(drawn.size());
+        for (const auto& t : drawn) {
+            triangles.push_back({core::Vec3{t[0][0], t[0][1], t[0][2]}, core::Vec3{t[1][0], t[1][1], t[1][2]},
+                                 core::Vec3{t[2][0], t[2][1], t[2][2]}});
+        }
+        const auto solids = core::landed_solids_of(triangles);
+        for (const auto& [lo, hi] : solids) {
+            out << std::format("Solid = {:.3f} {:.3f} {:.3f} {:.3f} {:.3f} {:.3f}\n", lo.x, lo.y, lo.z, hi.x, hi.y,
+                               hi.z);
+        }
+        std::cerr << std::format("  solid: {} boxes from {} triangles\n", solids.size(), triangles.size());
     }
     // Where each gun's shots leave the model (bug report 265).
     const std::vector<std::vector<WeaponFirePoints>> fire_points = vehicle_fire_points(vehicle);

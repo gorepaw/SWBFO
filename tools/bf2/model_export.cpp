@@ -578,7 +578,7 @@ ModelExport export_model(const AssetLibrary& library, std::string_view name, con
                          const std::vector<ModelClip>& clips,
                          const std::map<std::string, std::string>& bone_rename,
                          std::string_view out_name, std::string_view override_texture,
-                         const std::vector<ModelBone>& extra_bones) {
+                         const std::vector<ModelBone>& extra_bones, bool sweep_solids) {
     const UcfbNode* modl = library.model(name);
     if (modl == nullptr) {
         throw std::runtime_error("no model " + std::string(name));
@@ -599,6 +599,87 @@ ModelExport export_model(const AssetLibrary& library, std::string_view name, con
     // With clips, a mesh per bone (segments left in their bone's space);
     // without, one mesh (index 0 here) in model space.
     const bool animated = !clips.empty() && !skeleton.bones.empty();
+    // A flyer's landed pose (ModelExport::landed): its takeoff clip's first
+    // frame, each bone's world turn and place (pose_of keeps dummyroot's
+    // place, as vehicles.gd's hold_root does).
+    const ModelClip* takeoff = nullptr;
+    for (const ModelClip& clip : clips) {
+        if (clip.name == "takeoff" || clip.name == "2e85b141") takeoff = &clip;
+    }
+    AnimationSkeleton landed_skeleton;
+    std::vector<Quat> landed_rotation;
+    std::vector<Vec3> landed_position;
+    if (animated && takeoff != nullptr && takeoff->animation.frame_count > 0) {
+        landed_skeleton = model_animation_skeleton(library, name);
+        pose_of(landed_skeleton, &takeoff->animation, 0, landed_rotation, landed_position);
+        result.landed = !landed_skeleton.joints.empty();
+    }
+    // A vertex where the landed pose puts it: `local` in its bone's space
+    // (a skinned vertex's, or a segment's on a bone's node), else `bind`
+    // (a segment left in model space doesn't move).
+    const auto mark_landed = [&](const std::string* bone, const std::array<float, 3>& local,
+                                 const std::array<float, 3>& bind) {
+        if (!result.landed) return;
+        Vec3 p{bind[0], bind[1], bind[2]};
+        if (bone != nullptr) {
+            if (const int j = landed_skeleton.find(name_hash(*bone)); j >= 0) {
+                p = landed_position[size_t(j)] + rotate(landed_rotation[size_t(j)], Vec3{local[0], local[1], local[2]});
+            }
+        }
+        const float at[3] = {p.x, p.y, p.z};
+        for (size_t k = 0; k < 3; ++k) {
+            result.landed_min[k] = std::min(result.landed_min[k], at[k]);
+            result.landed_max[k] = std::max(result.landed_max[k], at[k]);
+        }
+    };
+    // A walker's steps (`sweep_solids`, bf2tool export-vehicle's walkers):
+    // its rest pose and each of its clips' (but its fall, death*), a dozen
+    // poses to a clip; its solid triangles are every one of those poses'
+    // (the owner, 2026-12-30: "lets handle speedersm tanks walkers bots and
+    // creatures then": its Solid boxes stand where its legs go in any step).
+    std::vector<std::pair<std::vector<Quat>, std::vector<Vec3>>> sweep;
+    if (animated && sweep_solids && !result.landed) {
+        if (landed_skeleton.joints.empty()) landed_skeleton = model_animation_skeleton(library, name);
+        if (!landed_skeleton.joints.empty()) {
+            sweep.emplace_back();
+            pose_of(landed_skeleton, nullptr, 0, sweep.back().first, sweep.back().second);
+            for (const ModelClip& clip : clips) {
+                const uint32_t frames = clip.animation.frame_count;
+                if (clip.name.starts_with("death") || frames == 0) continue;
+                const uint32_t step = std::max<uint32_t>(1, frames / 12);
+                for (uint32_t f = 0; f < frames; f += step) {
+                    sweep.emplace_back();
+                    pose_of(landed_skeleton, &clip.animation, f, sweep.back().first, sweep.back().second);
+                }
+            }
+        }
+    }
+    // A vertex's place in one of those poses, as mark_landed finds it.
+    const auto swept_point = [&](size_t pose, const std::string* bone, const std::array<float, 3>& local,
+                                 const std::array<float, 3>& bind) {
+        Vec3 p{bind[0], bind[1], bind[2]};
+        if (bone != nullptr) {
+            if (const int j = landed_skeleton.find(name_hash(*bone)); j >= 0) {
+                const Vec3 at{local[0], local[1], local[2]};
+                p = sweep[pose].second[size_t(j)] + rotate(sweep[pose].first[size_t(j)], at);
+            }
+        }
+        return std::array<float, 3>{p.x, p.y, p.z};
+    };
+    // The triangles drawn as it stands landed (ModelExport::solid_triangles):
+    // its landed pose's, else (no clips) its model's own. A vertex's place
+    // there, as mark_landed finds it. (A walker's: its steps', above.)
+    const bool keep_solid = result.landed || !animated || !sweep.empty();
+    const auto solid_point = [&](const std::string* bone, const std::array<float, 3>& local,
+                                 const std::array<float, 3>& bind) {
+        Vec3 p{bind[0], bind[1], bind[2]};
+        if (result.landed && bone != nullptr) {
+            if (const int j = landed_skeleton.find(name_hash(*bone)); j >= 0) {
+                p = landed_position[size_t(j)] + rotate(landed_rotation[size_t(j)], Vec3{local[0], local[1], local[2]});
+            }
+        }
+        return std::array<float, 3>{p.x, p.y, p.z};
+    };
     std::map<std::string, swg::Gltf::Mesh> bone_meshes;  // bone -> its segments
     swg::Gltf::Mesh mesh{lowercase(name), {}};
     swg::Gltf::Mesh skinned_mesh{lowercase(name) + "_skinned", {}};  // animated: skinned segments
@@ -621,8 +702,11 @@ ModelExport export_model(const AssetLibrary& library, std::string_view name, con
                                          [&](const ModelBone& b) { return b.name == segment.bone; });
         const Transform segment_bone = on_node || skinned ? Transform{} : skeleton.model_transform(segment.bone);
         std::vector<Vec3> positions, normals;
+        std::vector<std::array<float, 3>> solid;  // (keep_solid: solid_point's)
+        std::vector<std::vector<std::array<float, 3>>> swept(sweep.size());  // (each of a walker's poses')
         for (size_t i = 0; i < segment.positions.size(); ++i) {
             Transform bone = segment_bone;
+            const std::string* moved_by = on_node ? &segment.bone : nullptr;  // (landed: mark_landed)
             if (skinned) {
                 const size_t mapped = segment.vertex_bones[i] < segment.bone_map.size()
                                           ? segment.bone_map[segment.vertex_bones[i]]
@@ -630,9 +714,17 @@ ModelExport export_model(const AssetLibrary& library, std::string_view name, con
                 const size_t joint = mapped < skeleton.bones.size() ? mapped : 0;
                 bone = skeleton.model_transform(skeleton.bones[joint].name);
                 joints.push_back({uint16_t(joint), 0, 0, 0});
+                moved_by = &skeleton.bones[joint].name;
             }
             const Transform turn{bone.rotation, {0, 0, 0}};
             const auto p = bone.apply(segment.positions[i]);
+            mark_landed(animated ? moved_by : nullptr, segment.positions[i], p);
+            if (keep_solid && sweep.empty()) {
+                solid.push_back(solid_point(animated ? moved_by : nullptr, segment.positions[i], p));
+            }
+            for (size_t q = 0; q < sweep.size(); ++q) {
+                swept[q].push_back(swept_point(q, moved_by, segment.positions[i], p));
+            }
             const auto n = turn.apply(segment.normals[i]);
             positions.push_back({p[0], p[1], p[2]});
             normals.push_back({n[0], n[1], n[2]});
@@ -642,6 +734,17 @@ ModelExport export_model(const AssetLibrary& library, std::string_view name, con
             }
         }
         const std::vector<uint32_t>& triangles = segment.triangles;
+        if (keep_solid && !(segment.flags & material_glow)) {  // (not an engine's glow)
+            for (size_t q = 0; q < std::max<size_t>(1, sweep.size()); ++q) {
+                const std::vector<std::array<float, 3>>& at = sweep.empty() ? solid : swept[q];
+                for (size_t k = 0; k + 2 < triangles.size(); k += 3) {
+                    if (triangles[k] < at.size() && triangles[k + 1] < at.size() && triangles[k + 2] < at.size()) {
+                        result.solid_triangles.push_back(
+                            {at[triangles[k]], at[triangles[k + 1]], at[triangles[k + 2]]});
+                    }
+                }
+            }
+        }
 
         swg::Gltf::Primitive primitive;
         primitive.attributes["POSITION"] = gltf.add_vec3(positions, true);

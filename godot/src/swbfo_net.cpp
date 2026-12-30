@@ -272,6 +272,20 @@ godot::Error SwbfoClient::set_world_vehicles(const godot::String& dir) {
     return godot::OK;
 }
 
+godot::Error SwbfoClient::set_town_areas(const godot::String& galaxy, const godot::String& hub) {
+    try {
+        auto areas = std::make_shared<std::map<std::string, std::vector<core::GroundCircle>>>();
+        if (!galaxy.is_empty()) *areas = core::load_galaxy_town_areas(to_std(galaxy));
+        // (Under the key "": our planet at start, whatever its bake; start() files it.)
+        if (!hub.is_empty()) (*areas)[""] = core::load_hub_town_areas(to_std(hub));
+        town_areas_ = std::move(areas);
+    } catch (const std::exception& error) {
+        godot::UtilityFunctions::push_error("set_town_areas: ", error.what());
+        return godot::ERR_CANT_OPEN;
+    }
+    return godot::OK;
+}
+
 godot::Array SwbfoClient::get_vehicle_classes() const {
     return vehicle_class_dicts(client() ? client()->vehicle_classes()
                                         : std::span<const core::VehicleClass>(world_vehicles_));
@@ -2952,6 +2966,11 @@ godot::Array vehicle_class_dicts(std::span<const core::VehicleClass> classes) {
         entry["track_offset"] = to_godot(v.track_offset);
         entry["bounds_min"] = to_godot(v.bounds_min);
         entry["bounds_max"] = to_godot(v.bounds_max);
+        if (v.has_landed_box) {
+            // A flyer's box landed, as it's drawn then (admin report 375).
+            entry["landed_bounds_min"] = to_godot(v.landed_min);
+            entry["landed_bounds_max"] = to_godot(v.landed_max);
+        }
         entry["explosion_effect"] = godot::String::utf8(v.explosion_effect.c_str());
         entry["explosion_radius"] = v.explosion_outer;
         // Its end (vehicles.gd draws it as it's seen to go).
@@ -3609,6 +3628,16 @@ godot::Error SwbfoClient::start(const godot::String& server, const godot::String
     config.battlefield = battlefield_;
     config.world_vehicles = world_vehicles_;
     config.structures = structures_;
+    // Where vehicles aren't solid to us (set_town_areas): a hosted server's
+    // own hub's towns for our planet, over the galaxy's.
+    if (town_areas_ && town_areas_->contains("")) {
+        auto areas = std::make_shared<std::map<std::string, std::vector<core::GroundCircle>>>(*town_areas_);
+        (*areas)[std::filesystem::path(bake_).filename().string()] = areas->at("");
+        areas->erase("");
+        config.town_areas = std::move(areas);
+    } else {
+        config.town_areas = town_areas_;
+    }
     // Battles a hub sends us to: their battlefield file, by name.
     auto find_battlefield = [dir = battlefield_dir_](const std::string& id) -> std::optional<core::Battlefield> {
         if (dir.empty() || id.find_first_of("/\\.") != std::string::npos) {
@@ -4364,6 +4393,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("set_loadout", "path"), &SwbfoClient::set_loadout);
     ClassDB::bind_method(D_METHOD("set_battlefield", "path"), &SwbfoClient::set_battlefield);
     ClassDB::bind_method(D_METHOD("set_world_vehicles", "dir"), &SwbfoClient::set_world_vehicles);
+    ClassDB::bind_method(D_METHOD("set_town_areas", "galaxy", "hub"), &SwbfoClient::set_town_areas);
     ClassDB::bind_method(D_METHOD("get_vehicle_classes"), &SwbfoClient::get_vehicle_classes);
     ClassDB::bind_method(D_METHOD("get_vehicle_labels"), &SwbfoClient::get_vehicle_labels);
     ClassDB::bind_method(D_METHOD("set_bot", "enabled"), &SwbfoClient::set_bot);

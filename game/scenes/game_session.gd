@@ -529,6 +529,14 @@ func start_session(config: Dictionary) -> bool:
 	# Outside a match, the world's vehicles (Galaxies' personal ones), as the server has them.
 	if DirAccess.dir_exists_absolute(_os_path("vehicles")):
 		_client.set_world_vehicles(_os_path("vehicles"))
+	# The planets' towns, as the servers have them (their hub files): vehicles
+	# aren't solid to us on foot in a town (the owner, 2026-12-30: "Outside
+	# towns only"). Hosting: our own hub's, for our planet.
+	var town_galaxy := _os_path(str(_config.get("galaxy", "hubs/galaxy.ini")))
+	var town_hub := str(_config.get("hub", "")) if _server != null else ""
+	if _client.has_method("set_town_areas") and (FileAccess.file_exists(town_galaxy) or town_hub != ""):
+		_client.set_town_areas(town_galaxy if FileAccess.file_exists(town_galaxy) else "",
+				_os_path(town_hub) if town_hub != "" else "")
 	# Player structures' types, to put those the server sends into the world.
 	if FileAccess.file_exists("res://structures/structures.ini"):
 		_client.set_structures(_os_path("structures/structures.ini"), _os_path("imported_assets/structures"))

@@ -181,6 +181,28 @@ struct MoveState {
     friend bool operator==(const MoveState&, const MoveState&) = default;
 };
 
+// A solid that isn't the world's, set for one tick (MoveParams::blockers): a
+// landed ship's piece (vehicle.h, add_landed_blockers). An upright box round
+// (x, z), half_x by half_z across along its own axes (turned: a world offset
+// d is d.x * cos_yaw - d.z * sin_yaw along its x, d.x * sin_yaw + d.z *
+// cos_yaw along its z), from `bottom` up to `top` (world heights). A body
+// meets it as a wall where it's more than a step over its feet and lower
+// than its head, and stands on its top as on a floor where that's a step or
+// less over them; a body whose middle is inside one (a ship landed on it, or
+// summoned onto it) meets none until it's walked out, never shut in.
+// Ground vehicles too (add_vehicle_blockers: speeders, tanks, walkers,
+// turrets, mounts). Players' alone, outside towns (vehicles_block_at): bots,
+// NPCs and creatures walk through them.
+struct MoveBlocker {
+    double x = 0, z = 0;
+    double cos_yaw = 1, sin_yaw = 0;
+    double half_x = 0, half_z = 0;
+    double bottom = 0, top = 0;
+    // How fast its vehicle goes (m/s, world): shove_out_of_blockers puts a
+    // body aside of it.
+    double vx = 0, vz = 0;
+};
+
 // Movement tuning. Defaults are Battlefront II's com_inf_default soldier;
 // gear changes them (see CharacterStats).
 struct MoveParams {
@@ -239,7 +261,30 @@ struct MoveParams {
     // HOUSING.md, Locked doors): set by the server and the client just for
     // the tick they simulate (it points into their own list).
     std::span<const uint64_t> locked_structures;
+    // Landed ships near a player on foot (MoveBlocker; the owner,
+    // 2026-12-30): set by the server and the client just for the tick they
+    // simulate, from the same ships, as locked_structures.
+    // (And ground vehicles; outside towns only: vehicles_block_at.)
+    std::span<const MoveBlocker> blockers;
 };
+
+// Whether a blocker is a wall to a body with feet at `feet`: more than a step
+// over them (lower, it's stepped onto) and lower than its head.
+bool blocker_walls(const MoveBlocker& b, double feet, const MoveParams& params);
+
+// A player on foot standing at `at` (feet), its middle in a blocker or nearer
+// one than its radius (a vehicle driven into it), put out of them (the owner,
+// 2026-12-30: "lets handle speedersm tanks walkers bots and creatures
+// then"). Out aside of the way a moving one goes, on the side of it the body
+// is on, else out behind it, else its far side; never ahead of it (it would
+// meet it again next tick, shoved along in front of it). Standing still, out
+// its nearest side. Each way tried through the world's walls (resolve_walls,
+// as a step of the body's own), kept only if it gets all the way out and
+// over ground: never into a wall or under the terrain. None does: where it
+// is (a body inside one walks out: simulate_move). No damage: Battlefront's
+// vehicles don't hurt the soldiers they run into here (none was ever read).
+Vec3 shove_out_of_blockers(const World& world, Vec3 at, std::span<const MoveBlocker> blockers,
+                           const MoveParams& body, std::span<const uint64_t> locked = {});
 
 // Advances a character by one tick of `dt` seconds through the world
 // (terrain, building floors and walls). Pure and deterministic: the server

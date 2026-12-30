@@ -1316,10 +1316,21 @@ func segment_hit(a: Vector3, b: Vector3, entity: int, team: int) -> float:
 		if entry.has("tilt"):  # (its box as the server has it: level)
 			drawn.basis = Basis((entry["tilt"] as Quaternion).inverse()) * drawn.basis
 		var to_local := drawn.affine_inverse()
-		var t := _box_hit(to_local * a, to_local * b, cls["bounds_min"], cls["bounds_max"])
+		var box := box_of(cls, v)
+		var t := _box_hit(to_local * a, to_local * b, box[0], box[1])
 		if t >= 0.0 and (best < 0.0 or t < best):
 			best = t
 	return best
+
+
+# A vehicle's box [lo, hi] (its model's space) in vehicle state `v`
+# (get_vehicles'), as core's VehicleClass::box: a flyer on the ground, its
+# landed pose's (landed_bounds_*: the droid starfighter stands on its folded
+# wings, its body 5 m up; admin report 375), else its bounds.
+static func box_of(c: Dictionary, v: Dictionary) -> Array:
+	if str(c.get("kind", "")) == "flyer" and bool(v.get("grounded", false)) and c.has("landed_bounds_min"):
+		return [c["landed_bounds_min"], c["landed_bounds_max"]]
+	return [c.get("bounds_min", Vector3.ZERO), c.get("bounds_max", Vector3.ZERO)]
 
 
 # Slab test: where along la..lb (0..1) it enters the box lo..hi, or -1.
@@ -1664,8 +1675,9 @@ func enterable(vehicles: Array, position: Vector3, team := -1, me := 0, is_space
 		if c.is_empty():
 			continue
 		var local: Vector3 = Basis(Vector3.UP, float(v["yaw"]) + PI).inverse() * (chest - (v["position"] as Vector3))
-		var lo: Vector3 = c["bounds_min"]
-		var hi: Vector3 = c["bounds_max"]
+		var box := box_of(c, v)
+		var lo: Vector3 = box[0]
+		var hi: Vector3 = box[1]
 		var d := Vector3(maxf(maxf(lo.x - local.x, 0.0), local.x - hi.x), maxf(maxf(lo.y - local.y, 0.0), local.y - hi.y),
 				maxf(maxf(lo.z - local.z, 0.0), local.z - hi.z)).length()
 		# (core use_vehicle: enter_reach, a flyer's 1.5 m more.)
