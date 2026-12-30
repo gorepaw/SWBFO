@@ -243,8 +243,54 @@ func _template(index: int) -> Node3D:
 	if _templates.has(index):
 		return _templates[index]
 	var node := _load(str(class_of(index).get("model", "")))
+	hold_aimers(node)
 	_templates[index] = node
 	return node
+
+
+# Admin report 368 ("that walkers head is messed up"): Battlefront II poses a
+# vehicle's aimers and barrels (its AimerNodeName, BarrelNodeName and
+# TurretNodeName nodes) by aim, never by its clips, and the walkers' clips
+# hold some of them in a frame of their own, not the one the model is skinned
+# in. The AT-AT's every clip turned its head half a turn about a slanted axis
+# (on its side, upside down, its chin and side guns left hanging ahead of it),
+# an AT-ST turning on the spot did the same to its ear guns and chin guns,
+# and the AT-TE's cannon sat 3.9 m ahead of its mount. Each clip's tracks on
+# a bone named aimer* or barrel*, and on the bones under it, are taken out,
+# so those parts rest as modelled on what carries them (the AT-AT's head
+# still rides its body's sway), and a gunner's turret turns by its aim alone
+# (_aim_turrets), the clip no longer setting it back each frame. Returns the
+# tracks taken out.
+static func hold_aimers(node: Node3D) -> int:
+	if node == null:
+		return 0
+	var skeletons := node.find_children("*", "Skeleton3D", true, false)
+	if skeletons.is_empty():
+		return 0
+	var skeleton: Skeleton3D = skeletons[0]
+	var held := {}  # bone index -> true
+	for bone in skeleton.get_bone_count():
+		var at: int = bone
+		while at >= 0:
+			var bone_name := skeleton.get_bone_name(at).to_lower()
+			if bone_name.begins_with("aimer") or bone_name.begins_with("barrel"):
+				held[bone] = true
+				break
+			at = skeleton.get_bone_parent(at)
+	if held.is_empty():
+		return 0
+	var taken := 0
+	for player: AnimationPlayer in node.find_children("*", "AnimationPlayer", true, false):
+		for clip: String in player.get_animation_list():
+			var anim := player.get_animation(clip)
+			for t in range(anim.get_track_count() - 1, -1, -1):
+				var path := anim.track_get_path(t)
+				if path.get_subname_count() == 0:
+					continue
+				if held.has(skeleton.find_bone(str(path.get_subname(0)))):
+					anim.remove_track(t)
+					taken += 1
+	return taken
 
 
 func _load(model: String) -> Node3D:
