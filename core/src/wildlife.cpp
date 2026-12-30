@@ -252,6 +252,12 @@ constexpr double wander_sight_height = 1.0;
 // How far off an indoor camp's floor (CampSpawn::height) a spot may be, for a
 // step or a ramp: not a storey (random_point_around).
 constexpr double indoor_floor_slack = 1.5;
+// The least Radius a camp or lair with a Height (a building's or a cave's
+// rooms) keeps; out of doors it's 5 m (a lair's 4). Indoors, as its file
+// says: a room's camp held at 5 m put its members up to 3.25 m out, past its
+// room's walls (admin report 369: a Tosche Station raider put in the wall,
+// out of anyone's reach; see swbfo_hub_audit --indoor-camps).
+constexpr double indoor_min_radius = 0.5;
 // Moving and not this far on in this long: stuck (a wall in the way).
 constexpr double stuck_distance = 0.5;
 constexpr double stuck_seconds = 2.0;
@@ -330,11 +336,11 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
                 throw std::runtime_error(where + ": [lair] needs Type");
             }
             l.position = parse_xz(s.get("Position").value_or(""), where + ": [lair] Position");
-            l.radius = std::max(4.0, s.number("Radius", 25));
-            l.count = std::clamp(int(s.number("Count", 4)), 1, 16);
             if (s.get("Height")) {
                 l.height = s.number("Height", 0);
             }
+            l.radius = std::max(l.height ? indoor_min_radius : 4.0, s.number("Radius", 25));
+            l.count = std::clamp(int(s.number("Count", 4)), 1, 16);
             l.den = !same_ci(s.get("Den").value_or("yes"), "no");
             source(HubPlaceKind::lair, out.lairs.size(), s);
             out.lairs.push_back(std::move(l));
@@ -374,10 +380,10 @@ WorldSpawns load_world_spawns(const std::filesystem::path& path) {
             CampSpawn c;
             c.name = s.get("Name").value_or("Bandit Camp");
             c.position = parse_xz(s.get("Position").value_or(""), where + ": [camp] Position");
-            c.radius = std::max(5.0, s.number("Radius", 22));
             if (s.get("Height")) {
                 c.height = s.number("Height", 0);
             }
+            c.radius = std::max(c.height ? indoor_min_radius : 5.0, s.number("Radius", 22));
             if (const auto missions = s.get("Missions")) {
                 c.missions = !(same_ci(*missions, "no") || same_ci(*missions, "false") || *missions == "0");
             }
@@ -637,9 +643,14 @@ Vec3 WorldPopulation::random_point_around(Vec3 center, double radius, std::optio
     // Somewhere dry and open, reached straight from the middle (not in a
     // building, behind its wall nor up against one: by Mos Eisley an eopie
     // grazing toward a point past a house's wall pressed into it for good);
-    // else somewhere dry; else anywhere (a lair on a lake's shore).
+    // else somewhere dry reached straight from the middle, though by a wall;
+    // indoors (a floor given) else its middle; out of doors else somewhere
+    // dry; else anywhere (a lair on a lake's shore). Never, indoors, a spot
+    // seen only through a wall: in the room behind it, or shut in between
+    // a room's wall and the building's outer one (admin report 369: a Tosche
+    // Station raider put in the wall, where no one could get at him).
     const Vec3 middle = feet_at(world_.clamp(center)) + Vec3{0, wander_sight_height, 0};
-    std::optional<Vec3> dry, any;
+    std::optional<Vec3> dry, any, seen;
     for (int attempt = 0; attempt < 8; ++attempt) {
         const double angle = random_unit() * 2.0 * std::numbers::pi;
         const double r = std::sqrt(random_unit()) * radius;
@@ -648,14 +659,17 @@ Vec3 WorldPopulation::random_point_around(Vec3 center, double radius, std::optio
         // what's outside nor down a storey (a Corvette's decks, D3).
         if (floor && std::abs(p.y - *floor) > indoor_floor_slack) continue;
         if (!any) any = p;
-        if (world_.swim_floor_at(p.x, p.z)) continue;
+        if (world_.swim_floor_at(p.x, p.z, p.y)) continue;  // (a bunker under a lake is dry)
         if (!dry) dry = p;
-        if (!world_.overlaps_walls(p, wander_clearance, wander_clearance_height, 0.4) &&
-            !world_.walk_blocked(middle, p + Vec3{0, wander_sight_height, 0})) {
-            return p;
+        const bool clear = !world_.overlaps_walls(p, wander_clearance, wander_clearance_height, 0.4);
+        if (clear || !seen) {
+            const bool in_sight = !world_.walk_blocked(middle, p + Vec3{0, wander_sight_height, 0});
+            if (in_sight && clear) return p;
+            if (in_sight) seen = p;
         }
     }
-    if (floor && !dry) return middle - Vec3{0, wander_sight_height, 0};  // (its middle, then)
+    if (seen) return *seen;
+    if (floor) return middle - Vec3{0, wander_sight_height, 0};  // (its middle, then)
     return dry ? *dry : *any;
 }
 

@@ -99,6 +99,10 @@ void test_load_tatooine_spawns() {
     CHECK(camp("Swoop Gang Hangout") != nullptr && camp("Swoop Gang Hangout")->missions &&
           !camp("Swoop Gang Hangout")->height);
     CHECK(camp("Durr Roddack") != nullptr && !camp("Durr Roddack")->missions);
+    // A room's camp keeps its own Radius (Tosche Station's warehouse raiders,
+    // two to a 4 m room: admin report 369); out of doors it's 5 m at least.
+    CHECK(camp("Warehouse Raiders") != nullptr && std::abs(camp("Warehouse Raiders")->radius - 1.0) < 1e-9);
+    for (const CampSpawn& c : legacy.camps) CHECK(c.height || c.radius >= 5.0);
     // Named elites are bosses (Boss = yes: rare jewelry); their gangs aren't.
     const auto bandit = [&](const char* id) -> const BanditArchetype* {
         for (const BanditArchetype& b : legacy.bandits) {
@@ -188,6 +192,58 @@ void test_grazing_beside_a_wall() {
     CHECK(client.spawned() && pop.awake_groups() == 1);
     CHECK(furthest < 4.0);  // never past it
     CHECK(closest > eopie.radius + 0.1);  // nor pressed against it
+}
+
+// A camp in a building's narrow passage (2 m wide: no spot 1 m clear of its
+// walls): its members are put, and walk, in the passage or at its middle,
+// never past its walls, in the room behind or shut in between walls (admin
+// report 369: a Tosche Station raider in the wall, out of anyone's reach).
+void test_indoor_camp_never_behind_a_wall() {
+    const Heightfield ground(101, 4.0, -200.0, -200.0, std::vector<float>(101 * 101, 0.0f));
+    World world(ground);
+    BuildingCollision building;
+    building.walls.push_back({{-60, 0, 1}, {60, 0, 1}, 3});    // the passage's walls, z -1 to 1,
+    building.walls.push_back({{-60, 0, -1}, {60, 0, -1}, 3});
+    building.walls.push_back({{-60, 0, 1.25}, {60, 0, 1.25}, 3});  // and a room's behind one
+    world.add_building(building, {});
+    LoopbackHub hub;
+    LoopbackLink srv_link(hub, {1, 1});
+    LoopbackLink cli_link(hub, {2, 1});
+    ServerConfig scfg;
+    scfg.spawn = {-20, 0, 0};
+    scfg.loadout.weapons[primary_slot] = test_rifle();
+    scfg.pvp_enabled = false;
+    GameServer server(srv_link, world, scfg);
+
+    WorldSpawns spawns;
+    BanditArchetype barch;
+    barch.id = "raider";
+    barch.name = "Desert Demon Brawler";
+    barch.template_path = "object/mobile/shared_dressed_tatooine_desert_demon_brawler.iff";
+    barch.health = 200;
+    barch.aggro_radius = 5;
+    spawns.bandits.push_back(barch);
+    spawns.camps.push_back({"Warehouse Raiders", {0, 0, 0}, 4.0, std::vector<std::string>(16, "raider")});
+    spawns.camps.back().height = 0.0;  // (on the floor: put up to 2.6 m out, past the walls)
+    WorldPopulation pop(server, world, nullptr, spawns, nullptr, {{barch.template_path, uint8_t(1)}});
+    pop.spawn_all();
+    CHECK(pop.bandit_count() == 16);
+    ClientConfig ccfg{.server = {1, 1}, .name = "Watcher", .loadout = scfg.loadout};
+    GameClient client(cli_link, world, ccfg);
+
+    double furthest = 0;
+    for (double now = 0; now < 60; now += 1.0 / 30.0) {
+        client.update(now);
+        server.update(now);
+        pop.update(now);
+        for (const uint32_t e : pop.mob_entities()) {
+            if (const auto info = server.npc_info(e); info && info->life == Life::alive) {
+                furthest = std::max(furthest, std::abs(info->state.position.z));
+            }
+        }
+    }
+    CHECK(client.spawned());
+    CHECK(furthest < 1.0);  // all in the passage
 }
 
 void test_creature_behaviors_leash_and_respawn() {
@@ -2310,6 +2366,7 @@ int main() {
     test_body_stays_while_loot_remains();
     test_load_tatooine_spawns();
     test_grazing_beside_a_wall();
+    test_indoor_camp_never_behind_a_wall();
     test_creature_behaviors_leash_and_respawn();
     test_lair_den();
     test_lair_den_shot_where_drawn();

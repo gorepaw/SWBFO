@@ -78,6 +78,20 @@
 // the ground round them stopped by the rock, and what the hub places in it
 // on its rooms' floors, not in its rock (see audit_caves).
 //
+// --indoor-camps checks, instead, every camp and lair with a Height (on a
+// building's or a cave's floor): that its middle stands on that floor, else
+// its members put there stand on whatever's under it (a Height set over its
+// floor, or for one since moved: OFF ITS FLOOR, when they're put there 1
+// time in 10 or more); and how often its members are put at its very middle
+// or by a wall, as WorldPopulation::random_point_around picks their spots
+// (up to 0.65 x its Radius out, 0.7 walking; a spot on that floor 1 m clear
+// of every wall, seen straight from its middle; else one seen from it, by a
+// wall; else its middle; never one seen only through a wall). Members at
+// their middle half the time or more are noted (crowded), not counted.
+// (Admin report 369: a Tosche Station raider could be put behind a wall,
+// between its room and the warehouse's outer wall, out of anyone's reach;
+// a room's camp's radius was held at 5 m then, see wildlife.cpp.)
+//
 // --objects lists, instead (no terrain needed), every quest object a hub
 // draws (each use step's objects, each dungeon panel; the instances' too,
 // those aboard them): the model the client draws it with (the bake's
@@ -150,7 +164,7 @@ int usage() {
                  "                       [--path <x> <y> <z> <x> <y> <z>] [--layers <x0> <z0> <x1> <z1> <y>] [--races]\n"
                  "                       [--fit-race <quest id>] [--tops <x0> <z0> <x1> <z1>]\n"
                  "                       [--battle-posts] [--pads] [--pad-map] [--shuttleports] [--caves] [--objects] [--terminals]\n"
-                 "                       [--swim [--water-cost <c>] [--most <n>]] [--clone-bays]\n";
+                 "                       [--swim [--water-cost <c>] [--most <n>]] [--clone-bays] [--indoor-camps]\n";
     return 2;
 }
 
@@ -1544,6 +1558,105 @@ int audit_caves(const core::World& world, const core::HubConfig& hub, const std:
     return problems;
 }
 
+// WorldPopulation::random_point_around's (core/src/wildlife.cpp:
+// wander_clearance, wander_clearance_height, wander_sight_height,
+// indoor_floor_slack and its 8 tries; keep these in step with it).
+constexpr double indoor_clearance = 1.0, indoor_clearance_height = 1.5, indoor_sight = 1.0, indoor_slack = 1.5;
+constexpr int indoor_tries = 8;
+// Noted (not counted): a camp whose members stand at its very middle this
+// often or more (no spot round it on its floor seen from there).
+constexpr double indoor_crowd_note = 0.5;
+// Counted: a camp whose middle is off its floor, its members put there this
+// often or more.
+constexpr double indoor_off_most = 0.1;
+
+// --indoor-camps: each camp and lair with a Height (on a building's or a
+// cave's floor, not the terrain): its middle on that floor, and where round
+// it its members are put and walk to (see the comment at the top). Returns
+// how many stand off their floor.
+int audit_indoor_camps(const core::World& world, const core::HubConfig& hub) {
+    if (!hub.spawns) return 0;
+    struct Spot {
+        std::string what;
+        core::Vec3 center;  // game x z
+        double floor = 0, radius = 0;
+        double put = 0, walk = 0;  // how far out its members are put, and walk to
+    };
+    std::vector<Spot> spots;
+    for (const core::CampSpawn& camp : hub.spawns->camps) {
+        if (camp.height) spots.push_back({"camp " + camp.name, camp.position, *camp.height, camp.radius, 0.65, 0.7});
+    }
+    for (const core::LairSpawn& lair : hub.spawns->lairs) {
+        if (lair.height) spots.push_back({"lair of " + lair.type_id, lair.position, *lair.height, lair.radius, 0.7, 0.6});
+    }
+    // As random_point_around stands a try: on the highest floor under 1 m
+    // over its Height, else at its Height.
+    const auto feet_at = [&](double x, double z, double floor) {
+        const core::Vec3 c = world.clamp({x, 0, z});
+        double y = world.ground_at(c.x, c.z, floor + 1.0, 0.5).height;
+        if (y < -1e8) y = floor;
+        return core::Vec3{c.x, y, c.z};
+    };
+    // Spots spread evenly over the disc random_point_around draws from
+    // (127: its middle and 6 rings), sorted as it sorts its tries: open (1 m
+    // clear of the walls, seen straight from the middle), seen (from the
+    // middle, by a wall), behind a wall (seen only through one: never used),
+    // and the rest (off its floor, in water: never used indoors).
+    struct Tries {
+        int spots = 0, open = 0, seen = 0, behind = 0;
+        double at_middle = 1;  // the chance a member's put at its very middle
+        double by_wall = 0;    // ... at a spot by a wall
+    };
+    const auto tries = [&](const Spot& s, double r) {
+        Tries t;
+        const core::Vec3 middle = feet_at(s.center.x, s.center.z, s.floor) + core::Vec3{0, indoor_sight, 0};
+        constexpr int rings = 6;
+        for (int k = 0; k <= rings; ++k) {
+            const int n = k == 0 ? 1 : 6 * k;
+            for (int i = 0; i < n; ++i) {
+                ++t.spots;
+                const double a = 2 * std::numbers::pi * i / n, d = r * k / rings;
+                const core::Vec3 p = feet_at(s.center.x + std::cos(a) * d, s.center.z + std::sin(a) * d, s.floor);
+                if (std::abs(p.y - s.floor) > indoor_slack) continue;  // (another storey, or outside)
+                if (world.swim_floor_at(p.x, p.z, p.y)) continue;
+                if (world.walk_blocked(middle, p + core::Vec3{0, indoor_sight, 0})) {
+                    ++t.behind;
+                } else if (world.overlaps_walls(p, indoor_clearance, indoor_clearance_height, 0.4)) {
+                    ++t.seen;
+                } else {
+                    ++t.open;
+                }
+            }
+        }
+        const double open = double(t.open) / t.spots, seen = double(t.seen) / t.spots;
+        t.at_middle = std::pow(1.0 - open - seen, indoor_tries);
+        t.by_wall = std::pow(1.0 - open, indoor_tries) - t.at_middle;
+        return t;
+    };
+    int faults = 0, crowded = 0;
+    for (const Spot& s : spots) {
+        // Its middle: where none round it will do (and where it's walked
+        // back to), on its floor, else its members stand on whatever's under
+        // its Height there (its Height set for a floor since moved).
+        const core::Vec3 middle = feet_at(s.center.x, s.center.z, s.floor);
+        const Tries put = tries(s, s.radius * s.put), walk = tries(s, s.radius * s.walk);
+        const bool off = std::abs(middle.y - s.floor) > indoor_slack && put.at_middle >= indoor_off_most;
+        const bool crowd = put.at_middle >= indoor_crowd_note;
+        if (!off && !crowd) continue;
+        faults += off ? 1 : 0;
+        crowded += crowd ? 1 : 0;
+        std::cout << std::format("  {} {} at {:.1f} {:.1f} (Height {:.2f}, Radius {:g}){}: put at its middle {:.0f}% of the time, "
+                                 "by a wall {:.0f}% ({} of {} spots open, {} by a wall, {} behind a wall); walking to its "
+                                 "middle {:.0f}%\n",
+                                 off ? "OFF ITS FLOOR:" : "crowded:", s.what, -s.center.x, s.center.z, s.floor, s.radius,
+                                 off ? std::format(", its middle's floor at {:.2f}", middle.y) : "", 100 * put.at_middle,
+                                 100 * put.by_wall, put.open, put.spots, put.seen, put.behind, 100 * walk.at_middle);
+    }
+    std::cout << std::format("  {} camps and lairs on floors checked: {} off their floor, {} crowded at their middle (noted)\n",
+                             spots.size(), faults, crowded);
+    return faults;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1564,6 +1677,7 @@ int main(int argc, char** argv) {
     bool objects = false;
     bool terminals = false;
     bool clone_bays = false;
+    bool indoor_camps = false;
     double swim_water_cost = -1;  // --water-cost (below 0: the city battles' own)
     size_t swim_most = 0;         // --most: surfaces a route's search looks at (0: the grid's own)
     double map_x = 0, map_z = 0, map_r = 0;
@@ -1626,6 +1740,8 @@ int main(int argc, char** argv) {
             terminals = true;
         } else if (arg == "--clone-bays") {
             clone_bays = true;
+        } else if (arg == "--indoor-camps") {
+            indoor_camps = true;
         } else if (arg == "--swim") {
             swim = true;
         } else if (arg == "--water-cost" && i + 1 < argc) {
@@ -1668,6 +1784,10 @@ int main(int argc, char** argv) {
                                      hub.people.size(), hub.mission_terminals.size(), hub.towns.size());
             if (clone_bays) {
                 unreachable += audit_clone_bays(planet, hub, *world, only_town, clearance);
+                continue;
+            }
+            if (indoor_camps) {
+                unreachable += audit_indoor_camps(*world, hub);
                 continue;
             }
             if (pads) {
@@ -2797,6 +2917,16 @@ int main(int argc, char** argv) {
                 const core::HubConfig hub = core::load_hub(instance.hub);
                 std::cout << std::format("Instance {} ({}):\n", instance.id, hub.name);
                 unreachable += audit_objects(hub, instance.bake, instance.stem(), instance.id);
+            }
+        }
+        // --indoor-camps, the instances' too (the corvette's, the heroics').
+        if (indoor_camps) {
+            for (const core::InstanceConfig& instance : galaxy.instances) {
+                if (!only.empty() && !same_name(only, instance.id) && !same_name(only, instance.name)) continue;
+                const core::HubConfig hub = core::load_hub(instance.hub);
+                const auto world = core::load_world(instance.bake);
+                std::cout << std::format("Instance {} ({}):\n", instance.id, hub.name);
+                unreachable += audit_indoor_camps(*world, hub);
             }
         }
         // --caves, the instances too (galaxy.ini's [instance]s: the heroics'
