@@ -132,6 +132,12 @@ struct BotSkill {
     double dodge = 0.35;       // 0..1: how often it rolls aside in a fight (every few seconds)
     double chain = 0.75;       // 0..1: with a melee combo, how often a hit goes on into the next
     double guard = 0.5;        // 0..1: how often it raises its guard against a melee swing coming
+    // An open-world outlaw's part in its camp's fight (CombatBrain, wildlife.h
+    // PackRole, admin report 380); match bots leave these be.
+    double hold_range = 10;         // m: how close a gun closes on whoever it fights
+    bool hold_needs_sight = false;  // holds there only seeing them; else closes on (to 3 m)
+    double sidestep = 0.7;          // 0..1: how much a gun strafes as it fights
+    double pace = 1.0;              // times its pace closing in
 
     // Match bots are locked to Hard difficulty.
     static BotSkill preset(std::string_view difficulty = "hard");

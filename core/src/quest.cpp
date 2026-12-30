@@ -978,6 +978,7 @@ const QuestDef* QuestBook::mission(std::string_view id) const {
     Vec3 position;
     double radius = 0;
     int count = 0;
+    int veterans = 0;  // (a camp's: each counted as two, admin report 380)
     int tier = 1;
     int level = 1;  // its creatures' (the toughest of its bandits')
     int64_t xp_each = 0;
@@ -1005,9 +1006,13 @@ const QuestDef* QuestBook::mission(std::string_view id) const {
         // Its members everyone sees: not a quest-only foe (gate_spawns: a
         // story's boss with his gang) whom only those on its step meet.
         std::string gang;
-        for (const std::string& member : spawn.members) {
+        for (size_t i = 0; i < spawn.members.size(); ++i) {
+            const std::string& member = spawn.members[i];
             if (spawn.gates.contains(member)) continue;
-            ++count;
+            // (A veteran counts as two: admin report 380.)
+            const int worth = camp_member_worth(spawn, i);
+            count += worth;
+            veterans += worth > 1 ? 1 : 0;
             const auto type = std::find_if(spawns_->bandits.begin(), spawns_->bandits.end(),
                                            [&](const BanditArchetype& b) { return b.id == member; });
             if (type != spawns_->bandits.end()) {
@@ -1036,8 +1041,11 @@ const QuestDef* QuestBook::mission(std::string_view id) const {
     const std::string direction = describe_direction(from, position);
     def.summary = lair ? std::format("A lair of {} has been reported {} of {}. Destroy it: its {} will defend it.",
                                      name, direction, town, name)
-                       : std::format("{} have set up camp {} of {}. Break it up: {} of them.", name, direction, town,
-                                     count);
+                       : std::format("{} have set up camp {} of {}. Break it up: {} of them{}.", name, direction,
+                                     town, count,
+                                     veterans == 0 ? std::string()
+                                     : std::format(" ({} veteran{}, each counting as two)", veterans,
+                                                   veterans == 1 ? "" : "s"));
     // One step, its waypoint the place: a step to reach it first (it had
     // one) came only once its defenders, who come at a player well before
     // that, were dead (bug report 139).
@@ -1243,12 +1251,14 @@ bool unseen_on(const CampSpawn& camp, const std::string& member, const StepRef* 
     return it != camp.gates.end() && unseen_on(it->second, step);
 }
 
-// How many of a camp's members a target stands for (those seen on `step`).
+// How many of a camp's members a target stands for (those seen on `step`;
+// a veteran as two: CampSpawn::worth).
 int camp_holds(const WorldSpawns& spawns, const CampSpawn& camp, std::string_view prey, const StepRef* step = nullptr) {
     int n = 0;
-    for (const std::string& member : camp.members) {
+    for (size_t i = 0; i < camp.members.size(); ++i) {
+        const std::string& member = camp.members[i];
         const auto tags = tags_for(spawns, member);
-        n += tags && target_matches(prey, *tags) && !unseen_on(camp, member, step) ? 1 : 0;
+        n += tags && target_matches(prey, *tags) && !unseen_on(camp, member, step) ? camp_member_worth(camp, i) : 0;
     }
     return n;
 }
@@ -1972,12 +1982,17 @@ QuestEffects QuestBook::on_kill(std::vector<QuestProgress>& journal, const KillT
         // What the collect step after it wants from this one (the ledger its
         // boss carries, felled among his gang): given now, so the collect is
         // done as it starts (on_inventory).
-        if (const int c = drops_early(*def, was, tags, at);
-            c >= 0 && short_of(def->steps[size_t(c)].target, def->steps[size_t(c)].count)) {
-            effects.grant.push_back(def->steps[size_t(c)].target);
+        // (A veteran counts as two, and carries two of a step's drops:
+        // admin report 380.)
+        const int worth = std::max(1, tags.worth);
+        for (int w = 0; w < worth; ++w) {
+            if (const int c = drops_early(*def, was, tags, at);
+                c >= 0 && short_of(def->steps[size_t(c)].target, def->steps[size_t(c)].count)) {
+                effects.grant.push_back(def->steps[size_t(c)].target);
+            }
         }
         if (matches(step, tags, at)) {
-            ++p.count;
+            p.count = std::min(step.count, p.count + worth);
             effects.changed = true;
             if (p.count >= step.count) {
                 advance(p, *def, effects);
@@ -1985,20 +2000,22 @@ QuestEffects QuestBook::on_kill(std::vector<QuestProgress>& journal, const KillT
                 effects.notes.push_back({def->id, std::format("{}: {}/{}", step.text, p.count, step.count)});
             }
         } else if (step.kind == QuestStepKind::collect && target_matches(step.drop_from, tags) &&
-                   in_area(step, tags, at) && short_of(step.target, step.count)) {
-            effects.grant.push_back(step.target);
+                   in_area(step, tags, at)) {
+            for (int w = 0; w < worth && short_of(step.target, step.count); ++w) effects.grant.push_back(step.target);
         } else if (step.kind == QuestStepKind::use && target_matches(step.drop_from, tags)) {
             // The first object not used yet still short of what it needs.
-            for (size_t i = 0; i < step.spot_needs.size(); ++i) {
-                const auto& [item, count] = step.spot_needs[i];
-                if (item.empty() || object_used(p.count, int(i))) continue;
-                if (!short_of(item, count)) continue;
-                effects.grant.push_back(item);
-                break;
+            for (int w = 0; w < worth; ++w) {
+                for (size_t i = 0; i < step.spot_needs.size(); ++i) {
+                    const auto& [item, count] = step.spot_needs[i];
+                    if (item.empty() || object_used(p.count, int(i))) continue;
+                    if (!short_of(item, count)) continue;
+                    effects.grant.push_back(item);
+                    break;
+                }
             }
         } else if (early(*def, p.step, tags, at) && p.ahead < def->steps[size_t(p.step) + 1].count) {
             // The next step's (its boss before the gang): kept for it.
-            ++p.ahead;
+            p.ahead = std::min(def->steps[size_t(p.step) + 1].count, p.ahead + worth);
             effects.changed = true;
         }
     }
@@ -2099,7 +2116,7 @@ QuestEffects QuestBook::on_apply(std::vector<QuestProgress>& journal, std::strin
             if (!step.caught_ambush.empty()) effects.ambushes.push_back({def->id, step.caught_ambush, false});
             break;
         }
-        ++p.count;
+        p.count = std::min(step.count, p.count + (tags != nullptr ? std::max(1, tags->worth) : 1));  // (a veteran's two)
         effects.changed = true;
         if (p.count >= step.count) {
             advance(p, *def, effects);

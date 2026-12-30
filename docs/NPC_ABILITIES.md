@@ -77,8 +77,80 @@ To re-run the assignments after editing the book:
 python tools/assets/swgemu_specials.py <Core3>/MMOCoreORB/bin/scripts --write
 ```
 
+## Outlaw packs: fewer, tougher, mixed
+
+Admin report 380 (the owner, 2026-12-30, after dying to the sand splitter knaves' cave): "humanoid ranged enemy packs especially indoors sometimes need to have fewer but tougher enemies, and more variety of equipment and/or behaviors within the pack ... them not all moving as a single unit because they have the same gear and behaviors as eachother".
+
+### How packs fought before
+
+- A camp's members were all its file's `Member` lines, grown further by `QuestBook::fit_spawns` to hold what quest steps need (the knaves' camp: 5 written, 8 standing for "kill 8").
+- Every member of a kind had the same gun, the same `BotSkill` and the same reaction time (0.25 s).
+- One hit (or kill) called every campmate within the camp's radius + 40 m onto the attacker on the same tick.
+- Every gun closed to 10 m and strafed the same way, so the whole camp arrived and opened fire together.
+
+### Fewer but tougher (`thin_ranged_packs`, `wildlife.h`)
+
+The hub runs it once, after `fit_spawns` and before the world is populated.
+
+- **Which camps:** members of one kind that carry a gun (`Weapon` a pistol, carbine, rifle or heavy weapon). Not bosses, not blades or sabers, not creatures.
+- **How many stand:** of n of a kind, `ceil(n x keep)`, and never fewer than half.
+  - `keep` is 0.6 in a cave's or building's rooms (a camp with a `Height`), so 8 become 5, 5 become 3, 4 become 3, and 3 become 2.
+  - `keep` is 0.75 out of doors, so 6 become 5 and 8 become 6.
+  - 1 and 2 stay as they are.
+- **Veterans:** as many as it takes are veterans (`CampSpawn::worth` 2), so the camp stands for as many as before. A veteran:
+  - is named "Veteran <name>";
+  - has twice its kind's health;
+  - hits 1.25 times as hard (`veteran_damage`);
+  - counts as two for quest kill steps, apply steps, DropFrom collect and use drops, and camp missions (`KillTags::worth`);
+  - pays twice: experience, companion kill credit, and loot (its table rolled and capped twice).
+
+A pack's total health is unchanged. It has fewer guns, and the veterans' guns hit harder. A sequential clear costs about 70 to 85% of the health it did, less again with the staggered start below.
+
+### Parts in the fight (`PackRole`)
+
+Every gun in a camp of two or more guns gets a part by its order. The cycle is rifleman, skirmisher, grenadier, rifleman, medic, skirmisher, rifleman, grenadier, with one medic per camp. A lone gun, a boss and a blade fight as before.
+
+| Part | Holds at (while it sees them) | Strafe | Rolls | Pace | Reaction | Gun and extra |
+| --- | --- | --- | --- | --- | --- | --- |
+| Rifleman | half its FireRange, 12 to 28 m | 0.35 | rarely (0.15) | 0.8 | +0.5 s | its kind's |
+| Skirmisher | 7 m | 1.0 | often (0.6) | 1.0 | +0.2 s | a DH-17 pistol\* |
+| Grenadier | 16 m | 0.3 | never | 0.6 | +0.9 s | its kind's, plus `outlaw_thermal_detonator` |
+| Medic | 18 m | 0.5 | as its kind | 0.8 | +0.6 s | its kind's, plus `outlaw_field_aid` |
+
+\* An outlaw whose kind carries a common blaster (DH-17, EE-3, E-11, DLT-20A, T-21, SG-82, laser carbine or rifle, CDEF) gets the pistol. Troopers keep their issue weapon, and Tuskens, Ewoks, Wookiees, Geonosians and droids keep their own.
+
+- **Hold range:** a gun that can't see its target closes in to 3 m until it can (`BotSkill::hold_needs_sight`).
+- **Reaction:** each member also adds up to 0.6 s of its own, so two members with the same part don't fire as one.
+- **Thermal detonator:** a marked spot under the target with 2 s to get off it. Radius 3.5 m, 1.2 x the gun's damage, explosive, knockback 4, stagger 0.8, every 16 s.
+- **Field aid:** heals 8% of the worst-hurt ally within 20 m, every 14 s.
+- **Timing of the extras:** each is first used 3 to 7 s into the fight, then every cooldown plus up to a third more. This clock is separate from the kind's own specials.
+
+### Not all at once
+
+- When a campmate is hit or killed, a member with a part answers the call after a delay (`pack_role_alert_delay`):
+  - skirmisher: 0.3 to 1.0 s;
+  - rifleman: 0.6 to 1.6 s;
+  - medic: 1.0 to 2.0 s;
+  - grenadier: 1.2 to 2.4 s.
+- A member that is hit itself, or sees someone in its AggroRadius first, turns at once. Its reaction time still applies before it fires.
+
+### What it leaves alone
+
+- Quest step Counts and `fit_spawns`. Clearing the camp still meets every step, because the veterans' worth adds up to the old member count. `swbfo_hub_audit --kills` thins as the hub does, lists each camp as `THIN`, and counts veterans as two.
+- The combat level and the level gap ([OPEN_WORLD_SCALING.md](OPEN_WORLD_SCALING.md)).
+- Creatures, blades, bosses and encounters.
+- Bounty marks, quest ambushes, queued matches' bots, and the player's aim.
+
+All the numbers above are ASSUMPTIONs, to tune in play.
+
 ## Tests
 
+- `core/tests/wildlife_test.cpp`, `test_ranged_packs_fewer_tougher_mixed`:
+  - thinning indoors and out (blades, bosses and lone guns left alone);
+  - a kill step of 8 met by the 5 left, and the camp mission's count and text;
+  - the parts' skills, and a rifleman holding where one with no part closes in;
+  - veterans' health, experience and kill worth, and the skirmisher's pistol;
+  - the campmates' staggered turn.
 - `core/tests/npc_special_test.cpp`:
   - book parsing, ranks and aliases;
   - every `Specials` / `Spit` in the spawn files resolving;

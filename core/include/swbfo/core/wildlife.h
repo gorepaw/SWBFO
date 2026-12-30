@@ -177,7 +177,68 @@ struct CampSpawn {
     // Its quest-only foes' (QuestBook::gate_spawns), by member type id: only
     // players on their steps, and their group, see them.
     std::map<std::string, std::shared_ptr<const QuestGate>> gates;
+    // What each member (by index, as `members`) stands for: 2 for a veteran
+    // (thin_ranged_packs, admin report 380), who counts as two for quests
+    // and pays as two. Empty, or past its end: 1 each.
+    std::vector<int> worth;
 };
+
+// What a camp's member stands for (CampSpawn::worth): 1, or a veteran's 2.
+inline int camp_member_worth(const CampSpawn& camp, size_t member) {
+    return member < camp.worth.size() ? std::max(1, camp.worth[member]) : 1;
+}
+
+// Fewer but tougher (admin report 380: "humanoid ranged enemy packs
+// especially indoors sometimes need to have fewer but tougher enemies, and
+// more variety of equipment and/or behaviors within the pack"). A camp's
+// outlaws of one kind with guns (not bosses, not blades) are put in fewer
+// bodies: of n, ceil(n x keep) stand, the share pack_keep_indoors in a cave's
+// or a building's rooms (a Height) and pack_keep_outdoors out of doors; as
+// many of them as it takes are veterans (CampSpawn::worth 2) so the camp
+// stands for as many as before. A veteran has twice its kind's health, its
+// gun hits veteran_damage times as hard, it counts as two for a quest's kill
+// step (KillTags::worth) and pays twice: experience, credits and loot. So a
+// step's Count is still met by clearing the camp (QuestBook::fit_spawns, run
+// before this). Docs: docs/NPC_ABILITIES.md, "Outlaw packs".
+inline constexpr double pack_keep_indoors = 0.6;
+inline constexpr double pack_keep_outdoors = 0.75;
+inline constexpr double veteran_damage = 1.25;
+// Whether a kind fights with a gun (its Weapon a pistol, carbine, rifle or
+// heavy weapon), not a blade or a saber.
+bool bandit_ranged(const BanditArchetype& type);
+struct WorldSpawns;
+// Thins a planet's camps (after QuestBook::fit_spawns, before the world is
+// populated). What it thinned, as "camp <name> at x z: 8 -> 5 (3 veterans)".
+std::vector<std::string> thin_ranged_packs(WorldSpawns& spawns);
+
+// Each gun in a camp of two or more of them (bosses and blades aside) has a
+// part in the fight (admin report 380: "them not all moving as a single unit
+// because they have the same gear and behaviors as eachother"), by its order
+// among them: rifleman, skirmisher, grenadier, rifleman, medic, skirmisher,
+// rifleman, grenadier, and round again (one medic a camp). ASSUMPTIONs, to tune:
+//   rifleman    holds 12-28 m off (half its FireRange) while it sees them,
+//               strafes little, rolls seldom, slower on the trigger (+0.5 s)
+//   skirmisher  a pistol (an outlaw's DH-17; a trooper or a gang with its
+//               own kind of gun keeps it), closes to 7 m, strafes and rolls
+//               most, quick (+0.2 s)
+//   grenadier   holds 16 m, slow (0.6 pace), no rolls, slowest on the
+//               trigger (+0.9 s); throws a thermal detonator now and then
+//               (npc_specials.ini's outlaw_thermal_detonator: a marked spot,
+//               2 s to get off it)
+//   medic       holds 18 m, mends the worst hurt of its side near it now and
+//               then (outlaw_field_aid), +0.6 s
+// A lone gun, a boss and a blade fight as before (closing to 10 m).
+enum class PackRole : uint8_t { none = 0, rifleman, skirmisher, grenadier, medic };
+PackRole pack_role(size_t order, size_t guns);
+const char* pack_role_name(PackRole role);
+// Its fighting skill in that part, from its kind's (`fire_range` and all).
+BotSkill pack_role_skill(const BotSkill& base, PackRole role);
+// The special a part has besides its kind's ("": none).
+const char* pack_role_special(PackRole role);
+// How long after a campmate is hit or killed one in a part turns on whoever
+// did it (before: all at once): seconds, and `spread` more at random. Its own
+// hurt, or someone it sees first, it turns on at once (its reaction aside).
+double pack_role_alert_delay(PackRole role, double spread);
 
 struct WorldSpawns {
     std::vector<CreatureArchetype> creatures;
@@ -355,6 +416,15 @@ public:
     int force_user_level(uint32_t entity) const;
     // What a creature or bandit counts as for quests (empty type id: neither).
     KillTags kill_tags(uint32_t entity) const;
+    // What a kill stands for (a veteran's 2, CampSpawn::worth: its experience,
+    // credits and loot twice); 1 for anyone else.
+    int worth_of(uint32_t entity) const;
+    // An outlaw's part in its camp's fight (PackRole::none: not one), and
+    // the name of the gun it carries ("": not an outlaw).
+    PackRole bandit_role(uint32_t entity) const;
+    std::string bandit_weapon(uint32_t entity) const;
+    // Whom an outlaw is after (0: no one, or not an outlaw).
+    uint32_t bandit_target(uint32_t entity) const;
 
     // Lairs and camps, and how many are awake; mobs asleep (out of the world).
     size_t group_count() const { return lair_states_.size() + camp_states_.size(); }
@@ -485,6 +555,21 @@ private:
         double chase_closest = 0;
         double engaged_at = 0;
         std::shared_ptr<const QuestGate> gate;  // a quest-only foe's (CampSpawn::gates)
+        // Admin report 380: what it stands for (a veteran's 2), its health
+        // (its kind's, a veteran's twice), its part in the camp's fight and
+        // the skill it fights with in it (its kind's, for PackRole::none).
+        int worth = 1;
+        double max_health = 0;
+        PackRole role = PackRole::none;
+        BotSkill skill;
+        // A campmate's call it hasn't answered yet (pack_role_alert_delay):
+        // whom, and when it turns on them.
+        uint32_t pending_target = 0;
+        double pending_at = 0;
+        // Its part's special (pack_role_special, if the book has it), and
+        // when it may use it next (0: not yet fighting).
+        std::optional<SpecialUse> role_special;
+        double role_ready = 0;
     };
 
     struct CampState {
@@ -516,7 +601,10 @@ private:
     Vec3 random_point_around(Vec3 center, double radius, std::optional<double> floor = std::nullopt);
     const CreatureArchetype* find_creature_type(const std::string& id, size_t& out_index) const;
     const BanditArchetype* find_bandit_type(const std::string& id, size_t& out_index) const;
-    Loadout build_bandit_loadout(const BanditArchetype& arch) const;
+    // Its kind's gun; a skirmisher's a pistol (pack_role: an outlaw's whose
+    // kind carries a common blaster, not a trooper's), a veteran's hitting
+    // veteran_damage times as hard (`worth` 2).
+    Loadout build_bandit_loadout(const BanditArchetype& arch, PackRole role = PackRole::none, int worth = 1) const;
     void update_creatures(double now);
     // creatures_[first], of a pack, has turned on `target`: its pack mates
     // near it (pack_assist_radius), and theirs near them, go for `target` too,
@@ -532,6 +620,8 @@ private:
     bool creature_special(CreatureMob& mob, const CreatureArchetype& arch, Vec3 pos, const MoveState& target,
                           double dist, double now);
     void bandit_special(BanditMob& mob, double dist, double now);
+    // A humanoid's special `s` at `rank`, as it begins (bandit_special's).
+    void use_bandit_special(BanditMob& mob, const NpcSpecial& s, int rank);
     // A marker's or field's circles (docs/DUNGEONS.md, E3): under its target,
     // or (Each) under every player within its Reach of `from`.
     void place_circles(uint32_t entity, const NpcSpecial& s, int rank, double raw, uint32_t target, Vec3 from);

@@ -1418,6 +1418,13 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
         config_.quests.fit_spawns(*config_.spawns);
     }
     if (config_.spawns) {
+        // Fewer but tougher outlaw packs (admin report 380), once the camps
+        // hold what the quests need: veterans stand for the rest.
+        if (const auto thinned = thin_ranged_packs(*config_.spawns); !thinned.empty()) {
+            say(std::format("{} outlaw camps thinned to veterans (thin_ranged_packs)", thinned.size()));
+        }
+    }
+    if (config_.spawns) {
         const Vec3 origin = config_.spawn ? *config_.spawn
                             : !config_.recruiters.empty() ? config_.recruiters[0].position
                                                           : Vec3{};
@@ -1495,7 +1502,8 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
             const bool boss = population_->boss_level(npc_entity) > 0;
             const LootTable* table = config_.loot_tables.find(population_->loot_table_for(npc_entity));
             const bool dungeon = config_.instance || (table != nullptr && table->dungeon);
-            const double weight = !boss ? 1.0 : dungeon ? companion_dungeon_boss_units : companion_boss_units;
+            const double weight = (!boss ? 1.0 : dungeon ? companion_dungeon_boss_units : companion_boss_units) *
+                                  double(population_->worth_of(npc_entity));  // (a veteran's two: admin report 380)
             for (const uint32_t member : party) server_.award_companion_kill(member, enemy, weight);
         }
         // Its assists (assists.h, bug report 165): a player outside that party
@@ -1510,41 +1518,48 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
         const std::string table_id = gave_up ? std::string() : population_->loot_table_for(npc_entity);
         // Its gear's Mk follows its level (Mk V from level 50: loot_mark_for_level).
         const int level = population_->mob_level(npc_entity);
-        RolledLoot rolled = table_id.empty() ? RolledLoot{} : config_.loot_tables.roll(table_id, loot_rng_, level);
-        if (const ItemCatalog* catalog = gave_up ? nullptr : server_.catalog()) {
-            // Its table's jewelry, for anyone (JewelryChance; a boss rolls its own below too).
-            if (const LootTable* table = config_.loot_tables.find(table_id)) {
-                if (auto jewel = roll_jewelry_piece(*catalog, level, table->jewelry_chance, loot_rng_)) {
-                    rolled.items.push_back(std::move(*jewel));
+        // A veteran (admin report 380) carries what two of its kind would:
+        // each rolled and capped on its own.
+        RolledLoot rolled;
+        for (int carried = population_->worth_of(npc_entity); carried > 0; --carried) {
+            RolledLoot one = table_id.empty() ? RolledLoot{} : config_.loot_tables.roll(table_id, loot_rng_, level);
+            if (const ItemCatalog* catalog = gave_up ? nullptr : server_.catalog()) {
+                // Its table's jewelry, for anyone (JewelryChance; a boss rolls its own below too).
+                if (const LootTable* table = config_.loot_tables.find(table_id)) {
+                    if (auto jewel = roll_jewelry_piece(*catalog, level, table->jewelry_chance, loot_rng_)) {
+                        one.items.push_back(std::move(*jewel));
+                    }
                 }
+                // An outlaw or trooper may carry a fine Sabacc card (docs/SABACC.md):
+                // out in the world Gilded and Prismatic ones half as often (bug
+                // report 162), not in an instance or an open-world dungeon.
+                const LootTable* card_table = config_.loot_tables.find(table_id);
+                const bool dungeon = config_.instance || (card_table != nullptr && card_table->dungeon);
+                if (auto card = roll_sabacc_drop(*catalog, population_->bandit_level(npc_entity), loot_rng_,
+                                                 dungeon ? 1.0 : open_world_card_finer)) {
+                    one.items.push_back(std::move(*card));
+                }
+                // ...or, rarer, an instrument (docs/PROFESSIONS.md, Instruments).
+                if (auto instrument = roll_instrument_drop(*catalog, population_->bandit_level(npc_entity), loot_rng_)) {
+                    one.items.push_back(std::move(*instrument));
+                }
+                // A named elite or lair boss may carry rare jewelry (docs/ARMOR.md, Jewelry).
+                if (auto jewel = roll_jewelry_drop(*catalog, population_->boss_level(npc_entity), loot_rng_)) {
+                    one.items.push_back(std::move(*jewel));
+                }
+                // A Force user may carry a Force garb blueprint (docs/TAILORING.md).
+                if (auto bp = roll_force_garb_drop(*catalog, population_->force_user_level(npc_entity),
+                                                   population_->boss_level(npc_entity) > 0, loot_rng_)) {
+                    one.items.push_back(std::move(*bp));
+                }
+                settle_loot(*catalog, one);
+                roll_loot_sockets(*catalog, one, loot_rng_);  // (docs/AUGMENTS.md)
             }
-            // An outlaw or trooper may carry a fine Sabacc card (docs/SABACC.md):
-            // out in the world Gilded and Prismatic ones half as often (bug
-            // report 162), not in an instance or an open-world dungeon.
-            const LootTable* card_table = config_.loot_tables.find(table_id);
-            const bool dungeon = config_.instance || (card_table != nullptr && card_table->dungeon);
-            if (auto card = roll_sabacc_drop(*catalog, population_->bandit_level(npc_entity), loot_rng_,
-                                             dungeon ? 1.0 : open_world_card_finer)) {
-                rolled.items.push_back(std::move(*card));
-            }
-            // ...or, rarer, an instrument (docs/PROFESSIONS.md, Instruments).
-            if (auto instrument = roll_instrument_drop(*catalog, population_->bandit_level(npc_entity), loot_rng_)) {
-                rolled.items.push_back(std::move(*instrument));
-            }
-            // A named elite or lair boss may carry rare jewelry (docs/ARMOR.md, Jewelry).
-            if (auto jewel = roll_jewelry_drop(*catalog, population_->boss_level(npc_entity), loot_rng_)) {
-                rolled.items.push_back(std::move(*jewel));
-            }
-            // A Force user may carry a Force garb blueprint (docs/TAILORING.md).
-            if (auto bp = roll_force_garb_drop(*catalog, population_->force_user_level(npc_entity),
-                                               population_->boss_level(npc_entity) > 0, loot_rng_)) {
-                rolled.items.push_back(std::move(*bp));
-            }
-            settle_loot(*catalog, rolled);
-            roll_loot_sockets(*catalog, rolled, loot_rng_);  // (docs/AUGMENTS.md)
+            // At most its table's MostItems in all, the rarer kept (bug report 150).
+            if (const LootTable* table = config_.loot_tables.find(table_id)) cap_loot(one, table->most_items);
+            rolled.credits += one.credits;
+            for (RolledLootItem& item : one.items) rolled.items.push_back(std::move(item));
         }
-        // At most its table's MostItems in all, the rarer kept (bug report 150).
-        if (const LootTable* table = config_.loot_tables.find(table_id)) cap_loot(rolled, table->most_items);
         // (Credits split evenly; what doesn't split is the killer's.)
         const int64_t credits_each = rolled.credits > 0 ? rolled.credits / shares : 0;
         const int64_t killer_credits = rolled.credits - credits_each * (shares - 1);

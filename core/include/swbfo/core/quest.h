@@ -418,6 +418,9 @@ struct KillTags {
     // counts a kill there, or of one living there (pulled out before it fell).
     std::optional<Vec3> home;
     double home_radius = 0;
+    // How many it counts as: a camp's veteran 2 (wildlife.h thin_ranged_packs,
+    // admin report 380), so clearing the camp still meets a step's Count.
+    int worth = 1;
 };
 
 // What a kill step names to destroy a lair of a creature type: "lair:<type id>".

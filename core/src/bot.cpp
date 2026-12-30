@@ -1493,10 +1493,20 @@ MoveInput CombatBrain::step_combat(const MoveState& me, double health_frac, cons
         }
     }
 
+    // (Its chest: a human's 1.2 m, a Yoda's 0.5: over its head the shots go wide.)
+    const double chest = target_body.at(1.2);
+    const Vec3 enemy_chest = target_pos + Vec3{0, chest, 0};
+    const double dist = (target_pos - me.position).length();
+    const bool sight = (dist <= skill.fire_range || skill.hold_needs_sight) && !world.raycast(eye, enemy_chest);
+
     Vec3 destination = target_pos;
     const bool blade = weapon.projectile == Projectile::melee;
     const double target_flat = horizontal_distance(target_pos, me.position);
-    double stop_dist = blade ? melee_stop_distance(weapon) : 10.0;
+    // A gun holds at its part's range (admin report 380), or nearer while
+    // it can't see them (one that holds only seeing them).
+    double stop_dist = blade ? melee_stop_distance(weapon)
+                       : skill.hold_needs_sight && !sight ? std::min(3.0, skill.hold_range)
+                                                          : skill.hold_range;
     if (cover) {
         destination = *cover;
         stop_dist = 0.4;
@@ -1537,11 +1547,7 @@ MoveInput CombatBrain::step_combat(const MoveState& me, double health_frac, cons
         }
     }
 
-    // (Its chest: a human's 1.2 m, a Yoda's 0.5: over its head the shots go wide.)
-    const double chest = target_body.at(1.2);
-    const Vec3 enemy_chest = target_pos + Vec3{0, chest, 0};
-    const double dist = (target_pos - me.position).length();
-    const bool has_los = dist <= skill.fire_range && !world.raycast(eye, enemy_chest);
+    const bool has_los = dist <= skill.fire_range && sight;
     float aim_yaw = me.yaw;
     float aim_pitch = 0.0f;
     const bool has_arc = aim_at_target(eye, target_pos, target_vel, weapon, stats.move.gravity,
@@ -1563,8 +1569,9 @@ MoveInput CombatBrain::step_combat(const MoveState& me, double health_frac, cons
 
     const double s = std::sin(input.yaw), c = std::cos(input.yaw);
     // (A blade closes straight in, circling only once there.)
-    const double sidestep = !blade || cover ? 0.7 : target_flat < stop_dist + 0.5 ? 0.3 : 0.0;
-    move = move * (blade && !cover ? 1.0 : 0.6) + Vec3{c, 0, -s} * (strafe * sidestep);
+    // (A gun as much as its part strafes: admin report 380.)
+    const double sidestep = cover ? 0.7 : !blade ? skill.sidestep : target_flat < stop_dist + 0.5 ? 0.3 : 0.0;
+    move = move * (blade && !cover ? 1.0 : 0.6 * skill.pace) + Vec3{c, 0, -s} * (strafe * sidestep);
 
     const double speed = std::hypot(me.velocity.x, me.velocity.z);
     if (move.length() > 0.1 && speed < 1.0 && me.grounded) {

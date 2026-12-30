@@ -437,6 +437,135 @@ void scale_troops_to_planet(std::vector<BanditArchetype>& troops,
     }
 }
 
+bool bandit_ranged(const BanditArchetype& type) {
+    const std::string& w = type.weapon_id;
+    return w.starts_with("wp_pistol_") || w.starts_with("wp_carbine_") || w.starts_with("wp_rifle_") ||
+           w.starts_with("wp_heavy_");
+}
+
+std::vector<std::string> thin_ranged_packs(WorldSpawns& spawns) {
+    std::vector<std::string> notes;
+    const auto gun = [&](const std::string& id) {
+        const auto it = std::find_if(spawns.bandits.begin(), spawns.bandits.end(),
+                                     [&](const BanditArchetype& b) { return b.id == id; });
+        return it != spawns.bandits.end() && !it->boss && bandit_ranged(*it);
+    };
+    for (CampSpawn& camp : spawns.camps) {
+        if (!camp.worth.empty()) continue;  // (thinned already)
+        const double share = camp.height ? pack_keep_indoors : pack_keep_outdoors;
+        std::vector<int> worth(camp.members.size(), 1);
+        std::vector<bool> drop(camp.members.size(), false);
+        int veterans = 0;
+        // Each kind of gun on its own: of n, ceil(n x share) stand (never
+        // fewer than half, so none stands for more than two), the first of
+        // them veterans for the rest.
+        std::vector<std::string> done;
+        for (const std::string& kind : camp.members) {
+            if (std::find(done.begin(), done.end(), kind) != done.end()) continue;
+            done.push_back(kind);
+            if (!gun(kind)) continue;
+            std::vector<size_t> of_kind;
+            for (size_t i = 0; i < camp.members.size(); ++i) {
+                if (camp.members[i] == kind) of_kind.push_back(i);
+            }
+            const int n = int(of_kind.size());
+            const int keep = std::max({1, (n + 1) / 2, int(std::ceil(double(n) * share - 1e-9))});
+            if (keep >= n) continue;
+            for (int k = 0; k < n - keep; ++k) worth[of_kind[size_t(k)]] = 2;
+            for (int k = keep; k < n; ++k) drop[of_kind[size_t(k)]] = true;
+            veterans += n - keep;
+        }
+        if (veterans == 0) continue;
+        const int was = int(camp.members.size());
+        std::vector<std::string> members;
+        std::vector<int> kept_worth;
+        for (size_t i = 0; i < camp.members.size(); ++i) {
+            if (drop[i]) continue;
+            members.push_back(camp.members[i]);
+            kept_worth.push_back(worth[i]);
+        }
+        camp.members = std::move(members);
+        camp.worth = std::move(kept_worth);
+        notes.push_back(std::format("camp {} at {:.0f} {:.0f}: {} -> {} ({} veteran{})", camp.name, 0.0 - camp.position.x,
+                                    camp.position.z, was, camp.members.size(), veterans, veterans == 1 ? "" : "s"));
+    }
+    return notes;
+}
+
+PackRole pack_role(size_t order, size_t guns) {
+    if (guns < 2) return PackRole::none;
+    static constexpr std::array<PackRole, 8> cycle{PackRole::rifleman,  PackRole::skirmisher, PackRole::grenadier,
+                                                   PackRole::rifleman,  PackRole::medic,      PackRole::skirmisher,
+                                                   PackRole::rifleman,  PackRole::grenadier};
+    const PackRole role = cycle[order % cycle.size()];
+    return role == PackRole::medic && order >= cycle.size() ? PackRole::skirmisher : role;  // (one medic a camp)
+}
+
+const char* pack_role_name(PackRole role) {
+    switch (role) {
+    case PackRole::rifleman: return "rifleman";
+    case PackRole::skirmisher: return "skirmisher";
+    case PackRole::grenadier: return "grenadier";
+    case PackRole::medic: return "medic";
+    default: return "";
+    }
+}
+
+BotSkill pack_role_skill(const BotSkill& base, PackRole role) {
+    BotSkill s = base;
+    if (role == PackRole::none) return s;
+    s.hold_needs_sight = true;
+    switch (role) {
+    case PackRole::rifleman:
+        s.hold_range = std::clamp(0.5 * base.fire_range, 12.0, 28.0);
+        s.sidestep = 0.35;
+        s.dodge = std::min(base.dodge, 0.15);
+        s.reaction = base.reaction + 0.5;
+        s.pace = 0.8;
+        s.cover = 1.0;
+        break;
+    case PackRole::skirmisher:
+        s.hold_range = 7.0;
+        s.sidestep = 1.0;
+        s.dodge = std::max(base.dodge, 0.6);
+        s.reaction = base.reaction + 0.2;
+        s.cover = std::min(base.cover, 0.5);
+        break;
+    case PackRole::grenadier:
+        s.hold_range = 16.0;
+        s.sidestep = 0.3;
+        s.dodge = 0.0;
+        s.reaction = base.reaction + 0.9;
+        s.pace = 0.6;
+        break;
+    case PackRole::medic:
+        s.hold_range = 18.0;
+        s.sidestep = 0.5;
+        s.reaction = base.reaction + 0.6;
+        s.pace = 0.8;
+        s.cover = 1.0;
+        break;
+    default: break;
+    }
+    s.hold_range = std::min(s.hold_range, 0.9 * base.fire_range);  // (never out past its own reach)
+    return s;
+}
+
+const char* pack_role_special(PackRole role) {
+    return role == PackRole::grenadier ? "outlaw_thermal_detonator" : role == PackRole::medic ? "outlaw_field_aid" : "";
+}
+
+double pack_role_alert_delay(PackRole role, double spread) {
+    spread = std::clamp(spread, 0.0, 1.0);
+    switch (role) {
+    case PackRole::rifleman: return 0.6 + 1.0 * spread;
+    case PackRole::skirmisher: return 0.3 + 0.7 * spread;
+    case PackRole::grenadier: return 1.2 + 1.2 * spread;
+    case PackRole::medic: return 1.0 + 1.0 * spread;
+    default: return 0.0;
+    }
+}
+
 WorldPopulation::WorldPopulation(GameServer& server, const World& world, const NavGrid* nav, const WorldSpawns& spawns,
                                  const ItemCatalog* catalog, const std::map<std::string, uint16_t>& look_indices)
     : server_(server), world_(world), nav_(nav), spawns_(spawns), catalog_(catalog), look_indices_(look_indices) {
@@ -568,8 +697,22 @@ bool WorldPopulation::creature_special(CreatureMob& mob, const CreatureArchetype
 }
 
 void WorldPopulation::bandit_special(BanditMob& mob, double dist, double now) {
+    if (dist > spawns_.bandits[mob.archetype].skill.fire_range) return;
+    // Its part's (admin report 380: a grenadier's detonator, a medic's aid),
+    // on its own clock: first a while into the fight, then each its cooldown
+    // (and up to a third more) on.
+    if (mob.role_special) {
+        const NpcSpecial& s = spawns_.specials.specials()[mob.role_special->special];
+        if (mob.role_ready <= 0) {
+            mob.role_ready = now + 3.0 + random_unit() * 4.0;
+        } else if (now >= mob.role_ready) {
+            mob.role_ready = now + s.cooldown * (1.0 + random_unit() / 3.0);
+            use_bandit_special(mob, s, mob.role_special->rank);
+            return;
+        }
+    }
     const std::vector<SpecialUse>& uses = bandit_specials_[mob.archetype];
-    if (uses.empty() || dist > spawns_.bandits[mob.archetype].skill.fire_range) return;
+    if (uses.empty()) return;
     if (mob.special_ready.size() != uses.size()) mob.special_ready.assign(uses.size(), 0.0);
     if (mob.next_special <= 0) mob.next_special = now + 2.0 + random_unit() * 4.0;
     if (now < mob.next_special) return;
@@ -582,6 +725,10 @@ void WorldPopulation::bandit_special(BanditMob& mob, double dist, double now) {
     const NpcSpecial& s = spawns_.specials.specials()[uses[pick].special];
     mob.special_ready[pick] = now + s.cooldown;
     mob.next_special = now + special_interval * (1.0 + 0.5 * random_unit());
+    use_bandit_special(mob, s, uses[pick].rank);
+}
+
+void WorldPopulation::use_bandit_special(BanditMob& mob, const NpcSpecial& s, int rank) {
     // A boss's circles and heals (docs/DUNGEONS.md, E3), as it begins; else
     // its next shot carries it, the tell showing while it's armed.
     if (s.delivery == SpecialDelivery::marker || s.delivery == SpecialDelivery::field ||
@@ -591,17 +738,17 @@ void WorldPopulation::bandit_special(BanditMob& mob, double dist, double now) {
         const WeaponDef* w = weapon_in_slot(mob.loadout, primary_slot);
         const MoveState* me = server_.state_of(mob.entity);
         if (s.delivery == SpecialDelivery::heal) {
-            server_.npc_special_heal(mob.entity, s, uses[pick].rank);
+            server_.npc_special_heal(mob.entity, s, rank);
         } else if (s.delivery == SpecialDelivery::trap) {
-            server_.npc_special_trap(mob.entity, s, uses[pick].rank, w ? w->damage : 50.0, mob.target);
+            server_.npc_special_trap(mob.entity, s, rank, w ? w->damage : 50.0, mob.target);
         } else if (s.delivery == SpecialDelivery::buff) {
             server_.npc_special_buff(mob.entity, s);
         } else if (me != nullptr) {
-            place_circles(mob.entity, s, uses[pick].rank, w ? w->damage : 50.0, mob.target, me->position);
+            place_circles(mob.entity, s, rank, w ? w->damage : 50.0, mob.target, me->position);
         }
         return;
     }
-    server_.arm_npc_special(mob.entity, s, uses[pick].rank);
+    server_.arm_npc_special(mob.entity, s, rank);
     server_.npc_special_tell(mob.entity, s, mob.target, std::min(1.0, s.windup));
 }
 
@@ -699,18 +846,29 @@ std::optional<WeaponDef> WorldPopulation::catalog_weapon(const std::string& item
     return catalog_->resolve_weapon(*item);
 }
 
-Loadout WorldPopulation::build_bandit_loadout(const BanditArchetype& arch) const {
+Loadout WorldPopulation::build_bandit_loadout(const BanditArchetype& arch, PackRole role, int worth) const {
+    // A skirmisher's sidearm (admin report 380): an outlaw's, whose kind
+    // carries one of the common blasters any gang buys (a trooper keeps his
+    // issue, a Tusken his cycler rifle, a droid its own).
+    static constexpr std::array<std::string_view, 12> common{
+        "wp_carbine_dh17", "wp_carbine_dh17_snubnose", "wp_carbine_ee3", "wp_carbine_e11", "wp_carbine_e11_marksman",
+        "wp_carbine_laser", "wp_rifle_e11", "wp_rifle_dlt20a", "wp_rifle_t21", "wp_rifle_laser", "wp_rifle_sg82",
+        "wp_pistol_cdef"};
+    std::string weapon_id = arch.weapon_id;
+    if (role == PackRole::skirmisher && arch.faction.empty() &&
+        std::find(common.begin(), common.end(), arch.weapon_id) != common.end()) {
+        weapon_id = "wp_pistol_dh17";
+    }
     Loadout lo;
     lo.name = arch.name;
+    std::optional<WeaponDef> gun;
     if (catalog_ != nullptr) {
-        if (const ItemDef* item = catalog_->find(arch.weapon_id)) {
-            if (item->kind == ItemKind::weapon) {
-                lo.weapons[primary_slot] = catalog_->resolve_weapon(*item);
-                return lo;
-            }
-        }
+        const ItemDef* item = catalog_->find(weapon_id);
+        if (item == nullptr || item->kind != ItemKind::weapon) item = catalog_->find(arch.weapon_id);  // (its own)
+        if (item != nullptr && item->kind == ItemKind::weapon) gun = catalog_->resolve_weapon(*item);
     }
-    lo.weapons[primary_slot] = fallback_bandit_weapon();
+    lo.weapons[primary_slot] = gun ? *gun : fallback_bandit_weapon();
+    if (worth > 1) lo.weapons[primary_slot]->damage *= veteran_damage;  // (a veteran's)
     return lo;
 }
 
@@ -880,17 +1038,27 @@ void WorldPopulation::spawn_all() {
         camp_states_.back().floor = camp.height;
         camp_states_.back().leash_floor = camp.height ? 0.0 : chase_leash_;  // (a bunker's rooms: its type's)
 
+        // Its guns (bosses and blades aside), each with its part in the
+        // fight (pack_role, admin report 380).
+        const auto gun = [&](const BanditArchetype* a) { return a != nullptr && !a->boss && bandit_ranged(*a); };
+        size_t guns = 0, order = 0;
+        for (const std::string& m : camp.members) {
+            size_t i = 0;
+            if (gun(find_bandit_type(m, i))) ++guns;
+        }
         for (size_t mi = 0; mi < camp.members.size(); ++mi) {
             size_t arch_idx = 0;
             const BanditArchetype* arch = find_bandit_type(camp.members[mi], arch_idx);
             if (!arch) continue;
+            const PackRole role = gun(arch) ? pack_role(order++, guns) : PackRole::none;
+            const int worth = camp_member_worth(camp, mi);  // (a veteran's 2: thin_ranged_packs)
             const auto lit = look_indices_.find(arch->template_path);
             const uint16_t look = lit != look_indices_.end() ? lit->second : 0;
             const Vec3 pos = random_point_around(center, camp.radius * 0.65, camp.height);
             const double yaw = random_unit() * 2.0 * std::numbers::pi;
             GameServer::NpcCombatSpec spec;
             spec.actor_kind = 3;
-            spec.max_health = arch->health;
+            spec.max_health = arch->health * double(worth);
             spec.taken = arch->taken;
             spec.level = arch->level;
             spec.surrenders = arch->surrenders;
@@ -898,17 +1066,27 @@ void WorldPopulation::spawn_all() {
             spec.hit_height = 1.8;
             spec.walk_speed = 4.2;
             spec.run_speed = 6.5;
-            spec.loadout = build_bandit_loadout(*arch);
+            spec.loadout = build_bandit_loadout(*arch, role, worth);
             if (const WeaponDef* w = weapon_in_slot(spec.loadout, primary_slot)) {
                 spec.weapon_model = w->model;
                 spec.anim_set = w->anim_set;
             }
             const uint16_t colors = uint16_t((ci * 23 + mi * 11) % 100 + 1);
-            const uint32_t entity = server_.add_combat_npc(arch->name, pos, yaw, look, spec, colors);
+            const uint32_t entity =
+                server_.add_combat_npc(worth > 1 ? "Veteran " + arch->name : arch->name, pos, yaw, look, spec, colors);
             BanditMob mob;
             mob.entity = entity;
             mob.archetype = arch_idx;
             mob.camp = ci;
+            mob.worth = worth;
+            mob.max_health = spec.max_health;
+            mob.role = role;
+            mob.skill = pack_role_skill(arch->skill, role);
+            // (And a little its own, 0-0.6 s, so two of a part don't fire as one.)
+            if (role != PackRole::none) mob.skill.reaction += 0.6 * std::fmod(double(entity) * 0.6180339887, 1.0);
+            if (const std::string_view special = pack_role_special(role); !special.empty()) {
+                mob.role_special = spawns_.specials.resolve(special);
+            }
             if (const auto g = camp.gates.find(camp.members[mi]); g != camp.gates.end()) {
                 mob.gate = g->second;  // a quest-only foe (admin report 348)
                 server_.set_npc_gate(entity, mob.gate);
@@ -1529,7 +1707,14 @@ void WorldPopulation::update_bandits(double now) {
             if (const auto mi = server_.npc_info(mate.entity);
                 mi && mi->life == Life::alive && horiz_dist(mi->state.position, from) <= reach) {
                 mate.retaliating_until = now + retaliate_seconds;
-                if (mate.target == 0 || mate.returning) {
+                if (mate.target == 0 && !mate.returning && mate.role != PackRole::none) {
+                    // One with a part in the fight turns a moment later, its
+                    // own (admin report 380: not the whole camp at once).
+                    if (mate.pending_target == 0) {
+                        mate.pending_target = attacker;
+                        mate.pending_at = now + pack_role_alert_delay(mate.role, random_unit());
+                    }
+                } else if (mate.target == 0 || mate.returning) {
                     mate.target = attacker;
                     mate.lost_target_at = 0;
                     mate.returning = false;
@@ -1549,6 +1734,8 @@ void WorldPopulation::update_bandits(double now) {
             if (mob.dead_since < 0) {
                 mob.dead_since = now;
                 mob.target = 0;
+                mob.pending_target = 0;
+                mob.role_ready = 0;
                 mob.returning = false;
                 mob.brain.reset();
                 // Killed (one sniper shot does it): the camp sees its dead.
@@ -1593,6 +1780,20 @@ void WorldPopulation::update_bandits(double now) {
             }
             alert_camp(mob.camp, mob.entity, pos, info->last_attacker);
         }
+        // A campmate's call, answered once its delay is up (admin report
+        // 380); one already fighting (hit, or it saw them first) has no need.
+        if (mob.pending_target != 0) {
+            if (mob.target != 0 && !mob.returning) {
+                mob.pending_target = 0;
+            } else if (now >= mob.pending_at) {
+                if (server_.alive(mob.pending_target) && server_.gate_open(mob.gate.get(), mob.pending_target)) {
+                    mob.target = mob.pending_target;
+                    mob.lost_target_at = 0;
+                    mob.returning = false;
+                }
+                mob.pending_target = 0;
+            }
+        }
         // A companion's Taunt (docs/COMPANIONS.md, 3): on it while it lasts.
         if (const uint32_t taunter = server_.taunted_by(mob.entity);
             taunter != 0 && !mob.returning && server_.gate_open(mob.gate.get(), taunter)) {
@@ -1615,13 +1816,15 @@ void WorldPopulation::update_bandits(double now) {
             mob.last_seen_damage_tick = 0;
             continue;
         }
+        // (Its own health: a veteran's twice its kind's.)
+        const double max_health = mob.max_health > 0 ? mob.max_health : arch.health;
         if (mob.returning) {
-            server_.heal_npc(mob.entity, arch.health * 0.2 * dt);
+            server_.heal_npc(mob.entity, max_health * 0.2 * dt);
             if (horiz_dist(pos, mob.home) <= 4.0) {
                 mob.returning = false;
                 mob.target = 0;
                 mob.brain.reset();
-                server_.heal_npc(mob.entity, arch.health);
+                server_.heal_npc(mob.entity, max_health);
             } else {
                 const Vec3 d{mob.home.x - pos.x, 0, mob.home.z - pos.z};
                 input.yaw = float(std::atan2(-d.x, -d.z));
@@ -1731,10 +1934,11 @@ void WorldPopulation::update_bandits(double now) {
                 }
             }
             CharacterStats stats;
-            stats.max_health = arch.health;
+            stats.max_health = max_health;
             // Hitting back, it shoots from as far as its target is (to 120 m;
-            // its aim error spreads the shots the further it is).
-            BotSkill skill = arch.skill;
+            // its aim error spreads the shots the further it is). As its part
+            // in its camp's fight has it (admin report 380).
+            BotSkill skill = mob.role == PackRole::none ? arch.skill : mob.skill;
             if (retaliating) {
                 skill.fire_range = std::max(skill.fire_range,
                                             std::min(120.0, (target_st->position - pos).length() + 5.0));
@@ -2096,7 +2300,7 @@ int64_t WorldPopulation::xp_for(uint32_t entity) const {
     const auto it = by_entity_.find(entity);
     if (it == by_entity_.end()) return 0;
     const auto [bandit, index] = it->second;
-    if (bandit) return spawns_.bandits[bandits_[index].archetype].xp_reward;
+    if (bandit) return spawns_.bandits[bandits_[index].archetype].xp_reward * bandits_[index].worth;  // (a veteran's twice)
     const CreatureMob& mob = creatures_[index];
     const int64_t xp = spawns_.creatures[mob.archetype].xp_reward;
     // (A quarry's, an elite's: its kind's grown and times quarry_elite_xp.)
@@ -2179,7 +2383,30 @@ KillTags WorldPopulation::kill_tags(uint32_t entity) const {
         tags.home = camp.center;
         tags.home_radius = camp.radius;
     }
+    tags.worth = mob.worth;  // (a veteran counts as two: admin report 380)
     return tags;
+}
+
+int WorldPopulation::worth_of(uint32_t entity) const {
+    const auto it = by_entity_.find(entity);
+    return it != by_entity_.end() && it->second.first ? bandits_[it->second.second].worth : 1;
+}
+
+PackRole WorldPopulation::bandit_role(uint32_t entity) const {
+    const auto it = by_entity_.find(entity);
+    return it != by_entity_.end() && it->second.first ? bandits_[it->second.second].role : PackRole::none;
+}
+
+std::string WorldPopulation::bandit_weapon(uint32_t entity) const {
+    const auto it = by_entity_.find(entity);
+    if (it == by_entity_.end() || !it->second.first) return {};
+    const WeaponDef* w = weapon_in_slot(bandits_[it->second.second].loadout, primary_slot);
+    return w != nullptr ? w->name : std::string();
+}
+
+uint32_t WorldPopulation::bandit_target(uint32_t entity) const {
+    const auto it = by_entity_.find(entity);
+    return it != by_entity_.end() && it->second.first ? bandits_[it->second.second].target : 0;
 }
 
 } // namespace swbfo::core

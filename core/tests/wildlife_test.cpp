@@ -2362,7 +2362,185 @@ void test_quest_only_foe() {
                 server.npc_info(foe)->health);
 }
 
+// Admin report 380 ("humanoid ranged enemy packs especially indoors sometimes
+// need to have fewer but tougher enemies, and more variety of equipment
+// and/or behaviors within the pack"): a camp's outlaws with guns stand fewer
+// (veterans stand for the rest, so clearing it still meets a quest's
+// Count), each with its part in the fight and its own gun, and turn on
+// whoever hit one of them over a second or two, not all at once.
+void test_ranged_packs_fewer_tougher_mixed() {
+    WorldSpawns spawns;
+    BanditArchetype knave;
+    knave.id = "knave";
+    knave.name = "Sand Splitter Knave";
+    knave.gang = "Sand Splitters";
+    knave.template_path = "object/mobile/shared_dressed_tatooine_dune_stalker.iff";
+    knave.health = 400;
+    knave.weapon_id = "wp_carbine_ee3";
+    knave.xp_reward = 100;
+    knave.skill = BotSkill::preset("normal");
+    knave.skill.fire_range = 45;
+    knave.aggro_radius = 6;
+    BanditArchetype brute = knave;
+    brute.id = "brute";
+    brute.weapon_id = "wp_melee_vibrolance";
+    BanditArchetype leader = knave;
+    leader.id = "leader";
+    leader.boss = true;
+    spawns.bandits = {knave, brute, leader};
+    spawns.camps.push_back({"Knaves", {0, 0, 0}, 5.0, std::vector<std::string>(8, "knave")});
+    spawns.camps.back().height = 0.0;  // (a cave's rooms)
+    spawns.camps.push_back({"Outdoor Knaves", {0, 0, 300}, 22.0, std::vector<std::string>(6, "knave")});
+    spawns.camps.push_back({"Brutes", {0, 0, 600}, 7.0, std::vector<std::string>(4, "brute")});
+    spawns.camps.push_back({"Leaders", {0, 0, 900}, 4.0, {"leader", "knave"}});
+    CHECK(bandit_ranged(knave) && !bandit_ranged(brute));
+
+    // Thinned: indoors 8 -> 5 (3 veterans), out of doors 6 -> 5; blades,
+    // bosses and a lone gun as they were. Each camp stands for as many.
+    const std::vector<std::string> thinned = thin_ranged_packs(spawns);
+    CHECK(thinned.size() == 2);
+    CHECK(!thinned.empty() && thinned[0] == "camp Knaves at 0 0: 8 -> 5 (3 veterans)");
+    const auto stands_for = [](const CampSpawn& c) {
+        int n = 0;
+        for (size_t i = 0; i < c.members.size(); ++i) n += camp_member_worth(c, i);
+        return n;
+    };
+    CHECK(spawns.camps[0].members.size() == 5 && stands_for(spawns.camps[0]) == 8);
+    CHECK(spawns.camps[1].members.size() == 5 && stands_for(spawns.camps[1]) == 6);
+    CHECK(spawns.camps[2].members.size() == 4 && spawns.camps[2].worth.empty());
+    CHECK(spawns.camps[3].members.size() == 2 && spawns.camps[3].worth.empty());
+    CHECK(thin_ranged_packs(spawns).empty());  // (once)
+
+    // Clearing the camp still meets a step of 8: its 3 veterans count as two each.
+    {
+        QuestDef def;
+        def.id = "bell";
+        QuestStep kill;
+        kill.kind = QuestStepKind::kill;
+        kill.target = "knave";
+        kill.count = 8;
+        QuestStep talk;
+        talk.kind = QuestStepKind::talk_to;
+        talk.npc = "Ree-Yees";
+        def.steps = {kill, talk};
+        QuestBook book;
+        book.add(def);
+        book.set_world(&spawns, {0, 0, 0});
+        std::vector<QuestProgress> journal;
+        book.accept(journal, *book.find("bell"));
+        const CampSpawn& camp = spawns.camps[0];
+        for (size_t i = 0; i < camp.members.size(); ++i) {
+            KillTags tags{"knave", "Sand Splitters", true};
+            tags.worth = camp_member_worth(camp, i);
+            book.on_kill(journal, tags, {0, 0, 0});
+            if (i + 2 == camp.members.size()) CHECK(journal[0].step == 0 && journal[0].count == 7);
+        }
+        CHECK(journal.size() == 1 && journal[0].step == 1);
+        // A mission to break the camp up asks for the 8 it stands for.
+        const QuestDef* mission = book.find("mission:camp:0");
+        CHECK(mission != nullptr && mission->steps[0].count == 8 &&
+              mission->summary.find("(3 veterans, each counting as two)") != std::string::npos);
+    }
+
+    // Parts: rifleman, skirmisher, grenadier, rifleman, medic; none alone.
+    CHECK(pack_role(0, 1) == PackRole::none && pack_role(4, 5) == PackRole::medic && pack_role(12, 13) != PackRole::medic);
+    const BotSkill rifle = pack_role_skill(knave.skill, PackRole::rifleman);
+    const BotSkill skirm = pack_role_skill(knave.skill, PackRole::skirmisher);
+    CHECK(rifle.hold_range == 22.5 && skirm.hold_range == 7.0 && rifle.reaction > skirm.reaction && rifle.hold_needs_sight);
+    CHECK(pack_role_skill(knave.skill, PackRole::none).hold_range == 10.0);  // (as before)
+
+    // The brain holds where its part says: a rifleman 15 m off stays put,
+    // where one with no part closes to 10 m.
+    {
+        const Heightfield flat(41, 1.0, -20.0, -20.0, std::vector<float>(41 * 41, 0.0f));
+        const World open(flat);
+        Loadout lo;
+        lo.weapons = {test_rifle(), std::nullopt, std::nullopt};
+        MoveState me;
+        me.combat.weapons[primary_slot].rounds = 30;
+        CharacterStats stats;
+        CombatBrain a, b;
+        uint64_t rng = 3;
+        const MoveInput closes =
+            a.step_combat(me, 1.0, lo, stats, 5, {0, 0, -15}, {}, open, nullptr, BotSkill::preset(), 1.0, rng);
+        const MoveInput holds = b.step_combat(me, 1.0, lo, stats, 5, {0, 0, -15}, {}, open, nullptr,
+                                              pack_role_skill(BotSkill::preset(), PackRole::rifleman), 1.0, rng);
+        CHECK(closes.forward > 40 && std::abs(holds.forward) < 10);
+    }
+
+    // Spawned: veterans first, twice the health and experience; a
+    // skirmisher with a pistol (the catalog's, when it's there).
+    ItemCatalog catalog;
+    const bool have_catalog = std::filesystem::exists("game/items/swg_catalog.ini");
+    if (have_catalog) catalog.load("game/items/swg_catalog.ini");
+    const Heightfield ground(101, 4.0, -200.0, -200.0, std::vector<float>(101 * 101, 0.0f));
+    const World world(ground);
+    LoopbackHub hub;
+    LoopbackLink srv_link(hub, {1, 1});
+    LoopbackLink a_link(hub, {2, 1});
+    ServerConfig scfg;
+    scfg.spawn = {0, 0, 30};
+    scfg.loadout.weapons[primary_slot] = test_rifle();
+    scfg.pvp_enabled = false;
+    GameServer server(srv_link, world, scfg);
+    WorldSpawns cave = spawns;
+    cave.camps.resize(1);
+    WorldPopulation pop(server, world, nullptr, cave, have_catalog ? &catalog : nullptr,
+                        {{knave.template_path, uint16_t(1)}});
+    pop.spawn_all();
+    const std::vector<uint32_t> knaves = pop.mob_entities();
+    CHECK(knaves.size() == 5);
+    if (knaves.size() != 5) return;
+    const PackRole parts[] = {PackRole::rifleman, PackRole::skirmisher, PackRole::grenadier, PackRole::rifleman,
+                              PackRole::medic};
+    for (size_t i = 0; i < knaves.size(); ++i) {
+        const int worth = i < 3 ? 2 : 1;
+        const auto info = server.npc_info(knaves[i]);
+        CHECK(pop.bandit_role(knaves[i]) == parts[i]);
+        CHECK(pop.worth_of(knaves[i]) == worth && pop.xp_for(knaves[i]) == 100 * worth);
+        CHECK(pop.kill_tags(knaves[i]).worth == worth);
+        CHECK(info && info->max_health == 400.0 * worth && info->name.starts_with("Veteran ") == (worth == 2));
+    }
+    if (have_catalog) {
+        CHECK(pop.bandit_weapon(knaves[1]) == "wp_pistol_dh17");  // the skirmisher
+        CHECK(pop.bandit_weapon(knaves[0]) == "wp_carbine_ee3" && pop.bandit_weapon(knaves[3]) == "wp_carbine_ee3");
+    }
+
+    // One hit: it turns at once, its campmates over the next seconds, each
+    // its own time (before: all on the same tick).
+    ClientConfig acfg{.server = {1, 1}, .name = "Delver", .loadout = scfg.loadout};
+    GameClient a(a_link, world, acfg);
+    std::map<uint32_t, double> turned;
+    double hit_at = -1;
+    for (double now = 0; now < 8.0; now += 1.0 / 60.0) {
+        a.update(now);
+        server.update(now);
+        pop.update(now);
+        if (!a.spawned()) continue;
+        if (hit_at >= 0) {
+            for (const uint32_t e : knaves) {
+                if (!turned.contains(e) && pop.bandit_target(e) == a.entity_id()) turned[e] = now - hit_at;
+            }
+        } else if (now > 3.0) {
+            server.npc_melee(a.entity_id(), knaves[0], 5, DamageType::laser);
+            hit_at = now;
+        }
+    }
+    CHECK(turned.size() == 5);
+    double first = 1e9, last = 0;
+    for (size_t i = 1; i < knaves.size(); ++i) {
+        if (!turned.contains(knaves[i])) continue;
+        first = std::min(first, turned[knaves[i]]);
+        last = std::max(last, turned[knaves[i]]);
+    }
+    CHECK(turned.contains(knaves[0]) && turned[knaves[0]] < 0.1);
+    // (A skirmisher's call 0.3-1 s, a grenadier's 1.2-2.4 s: never as one.)
+    CHECK(first >= 0.3 && last - first > 0.15 && last < 2.5);
+    std::printf("outlaw pack: campmates turned %.2f to %.2f s after the first was hit\n", first, last);
+}
+
 int main() {
+    test_ranged_packs_fewer_tougher_mixed();
     test_body_stays_while_loot_remains();
     test_load_tatooine_spawns();
     test_grazing_beside_a_wall();

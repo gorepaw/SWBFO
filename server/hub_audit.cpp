@@ -249,6 +249,9 @@ int audit_kills(const core::HubConfig& hub, const std::string& slug) {
         const int now = arrow == std::string::npos ? 0 : std::atoi(g.c_str() + arrow + 3);
         std::cout << std::format("  {} {}\n", now > 12 ? "BIG  " : "GROWN", g);
     }
+    // Then thinned to veterans, as the hub does (admin report 380): each
+    // counts below for what it stands for (CampSpawn::worth).
+    for (const std::string& t : core::thin_ranged_packs(spawns)) std::cout << std::format("  THIN  {}\n", t);
     const auto tags_of = [&](const std::string& id) -> std::optional<core::KillTags> {
         for (const core::CreatureArchetype& c : spawns.creatures) {
             if (c.id == id) return core::KillTags{c.id, "", false};
@@ -276,11 +279,15 @@ int audit_kills(const core::HubConfig& hub, const std::string& slug) {
     }
     for (const core::CampSpawn& camp : spawns.camps) {
         Site site{"camp " + camp.name, camp.position, camp.radius, {}, {}};
-        for (const std::string& m : camp.members) {
+        for (size_t i = 0; i < camp.members.size(); ++i) {
+            const std::string& m = camp.members[i];
             if (const auto tags = tags_of(m)) {
-                site.members.push_back(*tags);
-                const auto g = camp.gates.find(m);
-                site.gates.push_back(g != camp.gates.end() ? g->second : nullptr);
+                // (A veteran as two of its kind.)
+                for (int w = 0; w < core::camp_member_worth(camp, i); ++w) {
+                    site.members.push_back(*tags);
+                    const auto g = camp.gates.find(m);
+                    site.gates.push_back(g != camp.gates.end() ? g->second : nullptr);
+                }
             }
         }
         sites.push_back(std::move(site));
