@@ -318,4 +318,27 @@ float wall_height_below(const FloorMesh& floor, Vec3 a, Vec3 b, float most) {
     return height;
 }
 
+std::vector<WallPiece> wall_pieces_below(const FloorMesh& floor, Vec3 a, Vec3 b, float most) {
+    const float whole = wall_height_below(floor, a, b, most);
+    const float length = std::hypot(b.x - a.x, b.z - a.z);  // seen from above
+    constexpr float longest = 0.25f;  // a piece's length at most, under a body's width
+    const int count = int(std::ceil(length / longest));
+    if (whole >= most || count <= 1) {
+        return {{a, b, whole}};  // nothing over it, or too short to share
+    }
+    std::vector<WallPiece> pieces;
+    for (int i = 0; i < count; ++i) {
+        const Vec3 p = a + (b - a) * (float(i) / float(count));
+        const Vec3 q = i + 1 == count ? b : a + (b - a) * (float(i + 1) / float(count));
+        const float height = wall_height_below(floor, p, q, most);
+        if (!pieces.empty() && std::abs(pieces.back().height - height) < 0.01f) {  // (the same, but for rounding)
+            pieces.back().b = q;
+            pieces.back().height = std::min(pieces.back().height, height);
+        } else {
+            pieces.push_back({p, q, height});
+        }
+    }
+    return pieces;
+}
+
 } // namespace swbfo::swg

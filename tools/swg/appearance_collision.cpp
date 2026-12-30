@@ -83,17 +83,20 @@ void add_floor_collision(const FloorMesh& floor, const Mat4& transform, Appearan
             if (t.neighbors[k] >= 0 || t.crossable[k]) {
                 continue;
             }
-            const Vec3 p = vertices[t.corners[k]], q = vertices[t.corners[(k + 1) % 3]];
-            // To under the same floor over it, if one is (worked out in the
-            // floor's own space: a building turns only about its up axis).
-            const Vec3 up{0, wall_height_below(floor, floor.vertices[t.corners[k]],
-                                               floor.vertices[t.corners[(k + 1) % 3]], wall_height),
-                          0};
-            // Both ways: from the floor and from outside it.
-            out.walls.push_back({p, q, q + up});
-            out.walls.push_back({p, q + up, p + up});
-            out.walls.push_back({p, q + up, q});
-            out.walls.push_back({p, p + up, q + up});
+            // To under the same floor over it, if one is, piece by piece
+            // (worked out in the floor's own space: a building turns only
+            // about its up axis).
+            for (const WallPiece& piece : wall_pieces_below(floor, floor.vertices[t.corners[k]],
+                                                            floor.vertices[t.corners[(k + 1) % 3]], wall_height)) {
+                const Vec3 p = to_gltf(transform_point(transform, piece.a));
+                const Vec3 q = to_gltf(transform_point(transform, piece.b));
+                const Vec3 up{0, piece.height, 0};
+                // Both ways: from the floor and from outside it.
+                out.walls.push_back({p, q, q + up});
+                out.walls.push_back({p, q + up, p + up});
+                out.walls.push_back({p, q + up, q});
+                out.walls.push_back({p, p + up, q + up});
+            }
         }
     }
 }

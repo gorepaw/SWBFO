@@ -88,4 +88,18 @@ std::vector<std::array<Vec3, 2>> floor_walls(const FloorMesh& floor);
 // the ramp (the Death Watch Bunker's storage room).
 float wall_height_below(const FloorMesh& floor, Vec3 a, Vec3 b, float most);
 
+// The wall along a-b (one of floor_walls') as pieces, each as high as
+// wall_height_below lets its own stretch rise (pieces of the same height
+// joined): where the floor runs over only part of an edge, only that part's
+// wall is lowered. One piece, `most` high, where nothing runs over it.
+// Admin report 372: the top edge of the stairs up to Jabba's dais runs 1.3 m
+// under the ledge in front of his throne and 1.3 m along a gap in the floor
+// that Galaxies walls off; lowered to 0.31 m along all of it, the wall was
+// stepped over into the gap and through the throne room's floor.
+struct WallPiece {
+    Vec3 a, b;
+    float height = 0;
+};
+std::vector<WallPiece> wall_pieces_below(const FloorMesh& floor, Vec3 a, Vec3 b, float most);
+
 } // namespace swbfo::swg

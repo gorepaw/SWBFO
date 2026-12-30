@@ -874,6 +874,12 @@ def run(steps, log_dir):
 # walked off (building_patch: their roof floor's edges along the counter
 # open; a strip of those edges' walls left at chest height over the counter
 # trapped whoever jumped onto it, a player's report, 2026-12-29, report 353).
+# swgtool export-city 26, export-structures 7: a floor-edge wall the floor
+# runs over along only part of its length is lowered only there, piece by
+# piece (wall_pieces_below), not along all of it (admin report 372: the top
+# of the stairs up to Jabba's dais, half under the ledge before his throne,
+# had a 0.31 m wall along its other half too, over a gap in the floor, and
+# a player stepped over it and fell through the throne room's floor).
 # swgtool export-people 6: Galaxies' fliers (mynocks, bats, moths, kai-toks,
 # reptilian fliers: those whose animation table stands them in a hover)
 # hover in their idle, walk, run, attack and flinch, their fall to the
@@ -918,8 +924,8 @@ def run(steps, log_dir):
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 8, "bf2tool export-map": 7, "bf2tool export-vehicle": 15, "bf2tool export-effects": 9,
                    "bf2tool export-loadout": 8, "bf2tool export-character": 8, "bf2tool export-hud": 4,
                    "bf2tool export-loadscreens": 2, "bf2tool export-shell": 1, "bf2tool export-audio": 8, "swgtool": 1,
-                   "swgtool export-city": 25, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
-                   "swgtool export-vehicles": 2, "swgtool export-structures": 6, "swgtool export-decor": 1, "swgtool export-people": 7,
+                   "swgtool export-city": 26, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
+                   "swgtool export-vehicles": 2, "swgtool export-structures": 7, "swgtool export-decor": 1, "swgtool export-people": 7,
                    "swgtool export-effects": 2, "swgtool export-flora": 5, "swgtool export-ships": 3,
                    # (At the tools' own versions, which they had before: a
                    # bump to one command's re-runs only its steps.)

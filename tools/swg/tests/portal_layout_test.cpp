@@ -230,6 +230,44 @@ void test_wall_under_a_ramp() {
     CHECK(wall_height_below(room, {4, 0, 4}, {0, 0, 4}, 3.0f) == 3.0f);
 }
 
+// A wall is lowered only where the floor runs over it (admin report 372: the
+// top of the stairs up to Jabba's dais ran half under the ledge in front of
+// his throne and half along a gap in the floor; lowered to 0.31 m along all
+// of it, the wall was stepped over and the player fell through the floor).
+void test_wall_pieces() {
+    FloorMesh floor;
+    // The room's floor at y 0, x 0-4, z 0-4; its edge at z 4 is a wall.
+    floor.vertices = {{0, 0, 0}, {4, 0, 0}, {4, 0, 4}, {0, 0, 4},
+                      // A ledge 0.6 m up over that edge's half from x 0 to 2.
+                      {0, 0.6f, 3.8f}, {2, 0.6f, 3.8f}, {2, 0.6f, 6}, {0, 0.6f, 6}};
+    floor.triangles = {{{0, 1, 2}, {-1, -1, 1}, {false, false, true}, {-1, -1, -1}},
+                       {{0, 2, 3}, {0, -1, -1}, {true, false, false}, {-1, -1, -1}},
+                       {{4, 5, 6}, {-1, -1, 3}, {false, false, true}, {-1, -1, -1}},
+                       {{4, 6, 7}, {2, -1, -1}, {true, false, false}, {-1, -1, -1}}};
+    // As one, the whole edge's wall stops under the ledge...
+    const Vec3 a{4, 0, 4}, b{0, 0, 4};
+    const float whole = wall_height_below(floor, a, b, 3.0f);
+    CHECK(whole > 0.5f && whole < 0.6f);
+    // ...but in pieces, only the half under it: the other half stands 3 m.
+    const std::vector<WallPiece> pieces = wall_pieces_below(floor, a, b, 3.0f);
+    CHECK(pieces.size() == 2);
+    if (pieces.size() == 2) {
+        CHECK(pieces[0].a.x == 4 && pieces[0].height == 3.0f);
+        CHECK(std::abs(pieces[0].b.x - 2) < 1e-4f && pieces[1].a.x == pieces[0].b.x);
+        CHECK(pieces[1].b.x == 0 && std::abs(pieces[1].height - whole) < 0.01f);
+    }
+    // Nothing over it: one piece, the whole edge, 3 m.
+    FloorMesh room = floor;
+    room.triangles.resize(2);
+    const std::vector<WallPiece> open = wall_pieces_below(room, a, b, 3.0f);
+    CHECK(open.size() == 1 && open[0].a.x == 4 && open[0].b.x == 0 && open[0].height == 3.0f);
+    // Over all of it (the ledge the room's width): one piece, as low as before.
+    FloorMesh covered = floor;
+    covered.vertices[5].x = covered.vertices[6].x = 4;
+    const std::vector<WallPiece> under = wall_pieces_below(covered, a, b, 3.0f);
+    CHECK(under.size() == 1 && std::abs(under[0].height - wall_height_below(covered, a, b, 3.0f)) < 0.01f);
+}
+
 void test_rejects_bad_references() {
     Bytes bytes = two_cell_building();
     // Point r0's portal at cell 7 (the target field follows passable, portal, clockwise).
@@ -277,6 +315,7 @@ int main() {
     test_portal_layout();
     test_floor();
     test_wall_under_a_ramp();
+    test_wall_pieces();
     test_rejects_bad_references();
     test_doorway_door();
 
