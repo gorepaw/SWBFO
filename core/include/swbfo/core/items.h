@@ -134,6 +134,12 @@ inline constexpr double battle_win_units = 10;
 inline constexpr double battle_draw_units = 7;
 inline constexpr double battle_loss_units = 4;
 inline constexpr double battle_capture_units = 4;
+// Faction Points each capture a player made themselves earns (a command post
+// taken or neutralized standing in it on foot, a flag brought home): a queued
+// battle's, paid as it's made, before the Gear-Matters 15%; a city battle's,
+// paid at its end with the place's points (admin requests 381 and 382, and
+// the owner's revision: as many as a queued battle's). Bots earn none.
+inline constexpr int64_t battle_capture_points = 25;
 BattleReward compute_battle_reward(bool won, bool draw, uint16_t kills, uint16_t captures);
 // Leaving a battle before its end: what the kills and captures earned, without
 // the outcome's share.

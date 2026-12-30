@@ -1757,8 +1757,21 @@ void test_spectators() {
     CHECK(rep(cy, "republic") == 200);
     CHECK(rep(dee, "separatists") == 100 && rep(eve, "separatists") == 100);
     CHECK(told(bob, "finished 2nd") && told(ann, "1st place"));
-    CHECK(told(ann, "500 Faction Points and 500 reputation with the Rebellion") &&
-          told(cy, "200 Faction Points and 200 reputation with the Republic"));
+    // Each post a player took themselves earns a queued battle's 25 Faction
+    // Points more (battle_capture_points, admin requests 381 and 382): Ann,
+    // Bob and Cy took one each; Dee and Eve, none, get their place's alone.
+    // The reputation stays the place's.
+    const auto captures_of = [&](const char* name) {
+        const auto record = store.find_by_name(name);
+        return record ? server.city_captures(record->id) : uint16_t(0xFFFF);
+    };
+    CHECK(captures_of("Ann") == 1 && captures_of("Bob") == 1 && captures_of("Cy") == 1 && captures_of("Dee") == 0 &&
+          captures_of("Eve") == 0);
+    static_assert(battle_capture_points == 25);
+    CHECK(told(ann, "525 Faction Points (+25 FP for 1 capture) and 500 reputation with the Rebellion") &&
+          told(cy, "225 Faction Points (+25 FP for 1 capture) and 200 reputation with the Republic") &&
+          told(dee, "100 Faction Points and 100 reputation with the Separatists") &&
+          told(eve, "100 Faction Points and 100 reputation with the Separatists"));
     // As much with the town fought over (the user, 2026-12-24), whichever side.
     const std::string town = town_reputation_key("testville");
     CHECK(rep(ann, town.c_str()) == 500 && rep(bob, town.c_str()) == 300 && rep(cy, town.c_str()) == 200 &&

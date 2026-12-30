@@ -329,6 +329,7 @@ void GameServer::start_city_battle(CityBattleSetup setup, std::vector<CityShip> 
     }
     city_sides_.clear();
     city_sat_out_.clear();
+    city_captures_.clear();
     // Its capital ships' hangars' loaners (bug report 208): vehicle spawns
     // after the posts', each its side's (update_city_vehicles).
     for (const CityShip& ship : ships) {
@@ -449,6 +450,7 @@ void GameServer::end_city_battle() {
     clear_city_bots();
     city_sides_.clear();
     city_sat_out_.clear();
+    city_captures_.clear();
 }
 
 void GameServer::set_next_city_battle(const std::string& town, Vec3 center, double area_radius, int64_t starts_at) {
@@ -873,6 +875,21 @@ void GameServer::city_battle_events(const std::vector<CityBattleEvent>& events) 
     for (const CityBattleEvent& e : events) {
         if (on_city_battle_event) on_city_battle_event(e);
         const std::string post = e.post >= 0 && size_t(e.post) < state.posts.size() ? state.posts[size_t(e.post)].name : "";
+        // A post taken or neutralized: a capture for each of its side's
+        // players who did it, standing in it on foot, as a match counts
+        // them (GameServer::run_match); each earns battle_capture_points at
+        // the end (admin requests 381 and 382). Bots earn nothing.
+        if ((e.kind == CityBattleEvent::captured || e.kind == CityBattleEvent::neutralized) && e.side >= 0 &&
+            e.post >= 0 && size_t(e.post) < s.posts.size()) {
+            const CommandPost& at = s.posts[size_t(e.post)];
+            for (const Client& c : clients_) {
+                if (is_player(c) && c.battle_side == e.side && c.life == Life::alive && c.state.vehicle < 0 &&
+                    at.contains(c.state.position)) {
+                    uint16_t& n = city_captures_[c.character];
+                    if (n < 0xFFFF) ++n;
+                }
+            }
+        }
         switch (e.kind) {
         case CityBattleEvent::went_live:
             say(std::format("city battle: {} live", s.town_name));
@@ -964,7 +981,16 @@ void GameServer::city_battle_events(const std::vector<CityBattleEvent>& events) 
                 if (fought) {
                     // By where their side finished (bug reports 43, 225): 500, 300, 200, 100.
                     const int place = city_battle_->placement(side);
-                    const int64_t points = city_placement_reward(place);
+                    // With a queued battle's 25 more for each post they took
+                    // or neutralized themselves (admin requests 381 and 382;
+                    // the reputation stays the place's).
+                    const uint16_t captures = city_captures(c.character);
+                    const int64_t capture_points = int64_t(captures) * battle_capture_points;
+                    const int64_t points = city_placement_reward(place) + capture_points;
+                    const std::string capture_note =
+                        captures > 0 ? std::format(" (+{} FP for {} capture{})", capture_points, captures,
+                                                   captures == 1 ? "" : "s")
+                                     : std::string();
                     // And a set amount of reputation with it (bug report 127).
                     const std::string key(pvp_side_key(side));
                     const int64_t rep = city_reputation_reward(place);
@@ -972,10 +998,10 @@ void GameServer::city_battle_events(const std::vector<CityBattleEvent>& events) 
                     earn_faction_standing(c, key, points, rep);
                     const RepTier now = reputation_tier(c.reputation[key]);
                     std::string earned =
-                        now != was ? std::format("{} Faction Points and {} reputation with {} (now {})", points, rep,
-                                                 pvp_side_name(side), reputation_tier_name(now))
-                                   : std::format("{} Faction Points and {} reputation with {}", points, rep,
-                                                 pvp_side_name(side));
+                        now != was ? std::format("{} Faction Points{} and {} reputation with {} (now {})", points,
+                                                 capture_note, rep, pvp_side_name(side), reputation_tier_name(now))
+                                   : std::format("{} Faction Points{} and {} reputation with {}", points, capture_note,
+                                                 rep, pvp_side_name(side));
                     // As much with the town fought over (the user, 2026-12-24),
                     // or the player city (Part 7).
                     if (s.city != 0) {

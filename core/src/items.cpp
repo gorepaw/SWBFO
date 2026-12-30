@@ -2886,7 +2886,7 @@ namespace {
 
 BattleReward battle_reward(BattleReward r, uint16_t kills, uint16_t captures) {
     r.units += double(captures) * battle_capture_units;  // (its kills: paid in the match)
-    r.faction_points += int64_t(kills) * 10 + int64_t(captures) * 25;
+    r.faction_points += int64_t(kills) * 10 + int64_t(captures) * battle_capture_points;
     r.credits += int64_t(kills) * 15 + int64_t(captures) * 40;
     // Gear-Matters rules always award +15% faction points & credits.
     r.faction_points = int64_t(std::llround(double(r.faction_points) * 1.15));

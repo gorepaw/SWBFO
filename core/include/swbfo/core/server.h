@@ -1226,6 +1226,12 @@ public:
     };
     std::vector<PlayerCityBattleSite> player_city_battle_sites() const;
     const CityBattle* city_battle() const { return city_battle_ ? &*city_battle_ : nullptr; }
+    // A player's character's captures in the city battle on now (0: none, or
+    // no battle): posts taken or neutralized in it (admin requests 381 and 382).
+    uint16_t city_captures(uint64_t character) const {
+        const auto it = city_captures_.find(character);
+        return it == city_captures_.end() ? uint16_t(0) : it->second;
+    }
     std::span<const CityShip> city_ships() const { return city_ships_; }
     std::span<const float> city_doors() const { return city_doors_; }  // bug report 96: how open, 0..1
     // Their parts as the battle has them (C9: systems, shields), or null.
@@ -3499,6 +3505,10 @@ private:
     std::map<std::string, Vec3> city_bot_homes_;  // villagers among them -> where they come in (Part 7)
     std::map<uint64_t, int> city_sides_;     // its players' characters -> the side each fought for (no rejoining)
     std::map<uint64_t, int> city_sat_out_;   // bug report 94: players' characters with no reinforcement left -> their side
+    // Its players' characters -> the posts each took or neutralized standing
+    // in them, on foot (a match's captures), for battle_capture_points at the
+    // end (admin requests 381 and 382).
+    std::map<uint64_t, uint16_t> city_captures_;
     void city_bot_joined(Client& joined, Vec3& spawn);
     double pvp_tick_wait_ = 0;
     double match_live_time_ = 0;    // Stage 11: seconds the current match has been live
