@@ -39,10 +39,14 @@ const NEUTRAL_COLOR := Color(0.9, 0.9, 0.9)
 # 2,000 read as unlimited and a player thought he had ammo he didn't.
 const AMMO_INFINITE_OVER := 9999
 const HUB_MAP_RANGE := 250.0  # meters to the radar's edge in a hub's open world (ASSUMPTION: by eye)
+# ...and inside a building, over its floor plan (admin report 374: FloorPlan;
+# at 250 m a 4 m corridor was under 2 pixels).
+const INDOOR_MAP_RANGE := 45.0
 const STRUCTURE_CELL := 128.0  # m: the radar's structures are filed by cells this big
 var _structure_cells := {}      # Vector2i -> [outline]
 var _structures_cell := Vector2i(1 << 30, 0)  # the cell _structures_shown is for
 var _structures_shown: Array = []
+var _no_structures: Array = []  # (inside a building: the same empty list each frame, so the radar doesn't sort again)
 const POST_BEAM_HEIGHT := 30.0
 const POST_LABEL_PIXEL_SIZE := 0.0015  # a post's name over it, unzoomed (zoomed: update_posts)
 const SHIP_TAG_SCALE := 1.5       # a ship's insignia, times a soldier's size at a distance (ASSUMPTION)
@@ -136,6 +140,7 @@ var remotes_ref: Dictionary = {}  # game_session's drawn people and creatures by
 var own_ref: Dictionary = {}      # game_session's drawn self ({model, ...}), set before each update
 var own_id := 0                   # our soldier's id, set with own_ref
 var hub_markers: Array = []  # a hub's radar markers (HubUI.radar_markers), set before each update
+var floor_plan := {}         # inside a building: the session's FloorPlan.view, set before each update ({} outdoors)
 var driving := {}            # the vehicle we drive ({label, health, max_health, ...}), set before each update
 var pilot_aim := Vector2.INF  # the look (yaw, pitch) last sent: a pilot's guns fire its way, within their limits
 var vehicles_ref: Object = null  # game_session's Vehicles (its classes: class_of), set before each update
@@ -1399,7 +1404,11 @@ func _update_hub_minimap(client: Object) -> void:
 	var bake := str(_map_meta.get("bake", ""))
 	if bake == "" or _bf2_hud.map_player.is_empty():
 		return
-	_bf2_hud.map_structures = _structures_near(_bf2_hud.map_player["position"])
+	# Inside a building (the session's FloorPlan.view): its floor's plan, closer
+	# in, and no footprints over it.
+	_bf2_hud.map_plan = floor_plan
+	_bf2_hud.map_structures = _no_structures if not floor_plan.is_empty() \
+			else _structures_near(_bf2_hud.map_player["position"])
 	# Players' cities, ringed (after H9).
 	_bf2_hud.map_cities = ClientLists.of(client, &"get_cities") if client != null and client.has_method("get_cities") else []
 	var file := bake + "_ground_preview.png"
@@ -1417,7 +1426,7 @@ func _update_hub_minimap(client: Object) -> void:
 		# was taken as game x and drew the ground mirrored).
 		_bf2_hud.minimap = {"file": file, "texture": ImageTexture.create_from_image(image), "left_x": -origin_x,
 				"top_z": origin_z + extent, "right_x": -(origin_x + extent), "bottom_z": origin_z}
-	_bf2_hud.map_range = HUB_MAP_RANGE
+	_bf2_hud.map_range = INDOOR_MAP_RANGE if not floor_plan.is_empty() else HUB_MAP_RANGE
 	_bf2_hud.bindings["player1.map.enable"] = true
 	_bf2_hud.map_markers.append_array(hub_markers)
 	# A city battle's posts (docs/CITY_BATTLES.md), in their owners' colors.
@@ -1461,6 +1470,7 @@ func _update_minimap(client: Object, team: int, game: Dictionary) -> void:
 		return
 	_bf2_hud.map_structures = []
 	_bf2_hud.map_cities = []
+	_bf2_hud.map_plan = {}
 	_bf2_hud.map_range = Bf2Hud.MAP_RANGE
 	var file := str(_map_meta.get("minimap", ""))
 	if _bf2_hud.minimap.get("file", "") != file and file != "":

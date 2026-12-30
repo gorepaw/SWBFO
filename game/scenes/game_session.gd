@@ -24,6 +24,7 @@ const CREATURE_SPECIAL_CLIPS := {4: "special_1", 5: "special_2", 6: "ranged"}
 const TATOOINE_SKY = preload("res://rendering/tatooine_sky.gdshader")
 const SwgBuilding = preload("res://rendering/swg_building.gd")
 const RoomLights = preload("res://rendering/room_lights.gd")  # who's in a room lit by its lights
+const FloorPlan = preload("res://ui/floor_plan.gd")  # a building's plan on the radar and the map while we're in it
 const ShipLights = preload("res://rendering/ship_lights.gd")  # what's inside a capital ship lit by its light
 const ChatPanel = preload("res://ui/chat_panel.gd")
 const GroupHud = preload("res://ui/group_hud.gd")
@@ -357,6 +358,7 @@ var _near_wait := 0.0
 var _indoors := false  # the camera in one of their rooms (no weather in its air)
 const ROOM_REFRESH := 0.1  # s between looks at who's in which room (RoomLights)
 var _room_lights := RoomLights.new()
+var _floor_plan: FloorPlan  # (made the first time there are rooms near: admin report 374)
 var _room_wait := 0.0
 var _ship_lights := ShipLights.new()  # (looked at with the rooms)
 var _people := {}
@@ -808,9 +810,15 @@ func step_frame(delta: float) -> void:
 		if _room_wait <= 0.0:
 			_room_wait = ROOM_REFRESH
 			_room_lights.update(_near_rooms, _room_models(), _camera.global_position)
+			if _floor_plan == null and not _near_rooms.is_empty():
+				_floor_plan = FloorPlan.new()
+				add_child(_floor_plan)
+			if _floor_plan != null:
+				_floor_plan.update(_near_rooms, own_position)
 			_update_ship_lights()
 
 	_battle_ui.hub_markers = _hub_ui.radar_markers(_client) if _hub_ui != null else []
+	_battle_ui.floor_plan = _floor_plan.view if _floor_plan != null and _battlefield.is_empty() else {}
 	_battle_ui.hub_ui_ref = _hub_ui
 	_battle_ui.remotes_ref = _remotes
 	_battle_ui.vehicles_ref = _vehicles
@@ -1201,6 +1209,7 @@ func _input(event: InputEvent) -> void:
 			and _client.get_match().is_empty() and not _client.get_recruiters().is_empty():
 		_hub_ui.map_title = _map_title()
 		_hub_ui.map_planet = _battle_ui.minimap()
+		_hub_ui.map_floor_plan = _floor_plan.view if _floor_plan != null else {}
 		_capture_mouse(not _hub_ui.toggle_map(_client))
 	elif event.is_action_pressed("professions") and not event.is_echo() and _hub_ui != null \
 			and _client.get_match().is_empty() and not _client.get_recruiters().is_empty():

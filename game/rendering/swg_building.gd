@@ -58,6 +58,7 @@ static func load_lit(path: String) -> Node3D:
 		building.set_meta(OPEN_ROOMS, open_rooms)
 		building.set_meta(ROOM_EXITS, exits)
 		building.set_meta(INNER_DOORWAYS, _inner_doorways(layout))
+		building.set_meta(LAYOUT, layout)  # (its plan on the maps: ui/floor_plan.gd)
 		_keep_portals(building, layout)
 		if not beyond.is_empty():
 			building.set_meta(BEYOND, beyond)
@@ -76,6 +77,7 @@ const ROOM_LIGHTS := "swg_room_lights"  # its interior cells' lights (the sideca
 const OPEN_ROOMS := "swg_open_rooms"  # whether each of ROOMS sees its outside whole (can_see_parent)
 const ROOM_EXITS := "swg_room_exits"  # each of ROOMS' doorways out (portals to cell 0), planes facing out
 const INNER_DOORWAYS := "swg_inner_doorways"  # its doorways between rooms ([{box, planes, normal}]: _inner_doorways)
+const LAYOUT := "swg_layout"      # its sidecar as read (cells, their portals, passable or not, and the portals' outlines)
 # The parts of its rooms out past its outside's walls (their <cell>_beyond
 # nodes, NodePaths from it: swgtool's building patch). Galaxies draws a room
 # from outside only through its portals, so they're drawn only while the

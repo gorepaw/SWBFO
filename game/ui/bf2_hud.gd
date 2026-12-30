@@ -28,6 +28,7 @@ extends Control
 
 const Bf2Art = preload("res://ui/bf2_art.gd")
 const CaptureDisplay = preload("res://ui/capture_display.gd")
+const FloorPlan = preload("res://ui/floor_plan.gd")
 
 const MESH_UNIT := 0.2
 const WEAPON_PROFILE_WIDTH := 2.6  # HUD units a held weapon's profile spans in its panel (ASSUMPTION, by eye)
@@ -100,6 +101,7 @@ var map_range := MAP_RANGE  # meters to the small map's edge (a hub's open world
 var map_markers: Array = []  # [{position: Vector2 (game x, z), color, kind: "post" | "soldier" | "droid", label, icon}]
 var map_cities: Array = []  # [{position: Vector3, radius, registered}]: players' cities, their limits ringed (after H9)
 var map_structures: Array = []  # [PackedVector2Array]: buildings' outlines (game x, z) near the player, drawn on the radar
+var map_plan := {}        # inside a building: FloorPlan.view (its floor's picture in place of the ground's, and the way out)
 var map_player := {}      # {position: Vector2, yaw}
 # The ship locked as the target (a space battle), drawn by the layout's Target
 # element: {on_screen: true, rect: Rect2 (pixels round it)} or {on_screen:
@@ -876,20 +878,26 @@ func _map(node: Dictionary, xf: Transform2D, color: Color, z: float, screen: Vec
 	# (-z at yaw 0) points up.
 	var to_map := func(p: Vector2) -> Vector2:
 		return (p - player).rotated(yaw) * meters
-	var texture: Texture2D = minimap["texture"]
-	var span := Vector2(float(minimap["right_x"]) - float(minimap["left_x"]),
-			float(minimap["bottom_z"]) - float(minimap["top_z"]))
+	# Inside a building, its floor's plan in place of the ground (admin
+	# report 374: FloorPlan), drawn as the ground is.
+	var indoors := not map_plan.is_empty() and map_plan.get("texture") != null
+	var ground: Dictionary = map_plan if indoors else minimap
+	var texture: Texture2D = ground["texture"]
+	var span := Vector2(float(ground["right_x"]) - float(ground["left_x"]),
+			float(ground["bottom_z"]) - float(ground["top_z"]))
 	var points := PackedVector2Array()
 	var uvs := PackedVector2Array()
 	for i in 48:
 		var corner := Vector2.from_angle(TAU * i / 48.0) * radius
 		points.append(corner)
 		var world := player + (corner / meters).rotated(-yaw)
-		uvs.append(Vector2((world.x - float(minimap["left_x"])) / span.x, (world.y - float(minimap["top_z"])) / span.y))
+		uvs.append(Vector2((world.x - float(ground["left_x"])) / span.x, (world.y - float(ground["top_z"])) / span.y))
 	var map_color := color
 	_add(z, func() -> void:
 		draw_set_transform_matrix(xf)
 		draw_polygon(points, PackedColorArray([map_color]), uvs, texture))
+	if indoors:
+		_map_plan_overlay(to_map, player, radius, xf, z, color.a)
 	# The buildings round you, as darker blocks over the ground (cut to the
 	# disc): all of them one list of triangles (a town's are hundreds, and
 	# each drawn as a polygon of its own was cut into triangles anew every
@@ -1050,6 +1058,36 @@ func _map(node: Dictionary, xf: Transform2D, color: Color, z: float, screen: Vec
 			draw_set_transform_matrix(north_at)
 			draw_texture_rect(north, Rect2(-Vector2(north_size, north_size) * 0.5, Vector2(north_size, north_size)),
 					false, Color.WHITE))
+
+
+# Inside a building (map_plan: FloorPlan.view), over its floor's picture: the
+# room you're in outlined in gold, the shortest walk out a green line from
+# you, and the ways out green dots, the walk's held on the rim when it's
+# further than the radar reaches (admin report 374). A few dozen lines, each
+# cut to the disc.
+func _map_plan_overlay(to_map: Callable, player: Vector2, radius: float, xf: Transform2D, z: float, alpha: float) -> void:
+	var edge := radius * 0.97
+	var drawn := FloorPlan.overlay(map_plan, player, to_map,
+			func(a: Vector2, b: Vector2) -> PackedVector2Array: return FloorPlan.clip_to_disc(a, b, edge),
+			func(at: Vector2) -> bool: return at.length() <= edge,
+			func(at: Vector2) -> Vector2: return at.normalized() * radius * 0.9)
+	var outline: PackedVector2Array = drawn["outline"]
+	var route: PackedVector2Array = drawn["route"]
+	var exits: Array = drawn["exits"]
+	var width := maxf(1.5, radius * 0.018)
+	var dot := radius * 0.05
+	var fade := Color(1, 1, 1, alpha)
+	_add(z - 0.6, func() -> void:
+		draw_set_transform_matrix(xf)
+		if outline.size() >= 2:
+			draw_multiline(outline, FloorPlan.CURRENT * fade, width)
+		if route.size() >= 2:
+			draw_multiline(route, Color(0, 0, 0, 0.6 * alpha), width * 2.2)
+			draw_multiline(route, FloorPlan.ROUTE * fade, width)
+		for exit: Array in exits:
+			var at: Vector2 = exit[0]
+			draw_circle(at, dot * 1.45, Color(0, 0, 0, 0.75 * alpha))
+			draw_circle(at, dot, FloorPlan.EXIT * Color(1, 1, 1, alpha if exit[1] else 0.6 * alpha)))
 
 
 # The radar's rings for players' cities' limits: what of each is on its disc

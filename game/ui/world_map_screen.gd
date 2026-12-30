@@ -20,6 +20,10 @@
 #   map.towns = [{name, position}]   # the planet's towns, named on the map zoomed out
 #   map.cities = [{name, position, radius, rank, registered}]   # players' cities (H8g): their
 #                                    # limits ringed; a registered one's named
+#   map.floor_plan = FloorPlan.view   # inside a building (admin report 374): its floor's plan
+#                                    # in place of the overhead picture, closer in (INDOOR_ZOOMS),
+#                                    # the room you're in outlined, the shortest walk out drawn,
+#                                    # and its ways out listed and marked first
 #   map.city_battle = client.get_city_battle()   # the open world's battle (docs/CITY_BATTLES.md):
 #                                    # its area ringed and named, its posts in their owners' colors
 #   map.next_city_battle = client.get_next_city_battle()   # none on: the next one's town
@@ -30,12 +34,18 @@ extends "res://ui/bf2_screen.gd"
 const CityBattleHud = preload("res://ui/city_battle_hud.gd")
 const GalaxyControl = preload("res://ui/galaxy_control.gd")
 const SwgSkin = preload("res://ui/swg_skin.gd")
+const FloorPlan = preload("res://ui/floor_plan.gd")
 
 signal closed
 signal own_waypoint_changed(waypoint: Dictionary)  # {position, name}, or {} when cleared
 
 const ZOOMS := [150.0, 220.0, 300.0, 450.0, 700.0, 1000.0, 1600.0]  # meters across, rendered from overhead
 const PLANET_ZOOMS := [3000.0, 6000.0]  # ...then of the planet's preview, those narrower than it; then all of it
+# Inside a building, its floor plan's first, nearer in (the town's after it
+# show the plan too: the overhead picture is of its roof).
+const INDOOR_ZOOMS := [40.0, 70.0, 110.0]
+const INDOOR_ZOOM := 1  # (70 m: where the map opens inside)
+const OUTDOOR_ZOOM := 2  # (300 m: where it opens outside, as it did)
 const RENDER_SIZE := 1024
 # How far over you the overhead camera stands. What's placed is drawn only
 # within its draw distance of the camera (SwgCity: props, walls and gates
@@ -55,7 +65,7 @@ const BATTLE := Color(1.0, 0.45, 0.4)
 const CITY := Color(0.45, 0.85, 1.0)  # a player city's limits (H8g)
 const OWN_WAYPOINT := Color(0.55, 0.8, 1.0)  # your own waypoint (the quest's is QUEST's gold)
 const FRIEND := Color(1.0, 0.55, 0.85)  # a friend here, friends both ways (docs/SOCIAL.md)
-const KINDS := [["friend", "Friends"], ["battle", "Battle Terminals"], ["quest", "Quests"], ["shop", "Shops"], ["craft", "Crafting"],
+const KINDS := [["exit", "Ways Out"], ["friend", "Friends"], ["battle", "Battle Terminals"], ["quest", "Quests"], ["shop", "Shops"], ["craft", "Crafting"],
 		["service", "Services"], ["terminal", "Terminals"]]
 # How far from you the list reaches (the slider by Close): its stops, in
 # meters, the last everything. 1 km keeps it to the town you're in.
@@ -72,6 +82,7 @@ var player_yaw := 0.0
 var waypoint := {}
 var own_waypoint := {}
 var planet := {}
+var floor_plan := {}
 var towns: Array = []
 var cities: Array = []
 var city_battle := {}
@@ -84,7 +95,8 @@ var planet_control: Array = []
 var planet_buffed: Array = []
 var _galaxy := false
 
-var _zoom := 2  # an index into _zooms(): 300 m, where the map opened before there were more
+var _zoom := OUTDOOR_ZOOM  # an index into _zooms(): 300 m, where the map opened before there were more
+var _opened_indoors := false  # whether it was opened inside a building last (each opens at its own zoom)
 var _list_scroll := 0      # the list's first line shown (it scrolls with the wheel)
 var _list_rect := Rect2()  # where the list is, this frame
 var _mouse := Vector2.ZERO
@@ -108,6 +120,18 @@ var _clock_wait := 0.0     # seconds to the next look at the clock (it only look
 func open_map() -> void:
 	visible = true
 	_list_scroll = 0
+	if _indoors() != _opened_indoors:
+		_opened_indoors = _indoors()
+		_zoom = INDOOR_ZOOM if _opened_indoors else OUTDOOR_ZOOM
+	if _indoors():
+		# The building's ways out, listed first and marked (the shortest walk's named so).
+		var way: PackedVector2Array = floor_plan.get("route", PackedVector2Array())
+		var goal: Vector2 = way[way.size() - 1] if not way.is_empty() else Vector2.INF
+		for exit: Vector2 in floor_plan.get("exits", PackedVector2Array()):
+			var shortest := goal.is_finite() and exit.distance_squared_to(goal) < 0.01
+			places.append({"position": Vector3(exit.x, player_position.y, exit.y),
+					"name": "Way out (shortest walk)" if shortest else "Way out", "kind": "exit",
+					"color": FloorPlan.EXIT, "always": true})
 	_pan = Vector2.ZERO
 	_panning = false
 	_request_picture()
@@ -165,8 +189,8 @@ func _pan_center() -> Vector3:
 # orthographic camera high over the loaded world, north (+z) up, in light
 # without fog.
 func _request_picture() -> void:
-	if _zoom >= ZOOMS.size() or not is_inside_tree():
-		return
+	if _indoors() or _zoom >= ZOOMS.size() or not is_inside_tree():
+		return  # (inside, its floor plan is the picture)
 	var extent: float = ZOOMS[_zoom]
 	var center := _pan_center()
 	if _picture != null and is_equal_approx(_picture_extent, extent) \
@@ -205,11 +229,21 @@ func _free_render() -> void:
 	_rendering = null
 
 
+# Inside a building (its floor plan's picture): it is, as long as the map's open.
+func _indoors() -> bool:
+	return not floor_plan.is_empty() and floor_plan.get("texture") != null
+
+
+# The town's zooms: inside a building, its plan's nearer ones first.
+func _town_zooms() -> Array:
+	return INDOOR_ZOOMS + ZOOMS if _indoors() else ZOOMS
+
+
 # Every zoom's meters across, nearest first: the town's, then the planet's.
 func _zooms() -> Array:
 	if planet.is_empty():
-		return ZOOMS
-	var out: Array = ZOOMS.duplicate()
+		return _town_zooms()
+	var out: Array = _town_zooms().duplicate()
 	var whole := _planet_extent()
 	for extent: float in PLANET_ZOOMS:
 		if extent < whole * 0.8:
@@ -277,7 +311,7 @@ func _paint() -> void:
 	_map_rect = map_rect
 	draw_rect(map_rect, ui(Color(0.05, 0.06, 0.08)))
 	var view := _view()
-	var planet_view := _zoom >= ZOOMS.size() and not planet.is_empty()
+	var planet_view := _zoom >= _town_zooms().size() and not planet.is_empty()
 	if planet_view:
 		# The planet's ground preview: north up, its columns run west to east
 		# (Galaxies' +x), so as it is puts east on the right. Zoomed in on it,
@@ -292,6 +326,21 @@ func _paint() -> void:
 		else:
 			var center := _planet_center()
 			_draw_part(planet["texture"], Vector3(center.x, 0.0, center.y), _planet_extent(), view, map_rect)
+	elif _indoors():
+		# Inside a building: its floor's plan (FloorPlan), the room you're in
+		# outlined and the shortest walk out from you (its ways out are places).
+		_draw_part(floor_plan["texture"], floor_plan["center"], float(floor_plan["extent"]), view, map_rect)
+		var drawn := FloorPlan.overlay(floor_plan, Vector2(player_position.x, player_position.z),
+				func(p: Vector2) -> Vector2: return _to_map(Vector3(p.x, 0.0, p.y), view, map_rect),
+				func(a: Vector2, b: Vector2) -> PackedVector2Array: return FloorPlan.clip_to_rect(a, b, map_rect),
+				func(_at: Vector2) -> bool: return false,
+				func(at: Vector2) -> Vector2: return at)
+		var line := maxf(1.5, 2.0 * u)
+		if (drawn["outline"] as PackedVector2Array).size() >= 2:
+			draw_multiline(drawn["outline"], FloorPlan.CURRENT, line)
+		if (drawn["route"] as PackedVector2Array).size() >= 2:
+			draw_multiline(drawn["route"], Color(0, 0, 0, 0.6), line * 2.2)
+			draw_multiline(drawn["route"], FloorPlan.ROUTE, line)
 	elif _picture != null:
 		# Where the picture's ground falls in the view (dragged, or rendered at
 		# another zoom), the part inside the map drawn (a new one's on its way).
@@ -313,7 +362,7 @@ func _paint() -> void:
 		var registered := bool(city.get("registered", false))
 		var ring := Color(CITY, 0.85 if registered else 0.45)
 		_clipped_ring(at, maxf(r, 3.0 * u), ring, map_rect)
-		if registered and (planet_view or _zoom >= ZOOMS.size() - 1) and map_rect.grow(-12 * u).has_point(at):
+		if registered and (planet_view or _zoom >= _town_zooms().size() - 1) and map_rect.grow(-12 * u).has_point(at):
 			_town_label(at, str(city.get("name", "")), planet_view)
 
 	# A city battle on: its area ringed in the battle color (at least a
@@ -345,7 +394,7 @@ func _paint() -> void:
 				_town_label(label_at, next_battle_label(next_city_battle), false)
 
 	# The towns' names, zoomed out (the planet, or 1.6 km across), under the markers.
-	if planet_view or _zoom >= ZOOMS.size() - 1:
+	if planet_view or _zoom >= _town_zooms().size() - 1:
 		for town: Dictionary in towns:
 			var at := _to_map(town["position"], view, map_rect)
 			if map_rect.grow(-12 * u).has_point(at):
@@ -479,6 +528,8 @@ func _paint() -> void:
 				kind_label = str(kind[1])
 		if str(place.get("kind", "")) == "friend":
 			kind_label = "Friend"
+		elif str(place.get("kind", "")) == "exit":
+			kind_label = "Doorway to the outside"
 		_tooltip(str(place.get("name", "")), "%s  -  %s" % [kind_label,
 				"%d m" % roundi(meters) if meters < 1000 else "%.1f km" % (meters / 1000.0)], place.get("color", TEXT))
 
@@ -741,9 +792,9 @@ func _gui_input(event: InputEvent) -> void:
 			and (event as InputEventMouseButton).button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		var last := _zooms().size() - 1
 		var step := -1 if (event as InputEventMouseButton).button_index == MOUSE_BUTTON_WHEEL_UP else 1
-		var was_planet := _zoom >= ZOOMS.size()
+		var was_planet := _zoom >= _town_zooms().size()
 		_zoom = clampi(_zoom + step, 0, last)
-		if was_planet and _zoom < ZOOMS.size():
+		if was_planet and _zoom < _town_zooms().size():
 			_pan = Vector2.ZERO  # (back on the town round you: only the world near you is drawn)
 		_request_picture()
 		queue_redraw()

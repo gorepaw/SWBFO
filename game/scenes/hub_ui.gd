@@ -183,6 +183,7 @@ var _professions: Array = []       # the professions' defs (set_professions), fo
 var _trained_by := ""              # the trainer (their name) whose screen is open
 var map_title := "Map"         # the map's title (the session sets it: the planet and the town)
 var map_planet := {}           # the radar's picture of the planet, for the map's widest view
+var map_floor_plan := {}       # inside a building: the session's FloorPlan.view, the map's picture (admin report 374)
 var _scanner: MultiScanner3D
 var _settings: Settings
 var _world_root: Node3D
@@ -1255,6 +1256,7 @@ func toggle_map(client: Object) -> bool:
 	var own: Dictionary = client.get_presented()
 	_map_screen.title = map_title
 	_map_screen.planet = map_planet
+	_map_screen.floor_plan = map_floor_plan
 	_map_screen.player_position = own["position"]
 	_map_screen.player_yaw = float(own.get("yaw", 0.0))
 	var cities: Array = map_cities(client)
