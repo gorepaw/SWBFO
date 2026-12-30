@@ -1564,9 +1564,7 @@ int cmd_export_vehicle(const std::vector<std::string>& args) {
     const ModelExport model = export_model(library, geometry, out_dir, out_dir / "textures", textures_written);
     std::optional<ModelExport> posed;
     if (!clips.empty()) {
-        // (A walker's solids through its steps: sweep_solids.)
-        posed = export_model(library, geometry, out_dir, out_dir / "textures", textures_written, clips, {}, {}, {}, {},
-                             kind == "walker");
+        posed = export_model(library, geometry, out_dir, out_dir / "textures", textures_written, clips);
         std::cerr << std::format("  posed: {} segments, {} skipped, {} clips\n", posed->segments, posed->skipped,
                                  clips.size());
     }
@@ -1630,12 +1628,14 @@ int cmd_export_vehicle(const std::vector<std::string>& args) {
         std::cerr << std::format("  landed: {} solids from {} triangles\n", solids.size(), triangles.size());
     } else {
         // A ground vehicle's solids, to players on foot: the same columns of
-        // what's drawn of it, a walker's through every step of its clips
-        // (where its legs go in any of them), so a body walks under an
-        // AT-AT's belly and is stopped by its legs; a hover vehicle's or
-        // turret's, its model as it stands (the owner, 2026-12-30: "lets
-        // handle speedersm tanks walkers bots and creatures then").
-        const auto& drawn = posed && !posed->solid_triangles.empty() ? posed->solid_triangles : model.solid_triangles;
+        // what's drawn of it as it stands, a walker's legs where they stand
+        // at rest, so a body walks in under an AT-AT's belly between its
+        // front and rear legs and is stopped by its legs (the owner,
+        // 2026-12-30: "lets handle speedersm tanks walkers bots and
+        // creatures then"; rest pose only, not every step of its clips: their
+        // union walled the space under the belly in). A walker on the move
+        // leaves those boxes, as any moving vehicle's shove covers.
+        const auto& drawn = model.solid_triangles;
         std::vector<std::array<core::Vec3, 3>> triangles;
         triangles.reserve(drawn.size());
         for (const auto& t : drawn) {

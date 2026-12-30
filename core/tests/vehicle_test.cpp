@@ -3388,16 +3388,51 @@ void test_ground_vehicle_solids() {
     CHECK(load_vehicle_class(dir / "test_atat_vet.ini").solids.size() == 2);
     CHECK(load_vehicle_class(dir / "test_atat_own.ini").solids.empty());
     std::filesystem::remove_all(dir);
-    // The AT-AT's own export (bf2tool export-vehicle 16 on): its legs reach
-    // the ground, and nothing over its middle line is low enough to walk into.
+    // The AT-AT's own export (bf2tool export-vehicle 17 on: its legs as they
+    // stand at rest): its legs reach the ground, and a body walks in from
+    // outside to under the middle of its belly, between its front and rear
+    // legs. Its foot pads nearly meet under its middle line, so a box there
+    // is no fault; what matters is the way in. Every step of its clips swept
+    // (export-vehicle 16) walled that space in: 178 places to stand under the
+    // belly, none reachable.
     const auto exported = repo_root() / "game" / "imported_assets" / "vehicles" / "imp_walk_atat" / "imp_walk_atat.ini";
     if (std::filesystem::exists(exported)) {
         const VehicleClass atat = load_vehicle_class(exported);
         if (!atat.solids.empty()) {
             CHECK(std::any_of(atat.solids.begin(), atat.solids.end(), [](const auto& s) { return s.first.y < 0.5; }));
-            for (const auto& [lo, hi] : atat.solids) {
-                if (lo.x < 0 && hi.x > 0) CHECK(lo.y > 1.8);
+            // Its ground on a 0.1 m grid round it, a cell open where a body
+            // (MoveStats' 0.3 m) stands clear of every box low enough to walk
+            // into (starting under 1.8 m), filled from a corner outside it.
+            constexpr double cell = 0.1, body = 0.3, walk_into = 1.8;
+            const double x0 = atat.bounds_min.x - 3, z0 = atat.bounds_min.z - 3;
+            const int nx = int((atat.bounds_max.x + 3 - x0) / cell) + 1;
+            const int nz = int((atat.bounds_max.z + 3 - z0) / cell) + 1;
+            const auto open = [&](int i, int k) {
+                const double x = x0 + i * cell, z = z0 + k * cell;
+                for (const auto& [lo, hi] : atat.solids) {
+                    if (lo.y >= walk_into) continue;
+                    const double dx = std::max({lo.x - x, 0.0, x - hi.x}), dz = std::max({lo.z - z, 0.0, z - hi.z});
+                    if (dx * dx + dz * dz < body * body) return false;
+                }
+                return true;
+            };
+            std::vector<uint8_t> reached(size_t(nx) * size_t(nz), 0);
+            std::vector<std::pair<int, int>> todo{{0, 0}};
+            reached[0] = 1;
+            while (!todo.empty()) {
+                const auto [i, k] = todo.back();
+                todo.pop_back();
+                for (const auto [di, dk] : {std::pair{1, 0}, std::pair{-1, 0}, std::pair{0, 1}, std::pair{0, -1}}) {
+                    const int a = i + di, b = k + dk;
+                    if (a < 0 || b < 0 || a >= nx || b >= nz || reached[size_t(b) * size_t(nx) + size_t(a)]) continue;
+                    if (!open(a, b)) continue;
+                    reached[size_t(b) * size_t(nx) + size_t(a)] = 1;
+                    todo.push_back({a, b});
+                }
             }
+            const int mi = int(std::lround(-x0 / cell)), mk = int(std::lround(-z0 / cell));
+            CHECK(open(mi, mk));  // (room to stand under its middle)
+            CHECK(reached[size_t(mk) * size_t(nx) + size_t(mi)]);  // (and a way in to it)
         } else {
             std::printf("ground solids: the AT-AT's export has no Solid (before export-vehicle 16)\n");
         }

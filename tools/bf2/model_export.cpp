@@ -578,7 +578,7 @@ ModelExport export_model(const AssetLibrary& library, std::string_view name, con
                          const std::vector<ModelClip>& clips,
                          const std::map<std::string, std::string>& bone_rename,
                          std::string_view out_name, std::string_view override_texture,
-                         const std::vector<ModelBone>& extra_bones, bool sweep_solids) {
+                         const std::vector<ModelBone>& extra_bones) {
     const UcfbNode* modl = library.model(name);
     if (modl == nullptr) {
         throw std::runtime_error("no model " + std::string(name));
@@ -632,44 +632,10 @@ ModelExport export_model(const AssetLibrary& library, std::string_view name, con
             result.landed_max[k] = std::max(result.landed_max[k], at[k]);
         }
     };
-    // A walker's steps (`sweep_solids`, bf2tool export-vehicle's walkers):
-    // its rest pose and each of its clips' (but its fall, death*), a dozen
-    // poses to a clip; its solid triangles are every one of those poses'
-    // (the owner, 2026-12-30: "lets handle speedersm tanks walkers bots and
-    // creatures then": its Solid boxes stand where its legs go in any step).
-    std::vector<std::pair<std::vector<Quat>, std::vector<Vec3>>> sweep;
-    if (animated && sweep_solids && !result.landed) {
-        if (landed_skeleton.joints.empty()) landed_skeleton = model_animation_skeleton(library, name);
-        if (!landed_skeleton.joints.empty()) {
-            sweep.emplace_back();
-            pose_of(landed_skeleton, nullptr, 0, sweep.back().first, sweep.back().second);
-            for (const ModelClip& clip : clips) {
-                const uint32_t frames = clip.animation.frame_count;
-                if (clip.name.starts_with("death") || frames == 0) continue;
-                const uint32_t step = std::max<uint32_t>(1, frames / 12);
-                for (uint32_t f = 0; f < frames; f += step) {
-                    sweep.emplace_back();
-                    pose_of(landed_skeleton, &clip.animation, f, sweep.back().first, sweep.back().second);
-                }
-            }
-        }
-    }
-    // A vertex's place in one of those poses, as mark_landed finds it.
-    const auto swept_point = [&](size_t pose, const std::string* bone, const std::array<float, 3>& local,
-                                 const std::array<float, 3>& bind) {
-        Vec3 p{bind[0], bind[1], bind[2]};
-        if (bone != nullptr) {
-            if (const int j = landed_skeleton.find(name_hash(*bone)); j >= 0) {
-                const Vec3 at{local[0], local[1], local[2]};
-                p = sweep[pose].second[size_t(j)] + rotate(sweep[pose].first[size_t(j)], at);
-            }
-        }
-        return std::array<float, 3>{p.x, p.y, p.z};
-    };
     // The triangles drawn as it stands landed (ModelExport::solid_triangles):
     // its landed pose's, else (no clips) its model's own. A vertex's place
-    // there, as mark_landed finds it. (A walker's: its steps', above.)
-    const bool keep_solid = result.landed || !animated || !sweep.empty();
+    // there, as mark_landed finds it.
+    const bool keep_solid = result.landed || !animated;
     const auto solid_point = [&](const std::string* bone, const std::array<float, 3>& local,
                                  const std::array<float, 3>& bind) {
         Vec3 p{bind[0], bind[1], bind[2]};
@@ -703,7 +669,6 @@ ModelExport export_model(const AssetLibrary& library, std::string_view name, con
         const Transform segment_bone = on_node || skinned ? Transform{} : skeleton.model_transform(segment.bone);
         std::vector<Vec3> positions, normals;
         std::vector<std::array<float, 3>> solid;  // (keep_solid: solid_point's)
-        std::vector<std::vector<std::array<float, 3>>> swept(sweep.size());  // (each of a walker's poses')
         for (size_t i = 0; i < segment.positions.size(); ++i) {
             Transform bone = segment_bone;
             const std::string* moved_by = on_node ? &segment.bone : nullptr;  // (landed: mark_landed)
@@ -719,12 +684,7 @@ ModelExport export_model(const AssetLibrary& library, std::string_view name, con
             const Transform turn{bone.rotation, {0, 0, 0}};
             const auto p = bone.apply(segment.positions[i]);
             mark_landed(animated ? moved_by : nullptr, segment.positions[i], p);
-            if (keep_solid && sweep.empty()) {
-                solid.push_back(solid_point(animated ? moved_by : nullptr, segment.positions[i], p));
-            }
-            for (size_t q = 0; q < sweep.size(); ++q) {
-                swept[q].push_back(swept_point(q, moved_by, segment.positions[i], p));
-            }
+            if (keep_solid) solid.push_back(solid_point(animated ? moved_by : nullptr, segment.positions[i], p));
             const auto n = turn.apply(segment.normals[i]);
             positions.push_back({p[0], p[1], p[2]});
             normals.push_back({n[0], n[1], n[2]});
@@ -735,13 +695,10 @@ ModelExport export_model(const AssetLibrary& library, std::string_view name, con
         }
         const std::vector<uint32_t>& triangles = segment.triangles;
         if (keep_solid && !(segment.flags & material_glow)) {  // (not an engine's glow)
-            for (size_t q = 0; q < std::max<size_t>(1, sweep.size()); ++q) {
-                const std::vector<std::array<float, 3>>& at = sweep.empty() ? solid : swept[q];
-                for (size_t k = 0; k + 2 < triangles.size(); k += 3) {
-                    if (triangles[k] < at.size() && triangles[k + 1] < at.size() && triangles[k + 2] < at.size()) {
-                        result.solid_triangles.push_back(
-                            {at[triangles[k]], at[triangles[k + 1]], at[triangles[k + 2]]});
-                    }
+            for (size_t k = 0; k + 2 < triangles.size(); k += 3) {
+                if (triangles[k] < solid.size() && triangles[k + 1] < solid.size() && triangles[k + 2] < solid.size()) {
+                    result.solid_triangles.push_back(
+                        {solid[triangles[k]], solid[triangles[k + 1]], solid[triangles[k + 2]]});
                 }
             }
         }

@@ -87,11 +87,10 @@ struct ModelExport {
     // left out. bf2tool export-vehicle makes a flyer's LandedSolid of them
     // (core landed_solids_of: the owner, 2026-12-30, "yes, landed ships
     // should block players").
-    // A walker's, exported with clips and sweep_solids: every step's
-    // (export_model), and bf2tool makes its Solid of them; a hover
-    // vehicle's or turret's (no clips), its model's own (the owner,
-    // 2026-12-30: "lets handle speedersm tanks walkers bots and creatures
-    // then").
+    // A ground vehicle's (exported without clips: a walker's rest pose, a
+    // hover vehicle's or turret's model as it stands): bf2tool makes its
+    // Solid of them (the owner, 2026-12-30: "lets handle speedersm tanks
+    // walkers bots and creatures then").
     std::vector<std::array<std::array<float, 3>, 3>> solid_triangles;
 };
 
@@ -153,16 +152,13 @@ Animation fit_clip_to_body(const AnimationSkeleton& body, const AnimationSkeleto
 // blue; its own texture isn't shipped at all).
 // `extra_bones` (animated only) are added to its skeleton, after its own: a
 // hold point for a body without one (General Grievous's).
-// `sweep_solids` (animated only; a walker's): its solid_triangles are those
-// of its rest pose and of a dozen poses of each of its clips but its fall
-// (death*), all of them: where its legs go in any step.
 // Throws std::runtime_error if there's no such model.
 ModelExport export_model(const AssetLibrary& library, std::string_view name, const std::filesystem::path& model_dir,
                          const std::filesystem::path& texture_dir, std::set<std::string>& textures_written,
                          const std::vector<ModelClip>& clips = {},
                          const std::map<std::string, std::string>& bone_rename = {},
                          std::string_view out_name = {}, std::string_view override_texture = {},
-                         const std::vector<ModelBone>& extra_bones = {}, bool sweep_solids = false);
+                         const std::vector<ModelBone>& extra_bones = {});
 
 // A model's collision, in its model space (Battlefront coordinates): its
 // collision mesh, and its primitives as triangles (boxes, 12-sided

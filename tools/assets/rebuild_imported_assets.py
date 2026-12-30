@@ -933,7 +933,12 @@ def run(steps, log_dir):
 # walker's through every step of its clips), which players on foot meet
 # outside towns (the owner, 2026-12-30: "lets handle speedersm tanks walkers
 # bots and creatures then").
-EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 8, "bf2tool export-map": 7, "bf2tool export-vehicle": 16, "bf2tool export-effects": 9,
+# bf2tool export-vehicle 17: a walker's Solid from its rest pose only, not
+# every step of its clips: the AT-AT's swept foot pads, which nearly meet
+# under its middle, walled in the space under its belly, so no one could
+# walk in there (the owner's decision, 2026-12-30: rest-pose solids; a
+# walker on the move leaves them, as the moving-vehicle shove covers).
+EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 8, "bf2tool export-map": 7, "bf2tool export-vehicle": 17, "bf2tool export-effects": 9,
                    "bf2tool export-loadout": 8, "bf2tool export-character": 8, "bf2tool export-hud": 4,
                    "bf2tool export-loadscreens": 2, "bf2tool export-shell": 1, "bf2tool export-audio": 8, "swgtool": 1,
                    "swgtool export-city": 26, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
