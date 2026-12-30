@@ -349,6 +349,7 @@ net::FieldState GameServer::field_state_for(uint32_t entity) const {
     for (const Hazard& h : hazards_) {
         field.hazards.push_back({h.id, h.kind, h.position, float(h.radius), float(h.remaining)});
     }
+    field.quest_prey = quest_prey_near(*client);
     for (const PendingStrike& s : strikes_) {
         field.hazards.push_back({0, "strike", s.position, float(s.radius), float(s.remaining)});
     }

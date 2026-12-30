@@ -2534,6 +2534,101 @@ void test_server_apply() {
     run(0.1);
 }
 
+// Admin report 370 ("i cant figure out why these guys have objective markers
+// i dont have quests for them"): Reelo Baruk's step wants his compound's
+// Valarian Thugs (valarian_compound_thug, level 18), and the planet's own
+// level 4 valarian_thug by Mos Eisley has the same name. The chevrons went by
+// name, the kills by kind. Now the field names the quest's prey near the
+// player by the kills' own test: the compound thug, not the look-alike nor
+// a womp rat, and nothing once the step's done.
+void test_server_quest_prey() {
+    const auto root = repo_root();
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    QuestBook book;
+    {
+        QuestDef def;
+        def.id = "errands";
+        def.title = "Reelo Baruk's Errands";
+        def.giver = "Reelo";
+        QuestStep debts;
+        debts.kind = QuestStepKind::kill;
+        debts.target = "valarian_compound_thug";
+        debts.count = 2;
+        debts.text = "Collect the Valarians' gambling debts";
+        QuestStep back;
+        back.kind = QuestStepKind::talk_to;
+        back.npc = "Reelo";
+        def.steps = {debts, back};
+        book.add(def);
+    }
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink cli_link{links, client_ep};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, nullptr);
+    server.set_looks({"object/mobile/shared_dressed_tatooine_valarian_thug.iff"});
+    const uint32_t reelo = server.add_npc("Reelo", {3, 0, 0}, 0, 1);
+    GameServer::NpcCombatSpec spec;
+    spec.actor_kind = 3;
+    spec.passive = true;
+    spec.max_health = 440;
+    const uint32_t compound = server.add_combat_npc("Valarian Thug", {-6, 0, 0}, 0, 0, spec);
+    const uint32_t lookalike = server.add_combat_npc("Valarian Thug", {6, 0, 6}, 0, 0, spec);
+    const uint32_t rat = server.add_combat_npc("Womp Rat", {0, 0, -6}, 0, 0, spec);
+    const KillTags compound_tags{"valarian_compound_thug", "Valarian Syndicate", true};
+    const KillTags lookalike_tags{"valarian_thug", "Valarian Syndicate", true};
+    server.kill_tags_of = [&](uint32_t entity) {
+        return entity == compound    ? compound_tags
+               : entity == lookalike ? lookalike_tags
+               : entity == rat       ? KillTags{"womp_rat", "", false}
+                                     : KillTags{};
+    };
+    server.set_quests(&book, {{reelo, "Reelo", {3, 0, 0}, true}}, {});
+    GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Collector"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+            server.update(now);
+            client.update(now);
+        }
+    };
+    const auto prey = [&] {
+        std::vector<uint32_t> out = client.field().quest_prey;
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    run(0.5);
+    CHECK(prey().empty());  // (no quest yet)
+    client.talk_to(reelo);
+    run(0.3);
+    client.accept_quest("errands");
+    run(0.5);
+    CHECK(!client.quests().active.empty() && client.quests().active[0].step == 0);
+    if (client.quests().active.empty()) return;
+    // Both wear the name, but only the compound's is its prey, as only its kill counts.
+    CHECK(prey() == std::vector<uint32_t>{compound});
+    const uint32_t me = client.entity_id();
+    server.quest_kill(me, lookalike_tags, {6, 0, 6});
+    run(0.3);
+    CHECK(client.quests().active[0].count == 0);
+    server.quest_kill(me, compound_tags, {-6, 0, 0});
+    run(0.3);
+    CHECK(client.quests().active[0].count == 1);
+    server.quest_kill(me, compound_tags, {-6, 0, 0});
+    run(0.5);
+    CHECK(!client.quests().active.empty() && client.quests().active[0].step == 1);
+    CHECK(prey().empty());  // (on to Reelo: nothing to fight)
+    client.disconnect();
+    run(0.1);
+}
+
 // Legacy phase 1e: ambushes, when a step starts and when a clock runs out.
 // A chain quest (no Giver: another's Next starts it) whose hand-off was
 // missed, dropped or the journal full, is offered again by its regiver: the
@@ -5646,6 +5741,7 @@ int main() {
     test_apply_steps();
     test_emote_steps();
     test_server_apply();
+    test_server_quest_prey();
     test_ambush_steps();
     test_death_steps();
     test_guarded_spots();

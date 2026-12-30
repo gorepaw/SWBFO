@@ -2205,6 +2205,7 @@ func at_apply_target(client: Object) -> Dictionary:
 		return {}
 	var own: Vector3 = client.get_presented()["position"]
 	var remotes: Array = ClientLists.of(client, &"get_remotes")
+	var prey: PackedInt64Array = client.get_field().get("quest_prey", PackedInt64Array())  # (admin report 370)
 	var best := {}
 	var best_d := INF  # (the least aim cost, in talking reach)
 	for q: Dictionary in ClientLists.dict(client, &"get_quests").get("active", []):
@@ -2230,6 +2231,9 @@ func at_apply_target(client: Object) -> Dictionary:
 			for r: Dictionary in remotes:
 				var at: Vector3 = r["position"]
 				if not bool(r.get("alive", true)) or not names.has(str(r["name"])):
+					continue
+				# A creature or outlaw: the kind the step names, not one of its name.
+				if int(r.get("actor_kind", 0)) >= 2 and not bool(q.get("mission", false)) and not prey.has(int(r["id"])):
 					continue
 				if area > 0.0 and Vector2(at.x - center.x, at.z - center.z).length() > area:
 					continue
@@ -2608,12 +2612,16 @@ func _update_objective_markers(client: Object) -> void:
 		_single_chevron.region = Rect2(8, 1, 48, 22)  # the icon's top chevron
 	_marker_camera = _world_root.get_viewport().get_camera_3d() if _world_root.is_inside_tree() else null
 	var people := {}
+	# What a quest wants killed: the server names them (the field's quest_prey,
+	# by the test that counts them: admin report 370, the planet's level 4
+	# Valarian Thugs wore the chevrons of Reelo Baruk's compound thugs, of the
+	# same name). Only a mission's, whose foes are its own, go by name here.
 	var wanted: Array = []
 	for q: Dictionary in ClientLists.dict(client, &"get_quests").get("active", []):
 		if str(q.get("step_npc", "")) != "":
 			people[str(q["step_npc"])] = true
 		var names: PackedStringArray = q.get("targets", PackedStringArray())
-		if not names.is_empty():
+		if not names.is_empty() and bool(q.get("mission", false)):
 			wanted.append({"names": names, "at": q.get("waypoint", Vector3.ZERO), "radius": float(q.get("area_radius", 0.0))})
 	# Every chevron shrinks at range past TeamTags.CROWD_WIDTH wide (bug report
 	# 232: crowded neighbours' don't meet) but the tracked quest's target's:
@@ -2633,6 +2641,9 @@ func _update_objective_markers(client: Object) -> void:
 		field_marked[int(m["entity"])] = true
 	var companions: Dictionary = field.get("companions", {})  # companion entity -> owner
 	var hostile_companions: PackedInt64Array = field.get("hostile_companions", PackedInt64Array())
+	var prey := {}
+	for e: int in field.get("quest_prey", PackedInt64Array()):
+		prey[e] = true
 	var seen := {}
 	_objective_spots.clear()
 	for npc: Dictionary in ClientLists.of(client, &"get_quest_npcs"):
@@ -2669,7 +2680,7 @@ func _update_objective_markers(client: Object) -> void:
 			_place_marker(key, _single_chevron, 0.0012,
 					RED_CHEVRON if hostile_companions.has(int(r["id"])) else ALLY_CHEVRON, at + Vector3.UP * height, true,
 					body)
-		elif _is_quest_prey(str(r["name"]), at, wanted):
+		elif prey.has(int(r["id"])) or _is_quest_prey(str(r["name"]), at, wanted):
 			# The objective's chevrons, red still if it will fight you.
 			_place_marker(key, full, 0.0009, RED_CHEVRON if fights else GIVER_COLOR, at + Vector3.UP * height, true,
 					body, 0.0 if _is_quest_prey(str(r["name"]), at, tracked_wanted) else TeamTags.CROWD_WIDTH)

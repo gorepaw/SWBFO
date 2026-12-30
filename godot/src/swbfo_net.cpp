@@ -2484,6 +2484,11 @@ godot::Dictionary SwbfoClient::build_field() const {
     godot::PackedInt64Array hostile_companions;  // whose owner may fight us (red chevrons)
     for (const uint32_t entity : f.hostile_companions) hostile_companions.push_back(int64_t(entity));
     out["hostile_companions"] = hostile_companions;
+    // Creatures and outlaws near us that our quests want (objective chevrons;
+    // the server's own count of them: admin report 370).
+    godot::PackedInt64Array quest_prey;
+    for (const uint32_t entity : f.quest_prey) quest_prey.push_back(int64_t(entity));
+    out["quest_prey"] = quest_prey;
     godot::Array deployables;
     for (const core::net::FieldDeployable& d : f.deployables) {
         godot::Dictionary e;

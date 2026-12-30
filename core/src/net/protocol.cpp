@@ -1271,6 +1271,8 @@ void put_field(ByteWriter& out, const FieldState& f) {
     }
     out.put(uint16_t(std::min<size_t>(f.spectators.size(), 512)));
     for (size_t i = 0; i < f.spectators.size() && i < 512; ++i) out.put(f.spectators[i]);
+    out.put(uint16_t(std::min<size_t>(f.quest_prey.size(), 512)));
+    for (size_t i = 0; i < f.quest_prey.size() && i < 512; ++i) out.put(f.quest_prey[i]);
 }
 
 FieldState get_field(ByteReader& in) {
@@ -1337,6 +1339,7 @@ FieldState get_field(ByteReader& in) {
         f.actions.push_back(std::move(a));
     }
     for (size_t i = 0, n = count("spectators"); i < n; ++i) f.spectators.push_back(in.get<uint32_t>());
+    for (size_t i = 0, n = count("quest prey"); i < n; ++i) f.quest_prey.push_back(in.get<uint32_t>());
     return f;
 }
 

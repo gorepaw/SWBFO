@@ -1644,6 +1644,57 @@ net::QuestInfo GameServer::describe_quest(const Client& client, const QuestDef& 
     return info;
 }
 
+// Admin report 370: the chevrons over what a quest wants went by name, so the
+// planet's own level 4 Valarian Thugs by Mos Eisley wore those of Reelo
+// Baruk's level 18 compound thugs (also "Valarian Thug"), which their kills
+// never counted for. Now the server names them, by the test that counts them
+// (QuestBook::on_kill: the step's kind, gang or "creature"; in its area).
+std::vector<uint32_t> GameServer::quest_prey_near(const Client& client) const {
+    std::vector<uint32_t> out;
+    if (quest_book_ == nullptr || !kill_tags_of || client.quests.empty()) return out;
+    struct Want {
+        const QuestStep* step;
+        const std::string* prey;
+    };
+    std::vector<Want> wants;
+    for (const QuestProgress& p : client.quests) {
+        if (p.done || job_of_quest(p.id) != 0) continue;  // (a job's are its own NPCs, by name)
+        const QuestDef* def = quest_book_->find(p.id);
+        if (def == nullptr || p.step < 0 || p.step >= int(def->steps.size()) || QuestBook::choosing(p, *def)) continue;
+        const QuestStep& step = def->steps[size_t(p.step)];
+        if (!quest_book_->here(step)) continue;
+        // (As describe_quest marks them.)
+        static const std::string none;
+        const std::string& prey = step.kind == QuestStepKind::kill    ? step.target
+                                  : step.kind == QuestStepKind::apply ? step.on
+                                  : step.kind == QuestStepKind::collect
+                                      ? (!step.drop_from.empty() ? step.drop_from : step.track)
+                                  : step.kind == QuestStepKind::use ? step.drop_from
+                                                                    : none;
+        if (prey.empty() || (step.kind == QuestStepKind::apply && prey == quest_citizens)) continue;
+        wants.push_back({&step, &prey});
+    }
+    if (wants.empty()) return out;
+    constexpr double quest_prey_range = 170;  // m: the client draws them within 160 (HubUI.MARKER_RANGE)
+    for (const uint32_t entity : client.seen_entities) {
+        const Npc* n = find_npc(entity);
+        if (n == nullptr || n->life != Life::alive || n->hidden || n->actor_kind < 2 ||
+            flat_distance(n->state.position, client.state.position) > quest_prey_range) {
+            continue;
+        }
+        const KillTags tags = kill_tags_of(entity);
+        if (tags.type_id.empty()) continue;
+        for (const Want& w : wants) {
+            if (!target_matches(*w.prey, tags)) continue;
+            if (w.step->kind != QuestStepKind::use && !QuestBook::in_area(*w.step, tags, n->state.position)) continue;
+            out.push_back(entity);
+            break;
+        }
+        if (out.size() >= 512) break;  // (as many as a field carries)
+    }
+    return out;
+}
+
 void GameServer::send_quest_sync(Client& client) {
     net::QuestSync sync;
     sync.revision = client.quest_rev;

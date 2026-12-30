@@ -2560,6 +2560,9 @@ private:
     void check_quest_positions();
     void send_quest_sync(Client& client);
     net::QuestInfo describe_quest(const Client& client, const QuestDef& def, const QuestProgress* progress) const;
+    // The creatures and outlaws sent to a player, near them, that a step of
+    // their quests wants, by its kind (FieldState::quest_prey; admin report 370).
+    std::vector<uint32_t> quest_prey_near(const Client& client) const;
     std::string step_text(const QuestStep& step) const;
     std::string item_name(const std::string& def_id) const;
     int held_count(const Client& client, const std::string& def_id) const;
