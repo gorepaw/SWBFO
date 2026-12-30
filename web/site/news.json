@@ -1,5 +1,12 @@
 [
   {
+   "date": "2026-12-30",
+   "title": "Patch notes: 2026.12.30.1",
+   "tag": "patch",
+   "version": "2026.12.30.1",
+   "body_html": "<p>Harvesting gives every resource a creature has, creatures drop their own kind of junk, walkers keep their heads on straight, and enemies inside buildings stay in their rooms.</p><p>Your launcher updates on its next start. Nothing needs re-exporting.</p><h3>Changes</h3><ul><li><strong>Harvesting gives everything.</strong> One harvest now gives all of a creature's meat, hide and bone, split by how much of each it carries, instead of just one of them. The total is the same as before. A Tempest Rill, for example, gives carnivore meat, bristly hide and mammal bone together. Insects still give only insect meat, as in Galaxies.</li><li><strong>Full Carcass</strong> now gives half as much again from every body, since every harvest already gives all kinds.</li></ul><h3>Fixes</h3><ul><li><strong>Junk drops.</strong> Creatures drop junk from their own kind: a rill no longer leaves a womp rat hide, a rancor a veermok fang, or an arachne a mite shell. 77 kinds of creature are fixed, and each new piece sells for exactly what the old one did.</li><li><strong>Walkers.</strong> An AT-AT's head no longer twists onto its side, with its guns hanging off it, whenever it stands or walks. AT-STs turning on the spot keep their guns in place, and the AT-TE's main cannon sits on its turret.</li><li><strong>Enemies inside buildings</strong> stay in their rooms. Tosche Station's last Desert Demon no longer gets stuck in the warehouse wall where nobody could reach him. Camps in bunkers and caves that spawned stacked on one spot now spread out over the right floor, including Corellia's and Dantooine's Imperial bunkers, Naboo's Darkwalker caves and Talus's arachne lairs.</li><li><strong>Capital ship hits in fog.</strong> Shots exploding on a capital ship far off in fog, as on Endor's Orbital Assault, no longer draw grey squares over it.</li></ul><p>There are also new screenshots on the front page and the media page.</p>"
+  },
+  {
    "date": "2026-12-29",
    "title": "Patch notes: 2026.12.29.2",
    "tag": "patch",
