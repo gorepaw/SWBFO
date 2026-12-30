@@ -1490,7 +1490,37 @@ void test_off_world_objects() {
     std::filesystem::remove_all(dir);
 }
 
+// The named theme-park people whose Galaxies template is a bare body wear
+// SWGEmu's outfit for them (admin report 371: they stood naked), by the
+// template however it's spelled; anyone else (a dressed template, whose client
+// data says what it wears; Porcellus, who has one) gets nothing from it.
+void test_named_npc_outfit() {
+    const std::vector<std::string> huff = named_npc_outfit("object/mobile/shared_huff_darklighter.iff");
+    CHECK(huff.size() == 5);
+    CHECK(std::find(huff.begin(), huff.end(), "appearance/mesh/shirt_s08_m.lmg") != huff.end());
+    CHECK(std::find(huff.begin(), huff.end(), "appearance/mesh/hum_m_hair_s23.lmg") != huff.end());
+    CHECK(named_npc_outfit("object/mobile/huff_darklighter.iff") == huff);
+    // A woman wears the women's meshes; a Rodian the human men's.
+    for (const std::string& mesh : named_npc_outfit("object/mobile/shared_kaja_orzee.iff")) {
+        CHECK(mesh.ends_with("_f.lmg") || mesh.find("hum_f_hair") != std::string::npos);
+    }
+    const std::vector<std::string> reelo = named_npc_outfit("object/mobile/shared_reelo_baruk.iff");
+    CHECK(std::find(reelo.begin(), reelo.end(), "appearance/mesh/jacket_s12_m.lmg") != reelo.end());
+    CHECK(!named_npc_outfit("object/mobile/shared_loam_redge.iff").empty());
+    for (const char* look : {"object/mobile/shared_reelo_baruk.iff", "object/mobile/shared_loam_redge.iff",
+                             "object/mobile/shared_kaja_orzee.iff", "object/mobile/shared_huff_darklighter.iff"}) {
+        for (const std::string& mesh : named_npc_outfit(look)) {
+            CHECK(mesh.starts_with("appearance/mesh/") && mesh.ends_with(".lmg"));
+        }
+    }
+    CHECK(named_npc_outfit("object/mobile/shared_porcellus.iff").empty());
+    CHECK(named_npc_outfit("object/mobile/shared_dressed_porcellus.iff").empty());
+    CHECK(named_npc_outfit("object/mobile/shared_dressed_commoner_tatooine_rodian_male_01.iff").empty());
+    CHECK(named_npc_outfit("").empty());
+}
+
 int main() {
+    test_named_npc_outfit();
     test_off_world_objects();
     test_room_terrain_holes();
     test_outside_floor_left();

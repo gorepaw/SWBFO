@@ -37,6 +37,36 @@
 
 namespace swbfo::swg {
 
+std::vector<std::string> named_npc_outfit(std::string_view look) {
+    // SWGEmu's mobile/outfits/<name>_outfit.lua, piece by piece: each wearable's
+    // mesh for the body's sex (a Rodian wears the human male's), its hair the
+    // hair object's (hair_human_male_s23 is hum_m_hair_s23). Galaxies' Porcellus
+    // has a dressed template of his own (shared_dressed_porcellus.iff), so he
+    // isn't here (admin report 371: the bare shared_porcellus.iff stood naked).
+    static const std::vector<std::pair<std::string_view, std::vector<std::string>>> outfits = {
+        {"huff_darklighter",
+         {"appearance/mesh/shirt_s08_m.lmg", "appearance/mesh/pants_s12_m.lmg", "appearance/mesh/hum_m_hair_s23.lmg",
+          "appearance/mesh/boots_s05_m.lmg", "appearance/mesh/belt_s04_m.lmg"}},
+        {"kaja_orzee",
+         {"appearance/mesh/hum_f_hair_s34.lmg", "appearance/mesh/dress_s31_f.lmg", "appearance/mesh/shoes_s08_f.lmg"}},
+        {"loam_redge",
+         {"appearance/mesh/hum_m_hair_s02.lmg", "appearance/mesh/robe_s12_m.lmg", "appearance/mesh/shoes_s01_m.lmg"}},
+        {"reelo_baruk",
+         {"appearance/mesh/shirt_s15_m.lmg", "appearance/mesh/pants_s01_m.lmg", "appearance/mesh/boots_s04_m.lmg",
+          "appearance/mesh/jacket_s12_m.lmg"}},
+    };
+    std::string name = std::filesystem::path(std::string(look)).stem().string();
+    if (name.starts_with("shared_")) {
+        name = name.substr(7);
+    }
+    for (const auto& [who, meshes] : outfits) {
+        if (who == name) {
+            return meshes;
+        }
+    }
+    return {};
+}
+
 namespace {
 
 // A model, exported once and placed wherever its objects stand.
@@ -201,6 +231,11 @@ std::string export_person(TreLibrary& library, ObjectTemplates& templates, const
     request.appearances = {shared.appearance};
     if (!shared.client_data.empty() && library.contains(shared.client_data)) {
         request.meshes = client_data_wearables(library.read(shared.client_data));
+    }
+    // A named theme-park person Galaxies dressed on its server (admin report
+    // 371): what SWGEmu says it wore.
+    if (request.meshes.empty()) {
+        request.meshes = named_npc_outfit(look);
     }
     // A woman walks as one (hum_f.sat, twk_f.sat, ...).
     const std::string body = std::filesystem::path(shared.appearance).stem().string();

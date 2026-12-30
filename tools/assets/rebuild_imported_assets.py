@@ -878,6 +878,10 @@ def run(steps, log_dir):
 # reptilian fliers: those whose animation table stands them in a hover)
 # hover in their idle, walk, run, attack and flinch, their fall to the
 # ground (admin report 293: mynocks sat sunk in the sand to their wings).
+# swgtool export-people 7: the named theme-park people whose Galaxies
+# template wears nothing (Galaxies' server dressed them) wear what SWGEmu's
+# outfit groups give them (named_npc_outfit: Huff Darklighter, Kaja Or'Zee,
+# Inquisitor Loam Redge, Reelo Baruk); they stood naked (admin report 371).
 # bf2tool export-vehicle 14: each [weapon]'s hardpoints its shots leave by turns
 # (FirePoints: bug report 265, the game draws its bolts from them).
 # bf2tool export-map 7: shapes a class names under VehicleCollisionOnly stop
@@ -915,7 +919,7 @@ EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 8, "bf2tool export-map
                    "bf2tool export-loadout": 8, "bf2tool export-character": 8, "bf2tool export-hud": 4,
                    "bf2tool export-loadscreens": 2, "bf2tool export-shell": 1, "bf2tool export-audio": 8, "swgtool": 1,
                    "swgtool export-city": 25, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
-                   "swgtool export-vehicles": 2, "swgtool export-structures": 6, "swgtool export-decor": 1, "swgtool export-people": 6,
+                   "swgtool export-vehicles": 2, "swgtool export-structures": 6, "swgtool export-decor": 1, "swgtool export-people": 7,
                    "swgtool export-effects": 2, "swgtool export-flora": 5, "swgtool export-ships": 3,
                    # (At the tools' own versions, which they had before: a
                    # bump to one command's re-runs only its steps.)
