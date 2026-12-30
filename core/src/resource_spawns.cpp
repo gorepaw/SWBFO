@@ -180,6 +180,32 @@ std::vector<ResourceType> parse_resource_types(const Ini& ini, const std::string
     return out;
 }
 
+std::vector<int64_t> split_harvest(int64_t total, const std::vector<int>& weights) {
+    std::vector<int64_t> share(weights.size(), 0);
+    if (weights.empty() || total <= 0) return share;
+    int64_t sum = 0;
+    for (const int w : weights) sum += std::max(1, w);
+    std::vector<std::pair<int64_t, size_t>> rest;  // (remainder in sum's parts, index)
+    int64_t given = 0;
+    for (size_t i = 0; i < weights.size(); ++i) {
+        const int64_t exact = total * int64_t(std::max(1, weights[i]));
+        share[i] = exact / sum;
+        given += share[i];
+        rest.emplace_back(exact % sum, i);
+    }
+    // (Biggest remainder first; a tie to the first listed, meat before hide before bone.)
+    std::stable_sort(rest.begin(), rest.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (size_t k = 0; given < total; ++k, ++given) ++share[rest[k % rest.size()].second];
+    if (total >= int64_t(weights.size())) {
+        for (int64_t& s : share) {
+            if (s > 0) continue;
+            *std::max_element(share.begin(), share.end()) -= 1;
+            s = 1;
+        }
+    }
+    return share;
+}
+
 ResourceDef resource_material(const ResourceClass& k) {
     ResourceDef d;
     d.id = k.id;

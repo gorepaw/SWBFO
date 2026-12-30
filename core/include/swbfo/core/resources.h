@@ -132,6 +132,13 @@ struct BodyResource {
     friend bool operator==(const BodyResource&, const BodyResource&) = default;
 };
 
+// One harvest of a body split between what it gives, by their weights (a
+// weight below 1 counts as 1): the largest remainders take what rounding
+// leaves, so the shares add up to total exactly; while total is at least
+// how many there are, each gets one at least (from the biggest share).
+// (admin report 367: a Tempest Rill's 5 as 3 meat, 1 hide, 1 bone.)
+std::vector<int64_t> split_harvest(int64_t total, const std::vector<int>& weights);
+
 // A branch of the tree a recipe slot can name (resource_classes.ini [type]):
 // "steel", "Steel", under "metal_ferrous".
 struct ResourceType {

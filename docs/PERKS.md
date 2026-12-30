@@ -161,7 +161,7 @@ A licence at 1; no buttons. Artisan terminals offer a flora survey (as Surveying
 | Level | A | B |
 |---|---|---|
 | 1 | **Field Skinning**: 15% more per harvest and flora extraction (`yield`) | **Quick Hands**: flora extraction 4 s, flora ground worked out for 10 m |
-| 25 | **Big Game**: twice from a body of 1,000 health or more (`big_game_health`) | **Full Carcass**: hide, meat and bone from every body, half of each |
+| 25 | **Big Game**: twice from a body of 1,000 health or more (`big_game_health`) | **Full Carcass**: half as much again from every body, split over its hide, meat and bone like any harvest (until 2026-12-29, when every harvest began giving all of them: hide, meat and bone from every body, half of each) |
 | 45 | **Bountiful Harvest**: 15% chance of a double haul | **Harvest Missions**: harvest and flora survey missions pay 50% more (`order_pay`) |
 | 65 | **Lush Patches**: 30% more flora at 60% concentration or richer | **Seasoned Forager**: 25% more Foraging experience |
 | 85 | **Field Dresser**: creatures you kill harvested where they fall (no channel) | **Plentiful Land**: double the flora at 80% concentration or richer |

@@ -644,9 +644,14 @@ void GameServer::harvest_remains(Client& client, uint32_t npc_entity, const std:
             got.emplace_back(choices[size_t(npc_entity) % choices.size()], qty);
         }
     } else {
-        // A creature: its meat, hide or bone (weighted by how much of each
-        // Galaxies gave), this planet's class of it; Full Carcass all of
-        // them, half as much of each.
+        // A creature: all of what its body has, meat, hide and bone, the
+        // harvest split between them by how much of each Galaxies gave
+        // (largest remainder, so the total stays what one harvest gives),
+        // each this planet's class of it; one of each at least while there's
+        // enough to go round. A Forager's Full Carcass: half as much again,
+        // split the same way. (One of them, a roll weighted by those amounts,
+        // and Full Carcass all of them at half the harvest each, until
+        // 2026-12-29: admin report 367.)
         std::vector<BodyResource> parts = npc_body ? npc_body(npc_entity) : std::vector<BodyResource>{};
         if (parts.empty()) parts = {{"meat_wild", 40}, {"hide_leathery", 30}, {"bone_mammal", 25}};
         std::vector<std::pair<const ResourceDef*, int>> found;
@@ -658,19 +663,12 @@ void GameServer::harvest_remains(Client& client, uint32_t npc_entity, const std:
             for (const ResourceDef* r : choices) found.emplace_back(r, 1);
         }
         if (found.empty()) return;
-        if (forager("full_carcass")) {
-            for (const auto& [r, w] : found) got.emplace_back(r, std::max<int64_t>(1, qty / 2));
-        } else {
-            // (One body, one roll: the same every time it's asked.)
-            int total = 0;
-            for (const auto& [r, w] : found) total += std::max(1, w);
-            int roll = int((uint64_t(npc_entity) * 2654435761ull >> 8) % uint64_t(std::max(1, total)));
-            for (const auto& [r, w] : found) {
-                if ((roll -= std::max(1, w)) < 0) {
-                    got.emplace_back(r, qty);
-                    break;
-                }
-            }
+        if (forager("full_carcass")) qty += qty / 2;
+        std::vector<int> weights;
+        for (const auto& [r, w] : found) weights.push_back(w);
+        const std::vector<int64_t> shares = split_harvest(qty, weights);
+        for (size_t i = 0; i < found.size(); ++i) {
+            if (shares[i] > 0) got.emplace_back(found[i].first, shares[i]);
         }
     }
     if (got.empty()) return;

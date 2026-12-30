@@ -1355,6 +1355,35 @@ void test_foraging(const std::filesystem::path& root, const SpecialistBook& book
     const int64_t big = held("") - total;
     CHECK(small > 0 && big == 2 * small);
 
+    // One harvest gives all a body has, split by how much of each, the total
+    // what one harvest gave before (admin report 367: a Tempest Rill gave only
+    // carnivore meat). A master Forager without Field Skinning: 4 + 100 / 12.
+    {
+        const int64_t one_harvest = std::max<int64_t>(3, 4 + 100 / 12);
+        CHECK(small == one_harvest);
+        CHECK((split_harvest(5, {35, 20, 15}) == std::vector<int64_t>{3, 1, 1}));
+        CHECK((split_harvest(12, {35, 20, 15}) == std::vector<int64_t>{6, 3, 3}));
+        CHECK((split_harvest(3, {50, 1, 1}) == std::vector<int64_t>{1, 1, 1}));     // one of each at least
+        CHECK((split_harvest(2, {50, 1, 1}) == std::vector<int64_t>{2, 0, 0}));     // not enough to go round
+        CHECK((split_harvest(7, {50}) == std::vector<int64_t>{7}));                 // insect meat only: all of it
+        CHECK((split_harvest(0, {35, 20}) == std::vector<int64_t>{0, 0}));
+        server.npc_body = [](uint32_t) {
+            return std::vector<BodyResource>{{"meat_carnivore", 35}, {"hide_bristley", 20}, {"bone_mammal", 15}};
+        };
+        const int64_t meat = held("meat_carnivore"), hide = held("hide_bristley"), bone = held("bone_mammal");
+        total = held("");
+        hunt(500);
+        CHECK(held("meat_carnivore") - meat == 6 && held("hide_bristley") - hide == 3 && held("bone_mammal") - bone == 3);
+        CHECK(held("") - total == one_harvest);
+        // Insects: their meat, all of it.
+        server.npc_body = [](uint32_t) { return std::vector<BodyResource>{{"meat_insect", 50}}; };
+        const int64_t insect = held("meat_insect");
+        total = held("");
+        hunt(500);
+        CHECK(held("meat_insect") - insect == one_harvest && held("") - total == one_harvest);
+        server.npc_body = nullptr;
+    }
+
     // A creature's remains harvested from its body: the droid's salvage
     // channel (bug report 157), held still, nothing till it's done, then the haul.
     {
