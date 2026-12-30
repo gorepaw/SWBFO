@@ -231,6 +231,25 @@ void test_server_spins() {
         const int64_t net = paid + spin.payout - 75;
         CHECK(store.get_extra(gambler, "slots_lifetime") ==
               std::format("6 75 {} {} {}", paid + spin.payout, std::max(high, net), std::min(low, net)));
+
+        // A pull adds to the record as the store holds it, never to the copy
+        // this server read at joining, which can be behind it: a join whose
+        // inventory load failed part way went on without reading it, and an
+        // admin's character can be in on a second server (admin report 384).
+        // Here the stored record moves on without this server; the next pull
+        // is its 101st, on the screen and in the store, not a 7th written
+        // over it.
+        store.set_extra(gambler, "slots_lifetime", "100 1000 900 0 -250");
+        run(slot_spin_interval);
+        client.service(net::ServiceRequest::slot_spin, "", 10, 0);
+        run(0.3);
+        const net::SlotSpin& next = client.slot_spin();
+        CHECK(next.serial == 2 && next.bet == 10);
+        CHECK(next.lifetime_pulls == 101 && next.lifetime_staked == 1010 && next.lifetime_paid == 900 + next.payout);
+        const int64_t next_net = 900 + next.payout - 1010;
+        CHECK(store.get_extra(gambler, "slots_lifetime") ==
+              std::format("101 1010 {} {} {}", 900 + next.payout, std::max<int64_t>(0, next_net),
+                          std::min<int64_t>(-250, next_net)));
         client.disconnect();
         run(0.2);
     }

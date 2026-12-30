@@ -181,12 +181,29 @@ void test_server_spins() {
               "4 40 " + std::to_string(paid) + " " + std::to_string(high) + " " + std::to_string(low));
         CHECK(store.list_reputation(store.find_by_name("Croupier").value_or(CharacterRecord{}).id)["town:testtown"] == 4);
 
+        // A spin adds to the record as the store holds it, not to the copy
+        // read at joining, which can be behind it (admin report 384, as at
+        // the Lugjack): the stored record moved on, the next spin is its 101st.
+        const PersistentId croupier = store.find_by_name("Croupier").value_or(CharacterRecord{}).id;
+        store.set_extra(croupier, "roulette_lifetime", "100 1000 900 0 -250");
+        client.service(net::ServiceRequest::roulette_spin, "blue", 10, 0);
+        run(0.3);
+        const net::RouletteSpin& next = client.roulette_spin();
+        CHECK(next.serial == 5 && next.lifetime_spins == 101 && next.lifetime_staked == 1010 &&
+              next.lifetime_paid == 900 + next.payout);
+        const int64_t next_net = 900 + next.payout - 1010;
+        CHECK(store.get_extra(croupier, "roulette_lifetime") ==
+              "101 1010 " + std::to_string(900 + next.payout) + " " + std::to_string(std::max<int64_t>(0, next_net)) +
+                  " " + std::to_string(std::min<int64_t>(-250, next_net)));
+        credits += next.payout - 10;
+        run(roulette_spin_interval);
+
         // Away from the wheel: no bet.
         server.set_vendors({{"Roulette Wheel", "gambling", {50, 0, 50}, 4, "Test Gaming"}});
         run(0.1);
         client.service(net::ServiceRequest::roulette_spin, "blue", 10, 0);
         run(0.3);
-        CHECK(client.roulette_spin().serial == 4 && client.player_status().credits == credits);
+        CHECK(client.roulette_spin().serial == 5 && client.player_status().credits == credits);
         client.disconnect();
         run(0.2);
     }

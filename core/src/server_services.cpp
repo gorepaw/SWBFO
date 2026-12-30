@@ -174,6 +174,23 @@ std::string current_perk_id(std::string id) {
     return id;
 }
 
+// One play on a gambling game's lifetime record (gamble_record.h, the
+// "slots_lifetime" or "roulette_lifetime" extra): added to the record as the
+// store holds it, and saved. Not to the copy the server read when they
+// joined, which can be behind the store. A join whose inventory load failed
+// part way (logged as "inventory load error") went on without reading it,
+// and an admin's account may have the character in on a second server
+// before its first session has gone. A play added to such a copy wrote a
+// smaller record over the stored one, and the history behind it was lost
+// (admin report 384).
+GambleRecord add_gamble_play(CharacterStore& store, PersistentId character, const std::string& key, int64_t stake,
+                             int64_t payout) {
+    GambleRecord record = parse_gamble_record(store.get_extra(character, key));
+    record.add(stake, payout);
+    store.set_extra(character, key, gamble_record_text(record));
+    return record;
+}
+
 } // namespace
 
 // Bug report 192: a saved character's professions with the perks they've
@@ -676,12 +693,12 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
         for (size_t i = 0; i < reels.size(); ++i) spin.reels[i] = uint8_t(reels[i]);
         spin.bet = req.amount;
         spin.payout = payout;
-        // The character's lifetime record (bug reports 196 and 236), kept as it goes.
-        client.slots_record.add(req.amount, payout);
+        // The character's lifetime record (bug reports 196 and 236), kept as
+        // it goes: the stored one, this pull added (admin report 384).
+        client.slots_record = add_gamble_play(*store_, client.character, "slots_lifetime", req.amount, payout);
         spin.lifetime_pulls = client.slots_record.plays;
         spin.lifetime_staked = client.slots_record.staked;
         spin.lifetime_paid = client.slots_record.paid;
-        store_->set_extra(client.character, "slots_lifetime", gamble_record_text(client.slots_record));
         ++client.inventory_rev;  // (the result goes in InventorySync)
         client.last_sync_tick = 0;
         if (payout >= req.amount * 100) {
@@ -719,11 +736,11 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
         spin.spot = req.id;
         spin.stake = req.amount;
         spin.payout = payout;
-        client.roulette_record.add(req.amount, payout);  // (the lifetime record, as at the Lugjack)
+        // (The lifetime record, as at the Lugjack: the stored one, this spin added.)
+        client.roulette_record = add_gamble_play(*store_, client.character, "roulette_lifetime", req.amount, payout);
         spin.lifetime_spins = client.roulette_record.plays;
         spin.lifetime_staked = client.roulette_record.staked;
         spin.lifetime_paid = client.roulette_record.paid;
-        store_->set_extra(client.character, "roulette_lifetime", gamble_record_text(client.roulette_record));
         ++client.inventory_rev;  // (the result goes in InventorySync)
         client.last_sync_tick = 0;
         // Standing with the wheel's town, a point a spin (as at the Lugjack).
