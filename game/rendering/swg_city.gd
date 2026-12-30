@@ -109,7 +109,7 @@ static func add_objects(parent: Node, prefix: String, camera_collision := false,
 			if not bounds.has(model):
 				bounds[model] = _bounds(models[model] as Node3D)
 			if int(object.get("inside", -1)) < 0:
-				var footprint := _footprint(node, bounds[model])
+				var footprint := _footprint(node, bounds[model], is_wall(template))
 				if not footprint.is_empty():
 					footprints.append(footprint)
 			if not object.get("building", false):
@@ -340,6 +340,25 @@ const TERMINALS_GROUP := &"swg_terminals"
 const FOOTPRINTS := "swg_footprints"
 const FOOTPRINT_AREA := 10.0
 const FOOTPRINT_HEIGHT := 2.2
+# A town's walls, gates and archways (is_wall) are kept however thin: a
+# Tatooine wall is 0.5 m thick, so its 8 or 16 m length came to 4 or 8 m^2,
+# under FOOTPRINT_AREA, and the small ones are 2 m high, and no city wall was
+# ever on the radar (admin report 374). One at least WALL_LENGTH m long and
+# WALL_HEIGHT m high is kept, drawn WALL_WIDTH m across: at the radar's
+# 250 m a half-metre wall is a fifth of a pixel.
+const WALL_LENGTH := 3.5
+const WALL_HEIGHT := 1.8
+const WALL_WIDTH := 3.0
+
+
+# Whether a snapshot object is a wall, a gate or an archway in one (its
+# template's name: object/static/structure/tatooine/shared_wall_..., the
+# military walls, Naboo's lattice and fence walls, Dantooine's fences).
+static func is_wall(template: String) -> bool:
+	if not template.contains("/structure/"):
+		return false
+	var name := template.get_file()
+	return name.contains("wall") or name.contains("fence") or name.contains("gate") or name.contains("archway")
 
 
 # The props' extents (on the parent): a terminal's, a crafting station's,
@@ -429,13 +448,29 @@ static func add_footprint(parent: Node, node: Node3D) -> void:
 		parent.set_meta(FOOTPRINTS, footprints)
 
 
-# Its outline on the ground (game x z, as placed), or empty for a prop.
-static func _footprint(node: Node3D, box: AABB) -> PackedVector2Array:
-	if box.size.x * box.size.z < FOOTPRINT_AREA or box.size.y < FOOTPRINT_HEIGHT:
+# Its outline on the ground (game x z, as placed), or empty for a prop. A
+# wall's (`wall`: is_wall) is kept when it's long and high enough, however
+# thin, and widened about its middle line to WALL_WIDTH m.
+static func _footprint(node: Node3D, box: AABB, wall := false) -> PackedVector2Array:
+	var structure := box.size.x * box.size.z >= FOOTPRINT_AREA and box.size.y >= FOOTPRINT_HEIGHT
+	var length := maxf(box.size.x, box.size.z)
+	# (Straight: a curved wall's box is square, and filled in it would read as a block.)
+	var long_wall := wall and length >= WALL_LENGTH and box.size.y >= WALL_HEIGHT \
+			and minf(box.size.x, box.size.z) <= length * 0.35
+	if not structure and not long_wall:
 		return PackedVector2Array()
+	var lo := box.position
+	var size := box.size
+	if long_wall:
+		if size.x <= size.z and size.x < WALL_WIDTH:
+			lo.x -= (WALL_WIDTH - size.x) * 0.5
+			size.x = WALL_WIDTH
+		elif size.z < size.x and size.z < WALL_WIDTH:
+			lo.z -= (WALL_WIDTH - size.z) * 0.5
+			size.z = WALL_WIDTH
 	var out := PackedVector2Array()
 	for corner: Vector2 in [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)]:
-		var p := node.transform * (box.position + Vector3(box.size.x * corner.x, 0.0, box.size.z * corner.y))
+		var p := node.transform * (lo + Vector3(size.x * corner.x, 0.0, size.z * corner.y))
 		out.append(Vector2(p.x, p.z))
 	return out
 

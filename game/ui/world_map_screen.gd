@@ -37,6 +37,13 @@ signal own_waypoint_changed(waypoint: Dictionary)  # {position, name}, or {} whe
 const ZOOMS := [150.0, 220.0, 300.0, 450.0, 700.0, 1000.0, 1600.0]  # meters across, rendered from overhead
 const PLANET_ZOOMS := [3000.0, 6000.0]  # ...then of the planet's preview, those narrower than it; then all of it
 const RENDER_SIZE := 1024
+# How far over you the overhead camera stands. What's placed is drawn only
+# within its draw distance of the camera (SwgCity: props, walls and gates
+# 1200 m times the View Distance, 900 m at its least), and from 1500 m up a
+# town's walls were past it, so the map showed its buildings with no walls
+# (admin report 374). From 500 m they're in reach to the corners of the 1 km
+# view at the least View Distance (866 m), and of 1.6 km but its corners.
+const RENDER_HEIGHT := 500.0
 # The render layer (its bit) of what's drawn over the world for the player
 # (names, holograms, markers): the overhead picture leaves it out.
 const WORLD_UI_LAYER := 2
@@ -184,7 +191,7 @@ func _request_picture() -> void:
 	camera.environment = environment
 	viewport.add_child(camera)
 	add_child(viewport)
-	camera.transform = Transform3D(Basis.looking_at(Vector3.DOWN, Vector3.BACK), center + Vector3.UP * 1500.0)
+	camera.transform = Transform3D(Basis.looking_at(Vector3.DOWN, Vector3.BACK), center + Vector3.UP * RENDER_HEIGHT)
 	camera.current = true
 	_rendering = viewport
 	_render_center = center
