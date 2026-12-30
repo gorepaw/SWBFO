@@ -6,7 +6,9 @@ extends SceneTree
 # colliding enemy projectiles or sound and effects from my ship blowing up"):
 # - a shot that struck a vehicle goes off on it as it's drawn now (its id and
 #   offset: Vehicles.struck), the burst riding on it as it flies on, and
-#   with no vehicle (or one not drawn) where the server says;
+#   with no vehicle (or one not drawn) where the server says; a blast's
+#   additive layers are drawn out of the fog (admin report 365: on a capital
+#   ship up in Endor's fog they drew grey squares);
 # - every starfighter class, Battlefront II's, Galaxies' ships and the Clone
 #   Wars veterans, has an explosion and a death sound that exist, and its
 #   sparks, smoke and flames as it's hurt; Battlefront's lasers strike a
@@ -161,6 +163,30 @@ func _run() -> void:
 			false, false, struck["node"])
 	_check(effects._bursts.size() == explosions + 1 and effects._bursts[-1]["node"].get_parent() == node,
 			"a torpedo's explosion on it rides on it too")
+	# On a capital ship up in the fog (admin report 365: Grievous's cannon's
+	# blast drew grey squares on Endor's): its additive layers out of the fog,
+	# the flash's opaque, black-edged quad among them, its smoke in it.
+	explosions = effects._bursts.size()
+	effects.spawn_explosion(Vector3(0, 400, 0), Vector3.DOWN, 20.0, "com_sfx_weap_sc_exp_lg", Color.ORANGE, 8.0,
+			true, false, null)
+	var layers: Array[Node] = []
+	if effects._bursts.size() > explosions:
+		layers = (effects._bursts[-1]["node"] as Node3D).find_children("*", "CPUParticles3D", true, false)
+	var added := 0
+	var mixed := 0
+	var fogged_add := 0
+	var unfogged_mix := 0
+	for layer: Node in layers:
+		var m := ((layer as CPUParticles3D).mesh as QuadMesh).material as StandardMaterial3D
+		if m.blend_mode == BaseMaterial3D.BLEND_MODE_ADD:
+			added += 1
+			fogged_add += 0 if m.disable_fog else 1
+		else:
+			mixed += 1
+			unfogged_mix += 1 if m.disable_fog else 0
+	_check(added >= 3 and mixed >= 2 and fogged_add == 0 and unfogged_mix == 0,
+			"a blast's additive layers are out of the fog, its smoke in it (%d of %d added fogged, %d of %d mixed not)"
+			% [fogged_add, added, unfogged_mix, mixed])
 
 	# Blown up: its explosion shakes the view near it; its debris flies.
 	var chunks_before := Bf2Map._chunks.size()

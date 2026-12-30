@@ -988,6 +988,13 @@ func _particle_material(tex_name: String, additive: bool) -> StandardMaterial3D:
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	if additive:
 		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		# Out of the fog, as our muzzle flashes and Galaxies' glows are (admin
+		# report 365): fogged, each quad added the fog's colour across its
+		# whole face, and com_sfx_flashball2 (the flash of 55 of the 129
+		# effects) is opaque edge to edge, black outside its glow, so a bolt's
+		# blast on a capital ship hundreds of metres up in Endor's fog drew
+		# grey squares, its 10 m flashes turned every way.
+		mat.disable_fog = true
 	var resolved: String = TEXTURE_FALLBACKS.get(tex_name.to_lower(), tex_name)
 	var tex := _texture(resolved)
 	mat.albedo_texture = tex if tex != null else _puff_texture
