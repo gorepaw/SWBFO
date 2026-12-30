@@ -804,10 +804,11 @@ static func apply_cell_lighting(mesh: MeshInstance3D, cell: Dictionary,
 		var original := active as BaseMaterial3D
 		# Drawn as the material's effect draws (swgtool: glTF's alpha modes).
 		material.shader = CELL_SHADER
-		if original != null and original.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA:
-			material.shader = CELL_ALPHA_SHADER
-		elif original != null and original.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR:
-			material.shader = CELL_CUTOUT_SHADER
+		match SwgColors.blend_of(original):  # (BLEND imports as a depth prepass: report 373)
+			SwgColors.Blend.ALPHA:
+				material.shader = CELL_ALPHA_SHADER
+			SwgColors.Blend.CUTOUT:
+				material.shader = CELL_CUTOUT_SHADER
 		if original != null and original.albedo_texture != null:
 			material.set_shader_parameter("albedo_texture", original.albedo_texture)
 		if original != null:

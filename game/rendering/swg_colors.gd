@@ -27,6 +27,26 @@ const SMALLEST_VARIED := 8   # smaller palettes keep their defaults
 # draws them. Grown along their normals, hard-edged armor split at its seams.)
 
 
+enum Blend { OPAQUE, ALPHA, CUTOUT }
+
+
+# How an imported glTF material draws, by its alpha mode (swgtool writes a
+# Galaxies effect's blend as one): MASK cut out, BLEND alpha blended. Godot's
+# glTF importer makes BLEND TRANSPARENCY_ALPHA_DEPTH_PRE_PASS, not
+# TRANSPARENCY_ALPHA, so asking for TRANSPARENCY_ALPHA alone drew every
+# blended material opaque: hair cards as solid grey flaps (Ephant Mon's two
+# on his head, bug report 373).
+static func blend_of(material: BaseMaterial3D) -> Blend:
+	if material == null:
+		return Blend.OPAQUE
+	match material.transparency:
+		BaseMaterial3D.TRANSPARENCY_DISABLED:
+			return Blend.OPAQUE
+		BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR, BaseMaterial3D.TRANSPARENCY_ALPHA_HASH:
+			return Blend.CUTOUT
+	return Blend.ALPHA
+
+
 # A worn model's path and its paint: core resolve_worn_models writes a
 # painted piece as "<path>?index_color_1=1&index_texture_1=0" (its scheme's
 # customization values). Returns [path, {variable: index}].
@@ -97,10 +117,11 @@ static func _apply_impl(model: Node, colors: Dictionary, seed: int, overrides: D
 				continue
 			var material := ShaderMaterial.new()
 			material.shader = SHADER  # as the material's effect draws (glTF's alpha modes)
-			if original.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA:
-				material.shader = ALPHA_SHADER
-			elif original.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR:
-				material.shader = CUTOUT_SHADER
+			match blend_of(original):
+				Blend.ALPHA:
+					material.shader = ALPHA_SHADER
+				Blend.CUTOUT:
+					material.shader = CUTOUT_SHADER
 			var albedo: Texture2D = original.albedo_texture
 			if entry.has("swap"):  # a texture swap: its variable's choice among its files
 				var swap: Dictionary = entry["swap"]
