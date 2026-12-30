@@ -2,13 +2,16 @@
 // vendor buying, supply usage, and SQLite credit/item persistence.
 
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <map>
+#include <set>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <vector>
 
@@ -346,6 +349,10 @@ void test_hub_data_names_known_items() {
     // (a hub loads only its planet's), and every table has something to
     // grind for: gear (its Mk the foe's level's), a rare find and jewelry.
     int hubs = 0;
+    struct CreatureJunk {
+        std::string hub, id, name, template_path, junk_id, junk_name;
+    };
+    std::vector<CreatureJunk> creature_junk;  // every junk item every spawned creature can drop
     for (const auto& entry : std::filesystem::directory_iterator(root / "game" / "hubs")) {
         if (entry.path().extension() != ".ini") continue;
         const Ini ini = Ini::load(entry.path());
@@ -392,6 +399,13 @@ void test_hub_data_names_known_items() {
                 std::fprintf(stderr, "%s: %s drops credits (%s)\n", name.c_str(), c.id.c_str(), t->id.c_str());
                 CHECK(false);
             }
+            if (t) {
+                for (const LootEntry& e : t->junk_pool) {
+                    if (const ItemDef* d = catalog.find(e.item_id)) {
+                        creature_junk.push_back({name, c.id, c.name, c.template_path, e.item_id, d->display_name});
+                    }
+                }
+            }
         }
         for (const BanditArchetype& b : spawns.bandits) CHECK(has_table(b.id, b.loot_table));
         for (const LootTable& t : tables.all()) {
@@ -402,6 +416,66 @@ void test_hub_data_names_known_items() {
         }
     }
     CHECK(hubs == 10);
+
+    // Admin report 366 (2026-12-29: "why get torn womp rat hide from lizard?"):
+    // a creature's junk is named after its own kind or after none. A kind is a
+    // word of some spawned creature's Galaxies template (shared_womp_rat.iff:
+    // womp, rat), less body parts and words that name no kind; every kind a
+    // junk item's name holds must be in the dropping creature's id, name or
+    // template. A tempest rill (shared_rill.iff) dropped Torn Womp Rat Hide,
+    // a squill a womp rat's hide beside its skull, the Legacy's narglatches
+    // and Borvo's rancor Veermok Fangs, Talus's arachnes Decay Mite Shells.
+    {
+        const auto words = [](std::string_view text) {
+            std::vector<std::string> out;
+            std::string w;
+            for (const char ch : text) {
+                if (std::isalnum(static_cast<unsigned char>(ch))) {
+                    w += char(std::tolower(static_cast<unsigned char>(ch)));
+                } else if (!w.empty()) {
+                    out.push_back(std::move(w));
+                    w.clear();
+                }
+            }
+            if (!w.empty()) out.push_back(std::move(w));
+            return out;
+        };
+        const auto stem = [](const std::string& path) { return std::filesystem::path(path).stem().string(); };
+        // Body parts (shared_tusk_cat.iff isn't every tusk's kind) and words
+        // that name no kind (an eg6_power_droid's "power" isn't a Geonosian
+        // Power Cube's).
+        const std::set<std::string> not_kinds = {
+            "shared", "hue", "male", "female", "giant", "greater", "lesser", "minor", "young", "mountain", "desert",
+            "swamp", "cave", "queen", "alpha", "power", "droid", "hide", "pelt", "fur", "wool", "scale", "scales",
+            "shell", "carapace", "chitin", "pincer", "stinger", "membrane", "wing", "feather", "feathers", "plume",
+            "silk", "skin", "bone", "tusk", "horn", "claw", "fang", "tooth", "talon", "skull", "spine", "quill",
+            "pearl", "plate", "meat", "haunch"};
+        std::set<std::string> kinds;
+        for (const CreatureJunk& j : creature_junk) {
+            for (const std::string& w : words(stem(j.template_path))) {
+                if (!not_kinds.contains(w) && !std::isdigit(static_cast<unsigned char>(w[0]))) kinds.insert(w);
+            }
+        }
+        CHECK(kinds.contains("womp") && kinds.contains("rill") && kinds.contains("veermok"));
+        int wrong = 0;
+        for (const CreatureJunk& j : creature_junk) {
+            std::set<std::string> own;
+            for (const std::string& text : {j.id, j.name, stem(j.template_path)}) {
+                for (std::string& w : words(text)) own.insert(std::move(w));
+            }
+            for (const std::string& w : words(j.junk_name)) {
+                if (kinds.contains(w) && !own.contains(w)) {
+                    std::fprintf(stderr, "%s: %s (%s, %s) drops %s (%s), named after another kind ('%s')\n",
+                                 j.hub.c_str(), j.id.c_str(), j.name.c_str(), stem(j.template_path).c_str(),
+                                 j.junk_name.c_str(), j.junk_id.c_str(), w.c_str());
+                    ++wrong;
+                    break;
+                }
+            }
+        }
+        CHECK(wrong == 0);
+        CHECK(creature_junk.size() > 200);
+    }
     CHECK(BanditArchetype{}.weapon_id == "wp_rifle_e11" && catalog.find(BanditArchetype{}.weapon_id) != nullptr);
 
     // Troopers on a level-79 planet: the stormtrooper (tier 1, level 1, 240
