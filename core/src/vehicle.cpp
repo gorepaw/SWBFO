@@ -1536,6 +1536,23 @@ double distance_to_vehicle(Vec3 point, Vec3 position, double yaw, const VehicleC
     return std::sqrt(dx * dx + dy * dy + dz * dz);
 }
 
+bool inside_vehicle(Vec3 point, Vec3 position, double yaw, const VehicleClass& vehicle, double pitch, double roll,
+                    bool landed) {
+    const Vec3 p = to_local(point, position, yaw, pitch, roll);
+    const auto [lo, hi] = vehicle.box(landed);
+    return p.x > lo.x && p.x < hi.x && p.y > lo.y && p.y < hi.y && p.z > lo.z && p.z < hi.z;
+}
+
+bool vehicle_lets_bolt_by(uint32_t shooter, uint32_t driver, uint32_t owner, std::span<const uint32_t> gunners,
+                          std::span<const uint32_t> group) {
+    if (shooter == 0) return false;
+    const auto in = [](std::span<const uint32_t> list, uint32_t e) {
+        return e != 0 && std::find(list.begin(), list.end(), e) != list.end();
+    };
+    if (driver == shooter || owner == shooter || in(gunners, shooter)) return true;
+    return in(group, driver) || in(group, owner);
+}
+
 Vec3 vehicle_exit(const World& world, const MoveState& state, const VehicleClass& vehicle, const MoveParams& body) {
     const Vec3 at = state.position;
     const double yaw = state.yaw;

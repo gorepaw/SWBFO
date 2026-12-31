@@ -625,6 +625,100 @@ std::pair<bool, bool> shot_at_rider(bool exposed, bool turret = false) {
     return {rider_hurt, bike_hurt};
 }
 
+// Follow-up to admin report 388: a bolt fired from under a parked landed
+// ship, between its legs (inside its landed box), passes out of its box, not
+// stopped at the muzzle; one from outside still hits it. And a shooter's
+// own vehicles, or their group's, never stop their bolts (in the open world
+// their team is -1: no side spared their own ship).
+void test_bolts_from_under_a_landed_ship() {
+    // The helpers, as server and client have them.
+    VehicleClass ship;
+    ship.name = "test_lander";
+    ship.kind = VehicleKind::flyer;
+    ship.max_health = 100000;
+    ship.bounds_min = {-3, 3, -3}, ship.bounds_max = {3, 6, 3};
+    ship.landed_min = {-3, 0, -3}, ship.landed_max = {3, 8, 3}, ship.has_landed_box = true;
+    ship.landed_height = 0;
+    // Its legs only, from the ground to its body, at x -3..-2.5 and 2.5..3.
+    ship.landed_solids = {{{-3, 0, -1}, {-2.5, 8, 1}}, {{2.5, 0, -1}, {3, 8, 1}}};
+    CHECK(inside_vehicle({0, 1.5, 0}, {0, 0, 0}, 0, ship, 0, 0, true));
+    CHECK(!inside_vehicle({0, 1.5, 0}, {0, 0, 0}, 0, ship, 0, 0, false));  // (flying: its box 3-6 m up)
+    CHECK(!inside_vehicle({0, 1.5, 3}, {0, 0, 0}, 0, ship, 0, 0, true));   // (on its face: out)
+    CHECK(!inside_vehicle({0, 1.5, 9}, {0, 0, 0}, 0, ship, 0, 0, true));
+    const uint32_t none[] = {0, 0}, seat[] = {0, 7}, group[] = {7, 8};
+    CHECK(vehicle_lets_bolt_by(7, 7, 0, none));   // driving it
+    CHECK(vehicle_lets_bolt_by(7, 0, 7, none));   // called it
+    CHECK(vehicle_lets_bolt_by(7, 9, 0, seat));   // at one of its guns
+    CHECK(!vehicle_lets_bolt_by(7, 9, 5, none));  // another's
+    CHECK(!vehicle_lets_bolt_by(0, 0, 0, none));  // (no one's bolt: no one's vehicle)
+    CHECK(vehicle_lets_bolt_by(7, 0, 8, none, group));   // called by someone of their group
+    CHECK(vehicle_lets_bolt_by(7, 8, 5, none, group));   // driven by one
+    CHECK(!vehicle_lets_bolt_by(7, 9, 5, none, group));  // neither
+
+    // On the server: B (the Rebellion) under the Empire's parked ship,
+    // between its legs, shoots A beyond it.
+    Loadout steady;
+    WeaponDef rifle;
+    rifle.yaw_spread = rifle.pitch_spread = rifle.spread_per_shot = 0;
+    steady.weapons[0] = rifle;
+    Battlefield field;
+    field.teams[0] = {"Empire", {Loadout{}}, "imp"};
+    field.teams[1] = {"Rebellion", {steady}, "all"};
+    field.min_x = field.min_z = -150;
+    field.max_x = field.max_z = 150;
+    field.posts = {{.name = "West", .position = {-60, 0, 0}, .owner = 0},
+                   {.name = "East", .position = {-40, 0, 40}, .owner = 1}};
+    field.warmup = 100;
+    field.vehicles = {ship};
+    VehicleSpawn spawn;
+    spawn.name = "landers";
+    spawn.position = {-50, 0, 20};
+    spawn.yaw = 0;
+    spawn.post = 0;
+    spawn.vehicle = {0, -1};
+    field.vehicle_spawns = {spawn};
+    Field f(field);
+    GameClient& a = f.join("a");
+    GameClient& b = f.join("b");
+    f.run(0.3);
+    a.request_spawn(0, 0);
+    b.request_spawn(0, 1);
+    f.run(0.5);
+    CHECK(a.alive() && b.alive() && b.self().team == 1);
+    CHECK(b.vehicles().size() == 1 && b.vehicles()[0].driver == 0);
+    const Vec3 at = b.vehicles().empty() ? Vec3{} : b.vehicles()[0].position;
+    const float full = b.vehicles().empty() ? 0 : b.vehicles()[0].health;
+    const auto walk_to = [&](GameClient& c, Vec3 to) {
+        const Vec3 d = to - c.predicted().position;
+        return GameClient::Controls{.forward = std::hypot(d.x, d.z) > 0.3 ? 1.0 : 0.0, .yaw = std::atan2(-d.x, -d.z)};
+    };
+    // Round to its tail, then in under it between its legs.
+    f.run(5, [&] { b.set_input(walk_to(b, at + Vec3{0, 0, 10})); });
+    f.run(3, [&] { b.set_input(walk_to(b, at)); });
+    f.run(0.3, [&] { b.set_input({}); });
+    CHECK((b.predicted().position - at).length() < 1);
+    const double health = a.self().health + a.self().shield;
+    const auto shoot = [&](GameClient& shooter, Vec3 target) {
+        GameClient::Controls controls;
+        const Vec3 d = target - (shooter.predicted().position + Vec3{0, eye_height, 0});
+        controls.yaw = std::atan2(-d.x, -d.z);
+        controls.pitch = std::atan2(d.y, std::hypot(d.x, d.z));
+        controls.fire = true;
+        return controls;
+    };
+    f.run(1.0, [&] { b.set_input(a.alive() ? shoot(b, a.predicted().position + Vec3{0, 1.0, 0}) : GameClient::Controls{}); });
+    f.run(0.3, [&] { b.set_input({}); });
+    const bool a_hurt = !a.alive() || a.self().health + a.self().shield < health;
+    const float ship_health = b.vehicles().empty() ? 0 : b.vehicles()[0].health;
+    std::printf("from under a landed ship: A %s, the ship %.0f of %.0f\n", a_hurt ? "hurt" : "unhurt", ship_health, full);
+    CHECK(a_hurt && ship_health == full);
+    // From outside, ahead of its legs, its body is still hit.
+    f.run(4, [&] { b.set_input(walk_to(b, at + Vec3{0, 0, -12})); });
+    f.run(1.0, [&] { b.set_input(shoot(b, at + Vec3{0, 6.5, 0})); });
+    f.run(0.3, [&] { b.set_input({}); });
+    CHECK(!b.vehicles().empty() && b.vehicles()[0].health < full);
+}
+
 // Bug report 65: a soldier shot down by a bike's gun knows it died to a
 // vehicle (a bot's next life takes its rocket launcher more often for it).
 void test_killed_from_a_vehicle() {
@@ -2058,6 +2152,9 @@ void test_world_vehicles() {
     config.catalog = &catalog;
     config.world_vehicles = classes;
     config.pvp_enabled = false;
+    WeaponDef rifle;  // (no spread: where it's aimed)
+    rifle.yaw_spread = rifle.pitch_spread = rifle.spread_per_shot = 0;
+    config.loadout.weapons[primary_slot] = rifle;
     GameServer server(server_link, world, config, &store);
     std::vector<std::unique_ptr<net::LoopbackLink>> links;
     std::vector<std::unique_ptr<GameClient>> clients;
@@ -2065,6 +2162,7 @@ void test_world_vehicles() {
         links.push_back(std::make_unique<net::LoopbackLink>(hub, net::Endpoint{uint32_t(10 + links.size()), 1}));
         ClientConfig cc{.server = {1, 1}, .name = name};
         cc.world_vehicles = classes;
+        cc.loadout = config.loadout;
         clients.push_back(std::make_unique<GameClient>(*links.back(), world, cc));
         return *clients.back();
     };
@@ -2095,6 +2193,34 @@ void test_world_vehicles() {
     run(0.1, [&] { other.set_input({.use = true}); });
     run(0.3, [&] { other.set_input({}); });
     CHECK(other.predicted().vehicle == -1 && !rider.vehicles().empty() && rider.vehicles()[0].driver == 0);
+    // Its owner shoots at it from beside it (follow-up to admin report 388):
+    // their bolts pass it by (in the open world their team is -1, and no
+    // side spared it), hitting the ground beyond.
+    {
+        const uint32_t bike_id = rider.vehicles().empty() ? 0 : rider.vehicles()[0].id;
+        const float full = rider.vehicles().empty() ? 0 : rider.vehicles()[0].health;
+        server.set_player_loadouts(rider.entity_id(), {config.loadout});  // (armed: their gear has no gun)
+        rider.take_impacts();
+        int on_bike = 0, beyond = 0, shots = 0;
+        run(1.0, [&] {
+            shots += int(rider.take_shots().size());
+            GameClient::Controls controls;
+            const Vec3 d = (at + Vec3{0, 0.5, 0}) - (rider.predicted().position + Vec3{0, eye_height, 0});
+            controls.yaw = std::atan2(-d.x, -d.z);
+            controls.pitch = std::atan2(d.y, std::hypot(d.x, d.z));
+            controls.fire = true;
+            rider.set_input(controls);
+            for (const net::Impact& i : rider.take_impacts()) (i.vehicle == bike_id ? on_bike : beyond) += 1;
+        });
+        run(0.5, [&] {
+            rider.set_input({});
+            for (const net::Impact& i : rider.take_impacts()) (i.vehicle == bike_id ? on_bike : beyond) += 1;
+        });
+        std::printf("open world, shooting their own bike: %d shots, %d hits on it, %d beyond\n", shots, on_bike,
+                    beyond);
+        CHECK(shots > 0 && on_bike == 0 && beyond > 0);
+        CHECK(!rider.vehicles().empty() && rider.vehicles()[0].health == full);
+    }
     // Its owner gets in and rides off at its speed.
     run(0.1, [&] { rider.set_input({.use = true}); });
     run(0.3, [&] { rider.set_input({}); });
@@ -3844,6 +3970,7 @@ int main() {
     test_landed_box();
     test_vehicle_lag_compensation();
     test_shot_off_a_bike();
+    test_bolts_from_under_a_landed_ship();
     test_killed_from_a_vehicle();
     for (const Ride ride : {Ride::bike, Ride::turret, Ride::gunner}) test_vehicle_guns_keep_the_soldiers_ammo(ride);
     test_world_vehicle_keeps_the_stack();

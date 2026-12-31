@@ -1304,13 +1304,19 @@ func riding(entity: int) -> Dictionary:
 # it), the reticle stopped where its line began, beside the eyes; aimed
 # there, our yaw swung out to that side, and walking straight on between
 # the legs turned us aside, as if into a wall.
-func segment_hit(a: Vector3, b: Vector3, entity: int, team: int, from_outside := false) -> float:
+# As core's vehicle_lets_bolt_by and the server's bolts (its follow-up):
+# not one `entity` called (`owner`: our own ship, landed, in the open world
+# where our team is -1), nor one someone in `group` (their group's
+# entities) drives or called; and a parked one's box (no driver) lets out a
+# step that starts in it, as fired from under a landed ship.
+func segment_hit(a: Vector3, b: Vector3, entity: int, team: int, from_outside := false,
+		group: Array = []) -> float:
 	var best := -1.0
 	for entry: Dictionary in _nodes.values():
 		var v: Dictionary = entry.get("state", {})
 		if v.is_empty() or not bool(v.get("alive", true)):
 			continue
-		if int(v.get("driver", 0)) == entity or (v.get("gunners", []) as Array).has(entity):
+		if lets_bolt_by(v, entity, group):
 			continue
 		if team >= 0 and int(v.get("team", -1)) == team:
 			continue
@@ -1324,12 +1330,25 @@ func segment_hit(a: Vector3, b: Vector3, entity: int, team: int, from_outside :=
 		var to_local := drawn.affine_inverse()
 		var box := box_of(cls, v)
 		var la := to_local * a
-		if from_outside and _in_box(la, box[0], box[1]):
+		if (from_outside or int(v.get("driver", 0)) == 0) and _in_box(la, box[0], box[1]):
 			continue
 		var t := _box_hit(la, to_local * b, box[0], box[1])
 		if t >= 0.0 and (best < 0.0 or t < best):
 			best = t
 	return best
+
+
+# Whether vehicle state `v` lets a bolt of `entity`'s by, as core's
+# vehicle_lets_bolt_by: theirs (driving it, at a gun, or its owner), or
+# driven or called by someone in `group`.
+static func lets_bolt_by(v: Dictionary, entity: int, group: Array = []) -> bool:
+	if entity == 0:
+		return false
+	var driver := int(v.get("driver", 0))
+	var owner := int(v.get("owner", 0))
+	if driver == entity or owner == entity or (v.get("gunners", []) as Array).has(entity):
+		return true
+	return (driver != 0 and group.has(driver)) or (owner != 0 and group.has(owner))
 
 
 # A vehicle's box [lo, hi] (its model's space) in vehicle state `v`

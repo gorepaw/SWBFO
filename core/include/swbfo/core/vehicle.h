@@ -373,6 +373,17 @@ double distance_to_vehicle(Vec3 point, Vec3 position, double yaw, const VehicleC
                            double roll = 0, bool landed = false);
 // Whether a vehicle in `state` takes its landed box: a flyer on the ground.
 bool landed_box(const VehicleClass& vehicle, const MoveState& state);
+// Whether a point is inside the vehicle's box (on its faces counts as out),
+// tilted and landed as segment_hits_vehicle's.
+bool inside_vehicle(Vec3 point, Vec3 position, double yaw, const VehicleClass& vehicle, double pitch = 0,
+                    double roll = 0, bool landed = false);
+// Whether a vehicle lets a bolt of `shooter`'s through (follow-up to admin
+// report 388): its own, never stopped by it (driving it, at one of its
+// `gunners`' seats, or its `owner`, who called it), nor by one someone of
+// their group drives or called (`group`: the entities of the shooter's
+// group, them among them or not). Server and client alike.
+bool vehicle_lets_bolt_by(uint32_t shooter, uint32_t driver, uint32_t owner, std::span<const uint32_t> gunners,
+                          std::span<const uint32_t> group = {});
 
 // A landed flyer (VehicleClass::landed_solids) at `position` turned `yaw`,
 // as MoveBlockers for a player on foot at `body_at` (none if it's no flyer, or

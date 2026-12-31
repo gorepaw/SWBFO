@@ -73,15 +73,41 @@ func _run() -> void:
 	_expect(landed.segment_hit(body_a, body_b, 1, 0) >= 0.0, "landed: its body, up on its legs, is hit")
 	_expect(landed.segment_hit(ahead_a, ahead_b, 1, 0) < 0.0, "landed: nothing ahead of its legs")
 	# Admin report 388: the reticle's line from under it, between its legs
-	# (in its landed box), toward its nose: a bolt's step there meets its box
-	# at once, but the reticle (from_outside) doesn't stop at a box it's in.
-	# From outside, ahead of its legs looking back at it, it still does.
+	# (in its landed box), toward its nose: the reticle (from_outside)
+	# doesn't stop at a box it's in. Nor, parked (no driver), does a bolt's
+	# step from in it (its follow-up): out of it, not at the muzzle. From
+	# outside, ahead of its legs looking back at it, both still stop.
 	var under_a := Vector3(0.5, 2.5, 0.0)
 	var under_b := Vector3(0.5, 2.5, -40.0)
-	_expect(landed.segment_hit(under_a, under_b, 1, 0) == 0.0, "under it: a bolt's step is in its box")
+	_expect(landed.segment_hit(under_a, under_b, 1, 0) < 0.0, "under it, parked: a bolt's step passes out")
 	_expect(landed.segment_hit(under_a, under_b, 1, 0, true) < 0.0, "under it: the reticle's line passes on")
 	var back := landed.segment_hit(under_b, under_a, 1, 0, true)
 	_expect(absf(back - 0.9) < 1e-3, "ahead of it, looking back: its box at %f" % back)
+	back = landed.segment_hit(under_b, under_a, 1, 0)
+	_expect(absf(back - 0.9) < 1e-3, "ahead of it, a bolt: its box at %f" % back)
+	# Driven (someone in it, as a driven one's box flies about): a bolt's
+	# step in its box still meets it.
+	state["driver"] = 50
+	_expect(landed.segment_hit(under_a, under_b, 1, 0) == 0.0, "under it, driven: a bolt's step meets its box")
+	state["driver"] = 0
+	# Our own, in the open world (team -1, no side to spare it): our bolts
+	# from outside pass by it, as do our group's; another's still hit it.
+	state["team"] = -1
+	state["owner"] = 1
+	_expect(landed.segment_hit(body_a, body_b, 1, -1) < 0.0, "our own ship: our bolt passes by")
+	_expect(landed.segment_hit(body_a, body_b, 1, -1, true) < 0.0, "our own ship: the reticle passes by")
+	_expect(landed.segment_hit(body_a, body_b, 2, -1) >= 0.0, "our ship: a stranger's bolt hits it")
+	_expect(landed.segment_hit(body_a, body_b, 2, -1, false, [1, 2]) < 0.0, "our ship: a groupmate's bolt passes by")
+	_expect(landed.segment_hit(body_a, body_b, 2, -1, false, [2, 3]) >= 0.0, "a ship not of the group: hit")
+	state["owner"] = 0
+	state["driver"] = 3
+	_expect(landed.segment_hit(body_a, body_b, 2, -1, false, [2, 3]) < 0.0, "driven by a groupmate: passes by")
+	state["driver"] = 0
+	state["gunners"] = [0, 2]
+	_expect(landed.segment_hit(body_a, body_b, 2, -1) < 0.0, "at one of its guns: passes by")
+	_expect(landed.segment_hit(body_a, body_b, 0, -1) >= 0.0, "no one's bolt (entity 0): hit")
+	state["gunners"] = []
+	state["team"] = 1
 	# The reticle's point never nearer than RETICLE_NEAREST past the eyes
 	# (our yaw is aimed at it from them, CAMERA_SHOULDER off the line).
 	_expect(GameSession.reticle_distance(3.0, 3.0) == 3.0 + GameSession.RETICLE_NEAREST, "a stop at the eyes: pushed out")

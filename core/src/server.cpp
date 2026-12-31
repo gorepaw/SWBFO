@@ -4701,9 +4701,34 @@ void GameServer::advance_bolts() {
             // strikes the hull this near it, else hardly ever at all.
             const double length = std::max(1e-6, (to - from).length());
             const double sunk = 2.5 / length;  // (a share of this step)
+            // The shooter's group here, found at need: the vehicles they
+            // drive or called let the shooter's bolts by.
+            std::vector<uint32_t> group;
+            bool group_found = false;
+            const auto shooter_group = [&]() -> std::span<const uint32_t> {
+                if (group_found) return group;
+                group_found = true;
+                const Client* shooter = find(bolt.owner);
+                if (shooter == nullptr || !shooter->group_present) return group;
+                if (const std::optional<GroupView> g = groups_->group_of(shooter->name)) {
+                    for (const Client& c : clients_) {
+                        if (c.group_present && std::find(g->members.begin(), g->members.end(), c.name) != g->members.end()) {
+                            group.push_back(c.entity);
+                        }
+                    }
+                }
+                return group;
+            };
             for (Vehicle& v : vehicles_) {
-                if (v.dead_for >= 0 || (v.driver != 0 && v.driver == bolt.owner) ||
-                    (allied(bolt.team, v.team) && !config_.friendly_fire)) {
+                if (v.dead_for >= 0 || (allied(bolt.team, v.team) && !config_.friendly_fire)) {
+                    continue;
+                }
+                // Never stopped by the shooter's own (in the open world
+                // their team is -1: allied() never spared their own ship),
+                // nor by their group's (follow-up to admin report 388).
+                if (vehicle_lets_bolt_by(bolt.owner, v.driver, v.owner, v.gunners) ||
+                    ((v.driver != 0 || v.owner != 0) &&
+                     vehicle_lets_bolt_by(bolt.owner, v.driver, v.owner, {}, shooter_group()))) {
                     continue;
                 }
                 // Its rider in the open, hit on the way: the rider takes it,
@@ -4728,6 +4753,13 @@ void GameServer::advance_bolts() {
                 const bool tilts = cls.kind == VehicleKind::flyer;
                 // (A landed flyer's box as it stands: admin report 375.)
                 const bool landed = landed_box(cls, driver != nullptr ? driver->state : v.state);
+                // Fired from inside a parked one's box (standing under a
+                // landed ship, between its legs): out of it, not stopped at
+                // the muzzle.
+                if (v.driver == 0 && inside_vehicle(from, seen.position, seen.yaw, cls, tilts ? seen.pitch : 0.0,
+                                                    tilts ? seen.roll : 0.0, landed)) {
+                    continue;
+                }
                 const auto hits = [&](Vec3 end) {
                     return segment_hits_vehicle(from, end, seen.position, seen.yaw, cls, tilts ? seen.pitch : 0.0,
                                                 tilts ? seen.roll : 0.0, landed);

@@ -3123,7 +3123,7 @@ func _reticle_point(muzzle: Vector3, own: Dictionary, with_npcs := false) -> Vec
 	# (Not a vehicle's box we stand in: a landed droid starfighter's, under
 	# its body on its legs. Admin report 388.)
 	var hit := _vehicles.segment_hit(from + dir * start, from + dir * best, _client.get_entity_id(),
-			int(own.get("team", -1)), true)
+			int(own.get("team", -1)), true, _group_entities())
 	if hit >= 0.0:
 		best = start + (best - start) * hit
 	return from + dir * reticle_distance(start, best)
@@ -3153,6 +3153,24 @@ func _aim_people() -> Array:
 	return _drawn_remotes if PerfSwitches.aim_list else ClientLists.of(_client, &"get_remotes")
 
 
+# Our group's entities on this server (us among them; none if we're in no
+# group), once a frame: their vehicles let our bolts by, and ours theirs,
+# as the server's bolts (core's vehicle_lets_bolt_by).
+var _group_frame := -1
+var _group_cache: Array = []
+
+
+func _group_entities() -> Array:
+	var frame := Engine.get_process_frames()
+	if frame != _group_frame:
+		_group_frame = frame
+		_group_cache = []
+		for m: Dictionary in (_client.get_group().get("members", []) as Array):
+			if int(m.get("entity", 0)) != 0:
+				_group_cache.append(int(m["entity"]))
+	return _group_cache
+
+
 # Our own drawn bolt's step a..b: where along it (0..1) it meets what the
 # server's bolt would hit as we see it (bug report 19: a vehicle's drawn box,
 # an enemy soldier's or a creature's or outlaw's body), or -1. It stops there
@@ -3160,7 +3178,7 @@ func _aim_people() -> Array:
 func _drawn_target_hit(a: Vector3, b: Vector3) -> float:
 	var own: Dictionary = _client.get_presented()
 	var team := int(own.get("team", -1))
-	var best := _vehicles.segment_hit(a, b, _client.get_entity_id(), team)
+	var best := _vehicles.segment_hit(a, b, _client.get_entity_id(), team, false, _group_entities())
 	for remote: Dictionary in ClientLists.of(_client, &"get_remotes"):
 		if not remote["alive"]:
 			continue
@@ -5872,7 +5890,12 @@ func _converge(origin: Vector3, velocity: Vector3, reach: float, shooter: int, o
 		return most
 	var end := origin + velocity * (most / speed)
 	var t: float = _client.raycast(origin, end)
-	var hit: float = _drawn_target_hit(origin, end) if own else _vehicles.segment_hit(origin, end, shooter, -1)
+	var hit: float
+	if own:
+		hit = _drawn_target_hit(origin, end)
+	else:  # (a groupmate's: our group's vehicles let it by too)
+		var group := _group_entities()
+		hit = _vehicles.segment_hit(origin, end, shooter, -1, false, group if group.has(shooter) else [])
 	if hit >= 0.0 and (t < 0.0 or hit < t):
 		t = hit
 	return maxf(1.0, most * t) if t >= 0.0 else most
