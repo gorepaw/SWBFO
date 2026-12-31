@@ -5,6 +5,7 @@
 #include <ostream>
 #include <stdexcept>
 
+#include "swg/appearance_collision.h"
 #include "swg/building_patch.h"
 #include "swg/gltf_assets.h"
 #include "swg/portal_layout.h"
@@ -210,7 +211,15 @@ void export_building(TreLibrary& library, const std::string& pob_path, const std
         } else if (patch && patch->meshes.contains(c)) {
             add_cell(cell.name, patch->meshes.at(c), floor ? &*floor : nullptr, int(c));
         } else {
-            add_cell(cell.name, load_static_appearance(library, cell.appearance), floor ? &*floor : nullptr, int(c));
+            const StaticMesh drawn = load_static_appearance(library, cell.appearance);
+            // A cave's room's floor carried over its rock where it goes on
+            // gently and level (admin report 379), as export-city's.
+            if (floor && !(patch && patch->floors.contains(c))) {
+                if (const double added = extend_cave_floor(*floor, drawn, layout, c, pob_path); added > 0) {
+                    log << std::format("    {}: floor carried over {:.0f} m2 of drawn rock\n", cell.name, added);
+                }
+            }
+            add_cell(cell.name, drawn, floor ? &*floor : nullptr, int(c));
         }
         // What of the room reaches out past the building's outside: drawn
         // only from inside (rendering/swg_building.gd's BEYOND).

@@ -2,7 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <optional>
 #include <stdexcept>
+#include <utility>
 
 #include "swg/iff.h"
 
@@ -300,7 +303,9 @@ float wall_height_below(const FloorMesh& floor, Vec3 a, Vec3 b, float most) {
         Vec3 p = a + (b - a) * f;
         p.x += ax * side;
         p.z += az * side;
-        for (const FloorMesh::Triangle& t : floor.triangles) {
+        // (Galaxies' floor's own: not one put in over the drawn rock.)
+        for (size_t i = 0; i < std::min(floor.triangles.size(), floor.drawn_from); ++i) {
+            const FloorMesh::Triangle& t = floor.triangles[i];
             const Vec3& u = floor.vertices[t.corners[0]];
             const Vec3& v = floor.vertices[t.corners[1]];
             const Vec3& w = floor.vertices[t.corners[2]];
@@ -318,27 +323,321 @@ float wall_height_below(const FloorMesh& floor, Vec3 a, Vec3 b, float most) {
     return height;
 }
 
+namespace {
+
+// Piece i of `count` along a-b, as wall_pieces_below cuts an edge.
+std::pair<Vec3, Vec3> piece_of(Vec3 a, Vec3 b, int i, int count) {
+    const Vec3 p = a + (b - a) * (float(i) / float(count));
+    const Vec3 q = i + 1 == count ? b : a + (b - a) * (float(i + 1) / float(count));
+    return {p, q};
+}
+
+// A piece's key in FloorMesh::open_pieces: its middle to the millimetre.
+std::array<int32_t, 3> piece_key(Vec3 p, Vec3 q) {
+    const Vec3 m = (p + q) * 0.5f;
+    return {int32_t(std::lround(m.x * 1000)), int32_t(std::lround(m.y * 1000)), int32_t(std::lround(m.z * 1000))};
+}
+
+constexpr float wall_piece_longest = 0.25f;  // a piece's length at most, under a body's width
+
+int piece_count(Vec3 a, Vec3 b) {
+    return int(std::ceil(std::hypot(b.x - a.x, b.z - a.z) / wall_piece_longest));  // (seen from above)
+}
+
+} // namespace
+
 std::vector<WallPiece> wall_pieces_below(const FloorMesh& floor, Vec3 a, Vec3 b, float most) {
     const float whole = wall_height_below(floor, a, b, most);
-    const float length = std::hypot(b.x - a.x, b.z - a.z);  // seen from above
-    constexpr float longest = 0.25f;  // a piece's length at most, under a body's width
-    const int count = int(std::ceil(length / longest));
-    if (whole >= most || count <= 1) {
-        return {{a, b, whole}};  // nothing over it, or too short to share
+    const int count = piece_count(a, b);
+    if (floor.open_pieces.empty()) {
+        if (whole >= most || count <= 1) {
+            return {{a, b, whole}};  // nothing over it, or too short to share
+        }
     }
     std::vector<WallPiece> pieces;
-    for (int i = 0; i < count; ++i) {
-        const Vec3 p = a + (b - a) * (float(i) / float(count));
-        const Vec3 q = i + 1 == count ? b : a + (b - a) * (float(i + 1) / float(count));
-        const float height = wall_height_below(floor, p, q, most);
-        if (!pieces.empty() && std::abs(pieces.back().height - height) < 0.01f) {  // (the same, but for rounding)
+    bool joins = false;  // the piece before stands (none left out between)
+    for (int i = 0; i < std::max(count, 1); ++i) {
+        const auto [p, q] = count > 1 ? piece_of(a, b, i, count) : std::pair<Vec3, Vec3>{a, b};
+        if (!floor.open_pieces.empty() && floor.open_pieces.contains(piece_key(p, q))) {
+            joins = false;  // between Galaxies' floor and the drawn rock's, level
+            continue;
+        }
+        const float height = whole >= most ? whole : wall_height_below(floor, p, q, most);
+        if (joins && std::abs(pieces.back().height - height) < 0.01f) {  // (the same, but for rounding)
             pieces.back().b = q;
             pieces.back().height = std::min(pieces.back().height, height);
         } else {
             pieces.push_back({p, q, height});
         }
+        joins = true;
     }
     return pieces;
+}
+
+namespace {
+
+// (x, z) in triangle t seen from above: its height there.
+std::optional<float> height_in(const std::array<Vec3, 3>& t, float x, float z) {
+    const Vec3 &u = t[0], &v = t[1], &w = t[2];
+    const float d = (v.z - w.z) * (u.x - w.x) + (w.x - v.x) * (u.z - w.z);
+    if (std::abs(d) < 1e-9f) return std::nullopt;
+    const float l0 = ((v.z - w.z) * (x - w.x) + (w.x - v.x) * (z - w.z)) / d;
+    const float l1 = ((w.z - u.z) * (x - w.x) + (u.x - w.x) * (z - w.z)) / d;
+    const float l2 = 1.0f - l0 - l1;
+    if (l0 < -1e-4f || l1 < -1e-4f || l2 < -1e-4f) return std::nullopt;
+    return l0 * u.y + l1 * v.y + l2 * w.y;
+}
+
+// Whether the segment from o by d (0..1) meets triangle t, either side.
+bool segment_meets(Vec3 o, Vec3 d, const std::array<Vec3, 3>& t) {
+    const Vec3 e1 = t[1] - t[0], e2 = t[2] - t[0];
+    const Vec3 p = cross(d, e2);
+    const float det = dot(e1, p);
+    if (std::abs(det) < 1e-12f) return false;
+    const float inv = 1.0f / det;
+    const Vec3 s = o - t[0];
+    const float u = dot(s, p) * inv;
+    if (u < 0 || u > 1) return false;
+    const Vec3 q = cross(s, e1);
+    const float v = dot(d, q) * inv;
+    if (v < 0 || u + v > 1) return false;
+    const float at = dot(e2, q) * inv;
+    return at >= 0 && at <= 1;
+}
+
+// The nearest distance from p to a doorway's polygon (a fan of triangles),
+// at most as far as its corners are.
+float distance_to_polygon(Vec3 p, const std::vector<Vec3>& polygon) {
+    float best = 1e30f;
+    const auto to_segment = [&](Vec3 a, Vec3 b) {
+        const Vec3 ab = b - a;
+        const float l2 = dot(ab, ab);
+        const float f = l2 > 0 ? std::clamp(dot(p - a, ab) / l2, 0.0f, 1.0f) : 0.0f;
+        return length(p - (a + ab * f));
+    };
+    for (size_t i = 0; i < polygon.size(); ++i) best = std::min(best, to_segment(polygon[i], polygon[(i + 1) % polygon.size()]));
+    for (size_t i = 1; i + 1 < polygon.size(); ++i) {
+        const Vec3 a = polygon[0], b = polygon[i], c = polygon[i + 1];
+        const Vec3 n = cross(b - a, c - a);
+        const float l = length(n);
+        if (l < 1e-9f) continue;
+        const Vec3 u = n * (1.0f / l);
+        const float off = dot(p - a, u);
+        const Vec3 on = p - u * off;  // p on the triangle's plane: inside it?
+        const bool in = dot(cross(b - a, on - a), n) >= 0 && dot(cross(c - b, on - b), n) >= 0 &&
+                        dot(cross(a - c, on - c), n) >= 0;
+        if (in) best = std::min(best, std::abs(off));
+    }
+    return best;
+}
+
+// Triangles by the 1 m squares (seen from above) their bounds cover.
+class SquareIndex {
+public:
+    void add(uint32_t i, const std::array<Vec3, 3>& t) {
+        const auto lo_x = int(std::floor(std::min({t[0].x, t[1].x, t[2].x}))), hi_x = int(std::floor(std::max({t[0].x, t[1].x, t[2].x})));
+        const auto lo_z = int(std::floor(std::min({t[0].z, t[1].z, t[2].z}))), hi_z = int(std::floor(std::max({t[0].z, t[1].z, t[2].z})));
+        if (int64_t(hi_x - lo_x + 1) * (hi_z - lo_z + 1) > 40000) return;  // (no room's triangle is 200 m across)
+        for (int x = lo_x; x <= hi_x; ++x) {
+            for (int z = lo_z; z <= hi_z; ++z) squares_[key(x, z)].push_back(i);
+        }
+    }
+    const std::vector<uint32_t>& at(float x, float z) const {
+        static const std::vector<uint32_t> none;
+        const auto found = squares_.find(key(int(std::floor(x)), int(std::floor(z))));
+        return found == squares_.end() ? none : found->second;
+    }
+
+private:
+    static int64_t key(int x, int z) { return (int64_t(x) << 32) ^ int64_t(uint32_t(z)); }
+    std::map<int64_t, std::vector<uint32_t>> squares_;
+};
+
+} // namespace
+
+double extend_floor_over_drawn(FloorMesh& floor, const std::vector<DrawnFace>& drawn,
+                               const std::vector<std::vector<Vec3>>& openings) {
+    const size_t own = std::min(floor.triangles.size(), floor.drawn_from);
+    const auto corners = [&](const FloorMesh::Triangle& t) {
+        return std::array<Vec3, 3>{floor.vertices[t.corners[0]], floor.vertices[t.corners[1]], floor.vertices[t.corners[2]]};
+    };
+    SquareIndex floor_index, drawn_index;
+    for (size_t i = 0; i < own; ++i) floor_index.add(uint32_t(i), corners(floor.triangles[i]));
+    for (size_t i = 0; i < drawn.size(); ++i) drawn_index.add(uint32_t(i), drawn[i].t);
+    // Whether Galaxies' floor is at (x, z) within `within` of y.
+    const auto on_floor = [&](Vec3 s, float within) {
+        for (const uint32_t i : floor_index.at(s.x, s.z)) {
+            const auto h = height_in(corners(floor.triangles[i]), s.x, s.z);
+            if (h && std::abs(*h - s.y) < within) return true;
+        }
+        return false;
+    };
+    // Its middle and its corners a sixth of the way in.
+    const auto samples = [](const std::array<Vec3, 3>& t) {
+        const Vec3 m = (t[0] + t[1] + t[2]) * (1.0f / 3);
+        return std::array<Vec3, 4>{m, t[0] + (m - t[0]) * 0.15f, t[1] + (m - t[1]) * 0.15f, t[2] + (m - t[2]) * 0.15f};
+    };
+    const float up = std::cos(drawn_floor_slope * 3.14159265f / 180);
+    // The rock it may go over: facing up, gentle, not all on the floor
+    // already, nothing drawn over it within the headroom, off the doorways.
+    std::vector<uint32_t> rock;
+    std::vector<int> rock_of(drawn.size(), -1);
+    for (size_t i = 0; i < drawn.size(); ++i) {
+        const DrawnFace& f = drawn[i];
+        if (f.n.y < up) continue;
+        const std::array<Vec3, 4> at = samples(f.t);
+        if (std::all_of(at.begin(), at.end(), [&](Vec3 s) { return on_floor(s, 0.5f); })) continue;
+        bool clear = true;
+        for (const Vec3& s : at) {
+            const Vec3 from = s + Vec3{0, 0.05f, 0}, way{0, drawn_floor_headroom - 0.05f, 0};
+            for (const uint32_t j : drawn_index.at(s.x, s.z)) {
+                if (j != i && segment_meets(from, way, drawn[j].t)) {
+                    clear = false;
+                    break;
+                }
+            }
+            if (!clear) break;
+        }
+        for (const std::vector<Vec3>& opening : openings) {
+            for (const Vec3& v : f.t) clear = clear && distance_to_polygon(v, opening) >= drawn_floor_opening_clear;
+        }
+        if (!clear) continue;
+        rock_of[i] = int(rock.size());
+        rock.push_back(uint32_t(i));
+    }
+    if (rock.empty()) return 0;
+    SquareIndex rock_index;
+    for (size_t k = 0; k < rock.size(); ++k) rock_index.add(uint32_t(k), drawn[rock[k]].t);
+    // The rock at (x, z) within drawn_floor_level of y, the nearest so.
+    const auto rock_at = [&](float x, float z, float y) -> int {
+        int best = -1;
+        float nearest = drawn_floor_level;
+        for (const uint32_t k : rock_index.at(x, z)) {
+            const auto h = height_in(drawn[rock[k]].t, x, z);
+            if (h && std::abs(*h - y) <= nearest) {
+                nearest = std::abs(*h - y);
+                best = int(k);
+            }
+        }
+        return best;
+    };
+    // Along edge a-b of a triangle whose third corner is `inner`: points
+    // every quarter metre or so (short of its ends), each with the way
+    // across it out of the triangle (level, unit).
+    const auto along = [](Vec3 a, Vec3 b, Vec3 inner, const auto& visit) {
+        Vec3 out{b.z - a.z, 0, -(b.x - a.x)};
+        const float l = length(out);
+        if (l < 1e-5f) return;
+        out = out * (1.0f / l);
+        if (dot(out, inner - a) > 0) out = out * -1.0f;
+        const int n = std::max(1, int(std::ceil(l / 0.25f)));
+        for (int s = 0; s < n; ++s) visit(a + (b - a) * ((float(s) + 0.5f) / float(n)), out);
+    };
+    // From Galaxies' floor's walls out, then from the rock taken on.
+    std::vector<float> base(rock.size(), 0);
+    std::vector<bool> taken(rock.size(), false);
+    std::vector<uint32_t> queue;
+    const auto take = [&](int k, float from_y) {
+        if (k < 0 || taken[size_t(k)]) return;
+        const std::array<Vec3, 3>& t = drawn[rock[size_t(k)]].t;
+        for (const Vec3& v : t) {
+            if (std::abs(v.y - from_y) > drawn_floor_rise) return;
+        }
+        taken[size_t(k)] = true;
+        base[size_t(k)] = from_y;
+        queue.push_back(uint32_t(k));
+    };
+    for (size_t i = 0; i < own; ++i) {
+        const FloorMesh::Triangle& t = floor.triangles[i];
+        for (size_t e = 0; e < 3; ++e) {
+            if (t.neighbors[e] >= 0 || t.crossable[e]) continue;
+            const Vec3 a = floor.vertices[t.corners[e]], b = floor.vertices[t.corners[(e + 1) % 3]];
+            along(a, b, floor.vertices[t.corners[(e + 2) % 3]], [&](Vec3 p, Vec3 out) {
+                for (const float reach : {0.05f, drawn_floor_reach}) {
+                    take(rock_at(p.x + out.x * reach, p.z + out.z * reach, p.y), p.y);
+                }
+            });
+        }
+    }
+    for (size_t next = 0; next < queue.size(); ++next) {
+        const uint32_t k = queue[next];
+        const std::array<Vec3, 3>& t = drawn[rock[k]].t;
+        for (size_t e = 0; e < 3; ++e) {
+            along(t[e], t[(e + 1) % 3], t[(e + 2) % 3], [&](Vec3 p, Vec3 out) {
+                take(rock_at(p.x + out.x * 0.1f, p.z + out.z * 0.1f, p.y), base[k]);
+            });
+        }
+    }
+    // Put in as the floor's, welded, linked where two share an edge.
+    floor.drawn_from = floor.triangles.size();
+    std::map<std::array<int32_t, 3>, uint32_t> welded;
+    const auto vertex = [&](Vec3 v) {
+        const std::array<int32_t, 3> key{int32_t(std::lround(v.x * 1000)), int32_t(std::lround(v.y * 1000)),
+                                         int32_t(std::lround(v.z * 1000))};
+        const auto [it, fresh] = welded.try_emplace(key, uint32_t(floor.vertices.size()));
+        if (fresh) floor.vertices.push_back(v);
+        return it->second;
+    };
+    double area = 0;
+    std::map<std::pair<uint32_t, uint32_t>, std::pair<size_t, size_t>> edges;  // its corners -> triangle, edge
+    for (size_t k = 0; k < rock.size(); ++k) {
+        if (!taken[k]) continue;
+        const std::array<Vec3, 3>& t = drawn[rock[k]].t;
+        FloorMesh::Triangle added;
+        added.corners = {vertex(t[0]), vertex(t[1]), vertex(t[2])};
+        if (added.corners[0] == added.corners[1] || added.corners[1] == added.corners[2] || added.corners[0] == added.corners[2]) continue;
+        added.neighbors = {-1, -1, -1};
+        added.crossable = {false, false, false};
+        added.portal = {-1, -1, -1};
+        const size_t index = floor.triangles.size();
+        for (size_t e = 0; e < 3; ++e) {
+            const uint32_t a = added.corners[e], b = added.corners[(e + 1) % 3];
+            const auto other = edges.find({std::min(a, b), std::max(a, b)});
+            if (other != edges.end() && other->second.first != size_t(-1)) {
+                const auto [j, f] = other->second;
+                added.neighbors[e] = int32_t(j);
+                added.crossable[e] = true;
+                floor.triangles[j].neighbors[f] = int32_t(index);
+                floor.triangles[j].crossable[f] = true;
+                other->second.first = size_t(-1);  // (two to an edge at most)
+            } else if (other == edges.end()) {
+                edges[{std::min(a, b), std::max(a, b)}] = {index, e};
+            }
+        }
+        floor.triangles.push_back(added);
+        area += 0.5 * length(cross(t[1] - t[0], t[2] - t[0]));
+    }
+    if (floor.triangles.size() == floor.drawn_from) {
+        floor.drawn_from = size_t(-1);
+        return 0;
+    }
+    // The wall pieces with floor level beside them both ways, the rock's on
+    // one side at least: left out.
+    SquareIndex all_index;
+    for (size_t i = 0; i < floor.triangles.size(); ++i) all_index.add(uint32_t(i), corners(floor.triangles[i]));
+    // 0: no floor level with y at (x, z); 1: Galaxies'; 2: the rock's.
+    const auto level_at = [&](float x, float z, float y) {
+        int found = 0;
+        for (const uint32_t i : all_index.at(x, z)) {
+            const auto h = height_in(corners(floor.triangles[i]), x, z);
+            if (h && std::abs(*h - y) <= drawn_floor_level) found = std::max(found, i >= floor.drawn_from ? 2 : 1);
+        }
+        return found;
+    };
+    for (const auto& [a, b] : floor_walls(floor)) {
+        const int count = piece_count(a, b);
+        for (int i = 0; i < std::max(count, 1); ++i) {
+            const auto [p, q] = count > 1 ? piece_of(a, b, i, count) : std::pair<Vec3, Vec3>{a, b};
+            const Vec3 m = (p + q) * 0.5f;
+            Vec3 across{q.z - p.z, 0, -(q.x - p.x)};
+            const float l = length(across);
+            if (l < 1e-5f) continue;
+            across = across * (drawn_floor_reach / l);
+            const int one = level_at(m.x + across.x, m.z + across.z, m.y), other = level_at(m.x - across.x, m.z - across.z, m.y);
+            if (one > 0 && other > 0 && std::max(one, other) == 2) floor.open_pieces.insert(piece_key(p, q));
+        }
+    }
+    return area;
 }
 
 } // namespace swbfo::swg

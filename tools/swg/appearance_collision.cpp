@@ -101,6 +101,47 @@ void add_floor_collision(const FloorMesh& floor, const Mat4& transform, Appearan
     }
 }
 
+std::vector<DrawnFace> drawn_faces_swg(const StaticMesh& drawn) {
+    std::vector<DrawnFace> out;
+    for (const StaticMesh::Part& part : drawn.parts) {
+        const bool normals = part.normals.size() == part.positions.size();
+        for (size_t i = 0; i + 2 < part.indices.size(); i += 3) {
+            const uint32_t ia = part.indices[i], ib = part.indices[i + 1], ic = part.indices[i + 2];
+            if (ia >= part.positions.size() || ib >= part.positions.size() || ic >= part.positions.size()) continue;
+            const Vec3 a = part.positions[ia];
+            Vec3 b = part.positions[ib], c = part.positions[ic];
+            Vec3 n = cross(b - a, c - a);
+            if (length(n) < 1e-7f) continue;
+            // (In glTF space, mirrored, Galaxies' winding faces the other way
+            // round from ours: here, the way it turns.)
+            Vec3 way = n;
+            if (normals) {
+                const Vec3 drawn_way = part.normals[ia] + part.normals[ib] + part.normals[ic];
+                if (length(drawn_way) > 1e-3f) way = drawn_way;
+            }
+            if (dot(n, way) < 0) {
+                std::swap(b, c);
+                n = n * -1.0f;
+            }
+            out.push_back({{a, b, c}, normalized(n)});
+        }
+    }
+    return out;
+}
+
+double extend_cave_floor(FloorMesh& floor, const StaticMesh& drawn, const PortalLayout& layout, size_t cell,
+                         const std::string& pob_path) {
+    const std::string name = pob_path.substr(pob_path.find_last_of("/\\") + 1);
+    if (cell == 0 || cell >= layout.cells.size() || name.find("cave") == std::string::npos) return 0;
+    std::vector<std::vector<Vec3>> openings;
+    for (const PortalLayout::CellPortal& link : layout.cells[cell].portals) {
+        if (link.portal >= 0 && size_t(link.portal) < layout.portals.size()) {
+            openings.push_back(layout.portals[size_t(link.portal)]);
+        }
+    }
+    return extend_floor_over_drawn(floor, drawn_faces_swg(drawn), openings);
+}
+
 AppearanceCollision AppearanceCollisions::load(const std::string& path) {
     AppearanceCollision out;
     collect(normalize_path(path), Mat4{}, 0, out);

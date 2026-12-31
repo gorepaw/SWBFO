@@ -268,6 +268,129 @@ void test_wall_pieces() {
     CHECK(under.size() == 1 && std::abs(under[0].height - wall_height_below(covered, a, b, 3.0f)) < 0.01f);
 }
 
+// Admin report 379: a cave room's floor stops short of its drawn rock, and
+// where the rock carries on level with it (a ledge at a bend) the floor's
+// edge wall stood in the open. The floor is carried over such rock, with
+// walls where the rock stops, and only such rock.
+FloorMesh square_room() {
+    FloorMesh floor;
+    // y 0, x 0-4, z 0-4; every outer edge a wall.
+    floor.vertices = {{0, 0, 0}, {4, 0, 0}, {4, 0, 4}, {0, 0, 4}};
+    floor.triangles = {{{0, 1, 2}, {-1, -1, 1}, {false, false, true}, {-1, -1, -1}},
+                       {{0, 2, 3}, {0, -1, -1}, {true, false, false}, {-1, -1, -1}}};
+    return floor;
+}
+
+// A level quad of drawn rock (two faces) facing `up` (+1 up, -1 down).
+void add_quad(std::vector<DrawnFace>& out, Vec3 a, Vec3 b, Vec3 c, Vec3 d, float up = 1) {
+    for (const std::array<Vec3, 3>& t : {std::array<Vec3, 3>{a, b, c}, std::array<Vec3, 3>{a, c, d}}) {
+        Vec3 n = normalized(cross(t[1] - t[0], t[2] - t[0]));
+        if (n.y * up < 0) n = n * -1.0f;
+        out.push_back({t, n});
+    }
+}
+
+// The wall along the room's z = 4 edge, as pieces: how long they are in all
+// and where they start and stop (x).
+struct Run {
+    float length = 0, lo = 1e9f, hi = -1e9f, lowest = 1e9f;
+};
+Run edge_walls(const FloorMesh& floor, float z) {
+    Run run;
+    for (const auto& [a, b] : floor_walls(floor)) {
+        if (std::abs(a.z - z) > 1e-4f || std::abs(b.z - z) > 1e-4f) continue;
+        for (const WallPiece& piece : wall_pieces_below(floor, a, b, 3.0f)) {
+            run.length += std::abs(piece.b.x - piece.a.x);
+            run.lo = std::min({run.lo, piece.a.x, piece.b.x});
+            run.hi = std::max({run.hi, piece.a.x, piece.b.x});
+            run.lowest = std::min(run.lowest, piece.height);
+        }
+    }
+    return run;
+}
+
+void test_floor_over_drawn_rock() {
+    // A ledge of rock 2 m deep past the z = 4 wall, over its half from x 0 to
+    // 2, 5 cm over the floor, and the rock rising sheer behind it at z = 6.
+    std::vector<DrawnFace> ledge;
+    add_quad(ledge, {0, 0.05f, 4}, {0, 0.05f, 6}, {2, 0.05f, 6}, {2, 0.05f, 4});
+    for (const std::array<Vec3, 3>& t : {std::array<Vec3, 3>{Vec3{0, 0.05f, 6}, Vec3{2, 0.05f, 6}, Vec3{2, 3, 6}},
+                                         std::array<Vec3, 3>{Vec3{0, 0.05f, 6}, Vec3{2, 3, 6}, Vec3{0, 3, 6}}}) {
+        ledge.push_back({t, {0, 0, -1}});
+    }
+    FloorMesh floor = square_room();
+    const double area = extend_floor_over_drawn(floor, ledge, {});
+    CHECK(std::abs(area - 4) < 1e-3);
+    CHECK(floor.drawn_from == 2 && floor.triangles.size() == 4);  // the ledge's two faces, linked
+    if (floor.triangles.size() == 4) CHECK(floor.triangles[2].crossable[2] || floor.triangles[2].crossable[0]);
+    // The room's z = 4 wall stands only where no ledge goes on from it (x 2-4), 3 m.
+    const Run room = edge_walls(floor, 4);
+    CHECK(std::abs(room.length - 2) < 0.01f && room.lo > 1.99f && room.hi < 4.01f && room.lowest == 3.0f);
+    // The ledge's own edges stand walls: at the rock (z = 6), and at its
+    // sides (x 0, and x 2 over the drop beside it), meeting the room's.
+    const Run back = edge_walls(floor, 6);
+    CHECK(std::abs(back.length - 2) < 0.01f && back.lowest == 3.0f);
+    float side = 0;
+    bool meets = false;
+    for (const auto& [a, b] : floor_walls(floor)) {
+        if (std::abs(a.x - 2) > 1e-4f || std::abs(b.x - 2) > 1e-4f) continue;
+        for (const WallPiece& piece : wall_pieces_below(floor, a, b, 3.0f)) {
+            side += std::abs(piece.b.z - piece.a.z);
+            meets = meets || std::min(piece.a.z, piece.b.z) < 4.01f;
+        }
+    }
+    CHECK(std::abs(side - 2) < 0.01f && meets);
+    // Its walls and floor go out with the floor's collision (both kinds of
+    // wall_pieces_below's caller read the same pieces).
+    CHECK(floor.open_pieces.size() == 8 * 2);  // the room's 8 pieces along x 0-2 and the ledge's 8 back to them
+
+    // Not over: rock with a roof 1 m over it (no headroom), rock 0.8 m up
+    // (not level), rock steeper than a body walks (60 degrees), rock facing
+    // down (a roof's), rock by a doorway.
+    const auto unchanged = [](const std::vector<DrawnFace>& drawn, const std::vector<std::vector<Vec3>>& openings) {
+        FloorMesh room = square_room();
+        const double added = extend_floor_over_drawn(room, drawn, openings);
+        const Run walls = edge_walls(room, 4);
+        return added == 0 && room.triangles.size() == 2 && room.drawn_from == size_t(-1) && room.open_pieces.empty() &&
+               std::abs(walls.length - 4) < 0.01f;
+    };
+    std::vector<DrawnFace> low = ledge;
+    add_quad(low, {0, 1, 4}, {0, 1, 6}, {2, 1, 6}, {2, 1, 4}, -1);
+    CHECK(unchanged(low, {}));
+    std::vector<DrawnFace> up;
+    add_quad(up, {0, 0.8f, 4}, {0, 0.8f, 6}, {2, 0.8f, 6}, {2, 0.8f, 4});
+    CHECK(unchanged(up, {}));
+    std::vector<DrawnFace> steep;
+    add_quad(steep, {0, 0, 4}, {0, 3.46f, 6}, {2, 3.46f, 6}, {2, 0, 4});
+    CHECK(unchanged(steep, {}));
+    std::vector<DrawnFace> roof;
+    add_quad(roof, {0, 0.05f, 4}, {0, 0.05f, 6}, {2, 0.05f, 6}, {2, 0.05f, 4}, -1);
+    CHECK(unchanged(roof, {}));
+    CHECK(unchanged(ledge, {{{2.3f, 0, 4.2f}, {2.3f, 0, 6}, {2.3f, 2.5f, 6}, {2.3f, 2.5f, 4.2f}}}));
+
+    // A slope a body walks up (30 degrees, and 50, under Movement's 55) from
+    // the edge: taken no more than 1.5 m up from where it starts, and walled
+    // where it's cut off.
+    for (const float degrees : {30.0f, 50.0f}) {
+        std::vector<DrawnFace> slope;
+        const float rise = std::tan(degrees * 3.14159265f / 180);
+        for (int k = 0; k < 8; ++k) {
+            const float z0 = 4 + 0.5f * float(k), z1 = z0 + 0.5f;
+            add_quad(slope, {0, (z0 - 4) * rise, z0}, {0, (z1 - 4) * rise, z1}, {4, (z1 - 4) * rise, z1}, {4, (z0 - 4) * rise, z0});
+        }
+        FloorMesh climb = square_room();
+        extend_floor_over_drawn(climb, slope, {});
+        float top = 0;
+        for (size_t i = climb.drawn_from; i < climb.triangles.size(); ++i) {
+            for (const uint32_t c : climb.triangles[i].corners) top = std::max(top, climb.vertices[c].y);
+        }
+        CHECK(top > 1.0f && top <= 1.5f);
+        CHECK(edge_walls(climb, 4).length < 0.01f);  // all open onto the slope
+        const float cut = 4 + top / rise;
+        CHECK(std::abs(edge_walls(climb, cut).length - 4) < 0.01f);  // and walled where it stops
+    }
+}
+
 void test_rejects_bad_references() {
     Bytes bytes = two_cell_building();
     // Point r0's portal at cell 7 (the target field follows passable, portal, clockwise).
@@ -316,6 +439,7 @@ int main() {
     test_floor();
     test_wall_under_a_ramp();
     test_wall_pieces();
+    test_floor_over_drawn_rock();
     test_rejects_bad_references();
     test_doorway_door();
 

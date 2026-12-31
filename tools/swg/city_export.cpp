@@ -2433,6 +2433,13 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                             cell_floors[c] = patch->floors.at(c);
                         } else if (!cell_layout.floor.empty()) {
                             cell_floors[c] = parse_floor(library.read(cell_layout.floor));
+                            // A cave's room's floor carried over its rock
+                            // where it goes on gently and level (admin
+                            // report 379), as export_building's.
+                            if (c > 0) {
+                                extend_cave_floor(*cell_floors[c], load_static_appearance(library, cell_layout.appearance),
+                                                  layout, c, source);
+                            }
                         }
                     }
                     const auto add_whole = [&](const FloorMesh& floor) {
@@ -2485,6 +2492,14 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                             if (c > 0) {
                                 AppearanceCollision room;
                                 add_floor_collision(floor, Mat4{}, room);
+                                // Galaxies' floor only, not what's carried over the
+                                // drawn rock (extend_cave_floor), which is the drawn
+                                // rooms' already: kept here, it kept the terrain
+                                // over the rock's foot (its ceiling low over it), and
+                                // from the hillside behind the Darklighter cave a way
+                                // ran in over that terrain inside the rock and down
+                                // the carried rock to the first tunnel (galaxy_test).
+                                if (floor.drawn_from < room.floors.size()) room.floors.resize(floor.drawn_from);
                                 model.rooms.insert(model.rooms.end(), room.floors.begin(), room.floors.end());
                                 // (Named for it, as "elevator", or within
                                 // a name, as the Emperor's Retreat's

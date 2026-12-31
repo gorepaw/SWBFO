@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <set>
 #include <span>
 #include <string>
 #include <vector>
@@ -74,6 +75,13 @@ struct FloorMesh {
     };
     std::vector<Vec3> vertices;
     std::vector<Triangle> triangles;
+    // Triangles from this index on were put in over the room's drawn floor
+    // (extend_floor_over_drawn); none for a floor as Galaxies made it.
+    size_t drawn_from = size_t(-1);
+    // The wall pieces (wall_pieces_below's, by their middles to the
+    // millimetre) that stand between such a floor and Galaxies' at its
+    // height: left out, the two are walked across.
+    std::set<std::array<int32_t, 3>> open_pieces;
 };
 
 FloorMesh parse_floor(std::span<const uint8_t> bytes);
@@ -101,5 +109,43 @@ struct WallPiece {
     float height = 0;
 };
 std::vector<WallPiece> wall_pieces_below(const FloorMesh& floor, Vec3 a, Vec3 b, float most);
+
+// A drawn triangle in SWG space and the way it faces (unit), out of the
+// surface it's drawn on (into the room, for a room's).
+struct DrawnFace {
+    std::array<Vec3, 3> t;
+    Vec3 n;
+};
+
+// Admin report 379 ("little invisible walls", caves): a cave room's floor
+// (.flr) stops short of its drawn rock, and export-city stands a 3 m wall on
+// every edge it can't be crossed at; fit_to_drawn puts the drawn rock in a
+// wall's place only where the rock is steeper than a body stands on. Where
+// the rock carries on from the floor gently and level with it (a ledge at a
+// bend), the wall stood in the open, across rock that looks walkable, in
+// every cave model (150-460 m2 of such rock each).
+//
+// This carries the floor over that rock: the drawn faces facing up no
+// steeper than drawn_floor_slope, with drawn_floor_headroom clear over them
+// and none of them within drawn_floor_opening_clear of a doorway (`openings`,
+// the room's portals: no floor runs into the next room's or out of the
+// cave), that the floor's uncrossable edges meet within drawn_floor_reach
+// across and drawn_floor_level up or down, and those meeting them in turn,
+// no more than drawn_floor_rise over or under where they began. They're
+// added as triangles of the floor (from drawn_from on, linked where they
+// share an edge), so their own edges stand walls where the rock stops:
+// at its steep faces, which fit_to_drawn puts in the walls' place, or over a
+// drop. The wall pieces between the floor and them, either side level and
+// at least one side theirs, are left out (open_pieces). Galaxies' floor is
+// unchanged, and walls lowered under a floor over them (wall_height_below)
+// go by Galaxies' floor alone. Returns the area added (m2).
+inline constexpr float drawn_floor_slope = 55;           // degrees: Movement's steepest walk, fit_to_drawn's wall
+inline constexpr float drawn_floor_level = 0.35f;        // m: under a step up (0.5 m)
+inline constexpr float drawn_floor_reach = 0.2f;         // m across an edge to the rock
+inline constexpr float drawn_floor_headroom = 1.9f;      // m clear over it
+inline constexpr float drawn_floor_rise = 1.5f;          // m
+inline constexpr float drawn_floor_opening_clear = 0.6f; // m
+double extend_floor_over_drawn(FloorMesh& floor, const std::vector<DrawnFace>& drawn,
+                               const std::vector<std::vector<Vec3>>& openings);
 
 } // namespace swbfo::swg

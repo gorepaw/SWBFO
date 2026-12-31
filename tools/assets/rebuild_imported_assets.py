@@ -880,6 +880,20 @@ def run(steps, log_dir):
 # of the stairs up to Jabba's dais, half under the ledge before his throne,
 # had a 0.31 m wall along its other half too, over a gap in the floor, and
 # a player stepped over it and fell through the throne room's floor).
+# swgtool export-city 27: a cave's room's floor runs on over its drawn rock
+# where that rock is a slope a body walks (55 degrees or less) level with
+# the floor's edge, up to 1.5 m up or down, with headroom over it and clear
+# of the doorways (extend_floor_over_drawn), and its walls go where that rock
+# ends: Galaxies' cave floors stop short of the drawn floor, and the walls
+# along their edges stood in the open in front of the rock (admin report
+# 379: "little invisible walls", the sand splitter knaves' cave near Wayfar).
+# The terrain's holes and covers still follow Galaxies' own floors.
+# (No bump) swgtool bake-terrain: a [trail] with Cut = no only raises the
+# ground, its bed and banks (a hill over a raised cave's first tunnel where
+# it ran out of the ground behind the cave's rock: Talus's Selonian Den and
+# Arachne Cave, Dathomir's Spiderclan Breeding Cave; admin reports 376 and
+# 377). Other trails lay as before, and the planets whose hub files have one
+# bake with new trail facts.
 # swgtool export-people 6: Galaxies' fliers (mynocks, bats, moths, kai-toks,
 # reptilian fliers: those whose animation table stands them in a hover)
 # hover in their idle, walk, run, attack and flinch, their fall to the
@@ -941,7 +955,7 @@ def run(steps, log_dir):
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 8, "bf2tool export-map": 7, "bf2tool export-vehicle": 17, "bf2tool export-effects": 9,
                    "bf2tool export-loadout": 8, "bf2tool export-character": 8, "bf2tool export-hud": 4,
                    "bf2tool export-loadscreens": 2, "bf2tool export-shell": 1, "bf2tool export-audio": 8, "swgtool": 1,
-                   "swgtool export-city": 26, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
+                   "swgtool export-city": 27, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 7, "swgtool export-decor": 1, "swgtool export-people": 7,
                    "swgtool export-effects": 2, "swgtool export-flora": 5, "swgtool export-ships": 4,
                    # (At the tools' own versions, which they had before: a
