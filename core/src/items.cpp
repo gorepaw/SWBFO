@@ -2167,11 +2167,41 @@ ItemGrade saved_grade(std::string_view text) {
 bool item_takes_grade(const ItemDef& def) {
     return def.kind == ItemKind::weapon || def.kind == ItemKind::armor || def.kind == ItemKind::deflector_shield ||
            def.kind == ItemKind::clothing || def.kind == ItemKind::vehicle || def.kind == ItemKind::ship_part ||
-           is_meal(def) || is_structure_kit(def) || def.kind == ItemKind::deed || is_graded_decor(def);
+           is_meal(def) || is_structure_kit(def) || def.kind == ItemKind::deed || is_graded_decor(def) ||
+           item_takes_quality(def) || is_graded_remedy(def);
 }
 
 bool is_graded_decor(const ItemDef& def) {
     return def.kind == ItemKind::decor && (def.decor_container > 0 || !def.decor_station.empty());
+}
+
+bool item_takes_quality(const ItemDef& def) {
+    return def.kind == ItemKind::decor && def.decor_container <= 0 && def.decor_station.empty() &&
+           def.decor_terminal.empty();
+}
+
+int decor_quality(ItemGrade grade, double material_score, double unit_roll) {
+    const int g = int(clamp_grade(int(grade)));
+    if (g >= int(ItemGrade::legendary)) return max_quality;
+    const double at = 0.6 * std::clamp(material_score, 0.0, 1.0) + 0.4 * std::clamp(unit_roll, 0.0, 1.0);
+    return 25 * g + 1 + int(std::lround(24.0 * at));
+}
+
+int item_quality(const ItemDef& def, ItemGrade grade, std::string_view color_json) {
+    if (!item_takes_quality(def)) return 0;
+    const ItemGrade g = def.grade.value_or(grade);
+    const std::string kept = item_json_field(color_json, "quality");
+    if (kept.empty()) return decor_quality(g, 0.5, 0.5);
+    return std::clamp(std::atoi(kept.c_str()), decor_quality(g, 0, 0), decor_quality(g, 1, 1));
+}
+
+bool is_graded_remedy(const ItemDef& def) {
+    return def.kind == ItemKind::supply && (def.id == "doc_antidote" || def.id == "doc_performance_stim" ||
+                                            def.id == "droid_repair_kit" || def.id == "droid_repair_kit_advanced");
+}
+
+double antidote_resistance_seconds(ItemGrade grade) {
+    return 5.0 * std::min(int(clamp_grade(int(grade))), int(ItemGrade::exceptional));
 }
 
 double vehicle_hull_factor(ItemGrade grade) { return 1.0 / grade_stat_mult(grade); }
@@ -2191,7 +2221,8 @@ double food_grade_duration(ItemGrade grade) {
 
 bool crafted_grade_only(const ItemDef& def) {
     return def.kind == ItemKind::clothing || def.kind == ItemKind::vehicle || def.kind == ItemKind::ship_part ||
-           is_meal(def) || is_structure_kit(def) || def.kind == ItemKind::deed || is_graded_decor(def);
+           is_meal(def) || is_structure_kit(def) || def.kind == ItemKind::deed || is_graded_decor(def) ||
+           item_takes_quality(def) || is_graded_remedy(def);
 }
 
 double clothing_stamina_mult(ItemGrade grade, bool couture) {

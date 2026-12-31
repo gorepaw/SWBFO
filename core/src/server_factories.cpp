@@ -334,6 +334,7 @@ std::string GameServer::factory_action(Client& client, GameServer& home, PlacedS
             craft_odds(*sch, *plan, preset->resource_ids, int(modules.size()), station_grade_bonus(s.grade));
         next.odds = odds.odds;
         if (plan->sockets) next.sockets = odds.sockets;  // (docs/AUGMENTS.md)
+        if (sch->quality) next.quality = odds.material_score;  // (docs/HOUSING.md, Quality)
         next.extra = plan->extra_chance;
         for (const auto& [rid, amt] : plan->materials) next.materials.push_back({rid, amt});
         next.modules = modules;

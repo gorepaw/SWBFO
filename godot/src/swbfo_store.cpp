@@ -312,6 +312,7 @@ godot::Dictionary to_dict(const core::ItemDef& d, const core::ItemCatalog& catal
         out["container"] = int64_t(d.decor_container);
         out["station"] = godot::String::utf8(d.decor_station.c_str());
         out["terminal"] = godot::String::utf8(d.decor_terminal.c_str());
+        out["takes_quality"] = core::item_takes_quality(d);  // (docs/HOUSING.md, Quality)
     }
     if (d.kind == core::ItemKind::instrument) {
         // An instrument: the clip it's played with, whether it stands on the
@@ -903,6 +904,22 @@ godot::Dictionary SwbfoCharacterStore::preview_craft(const godot::String& schema
     if (const core::ItemDef* out = catalog_.find(s->output_item); out && out->kind == core::ItemKind::deflector_shield) {
         p.odds = core::raise_grade_odds(p.odds, int(std::lround(bonus("shield_grade"))), s->sockets);
     }
+    // A component's quality, worst roll to best (component_quality), in its
+    // batches' steps; ammunition's rounds before an Ammo Press; decor's
+    // quality bands (docs/HOUSING.md, Quality).
+    if (!s->component.empty()) {
+        const auto batch = [&](double roll) {
+            return int64_t(core::component_batch_quality(core::component_batch_id(
+                s->component, core::component_quality(p.material_score, int(crafter_level), bonus("grade"), roll))));
+        };
+        out["component_low"] = batch(0.0);
+        out["component_high"] = batch(1.0);
+    } else if (const core::ItemDef* made = catalog_.find(s->output_item); made && made->kind == core::ItemKind::ammo) {
+        const int press = 1 + std::max(0, int(std::lround(bonus("ammo_batch"))));
+        out["rounds"] = int64_t(
+            core::ammo_yield((s->output_count > 1 ? s->output_count : made->ammo_batch) * press, p.material_score));
+    }
+    out["quality"] = s->quality;
     out["material_score"] = p.material_score;
     out["material_mult"] = p.material_mult;
     out["flawed"] = p.odds.flawed;
@@ -915,6 +932,11 @@ godot::Dictionary SwbfoCharacterStore::preview_craft(const godot::String& schema
     for (const double v : p.sockets) sockets.push_back(v);
     out["socket_odds"] = sockets;
     return out;
+}
+
+int64_t SwbfoCharacterStore::item_quality(const godot::String& def_id, int64_t grade, const godot::String& color_json) const {
+    const core::ItemDef* def = catalog_.find(to_std(def_id));
+    return def ? core::item_quality(*def, core::clamp_grade(int(grade)), to_std(color_json)) : 0;
 }
 
 godot::Dictionary SwbfoCharacterStore::preview_egg(double quality_a, double quality_b, int64_t bio_level,
@@ -1576,6 +1598,7 @@ void SwbfoCharacterStore::_bind_methods() {
                          &SwbfoCharacterStore::scan_terrain, DEFVAL(60.0), DEFVAL(17));
     ClassDB::bind_method(D_METHOD("auto_fill_schematic", "schematic_id", "materials", "mode", "mark", "focus_pct"),
                          &SwbfoCharacterStore::auto_fill_schematic, DEFVAL(0), DEFVAL(0));
+    ClassDB::bind_method(D_METHOD("item_quality", "def_id", "grade", "color_json"), &SwbfoCharacterStore::item_quality);
     ClassDB::bind_method(D_METHOD("preview_craft", "schematic_id", "resource_ids", "enhancement_count", "crafter_level", "focus_pct",
                                   "perks"),
                          &SwbfoCharacterStore::preview_craft, DEFVAL(godot::PackedStringArray()));

@@ -185,6 +185,73 @@ void fill_database(SqliteCharacterStore& store, int64_t now) {
     store.update_economy(probe.id, 0, 66666, 0, 0);
 }
 
+// The houses' Quality Score boards: each person's best house, decor only.
+void test_houses() {
+    TempFiles files;
+    const int64_t now = 1700000000;
+    ProfessionBook book;
+    book.load("game/professions/professions.ini");
+    ItemCatalog catalog;
+    catalog.load("game/items/swg_catalog.ini");
+    StructureBook types;
+    for (const auto& [id, kind] : {std::pair{"home", StructureKind::house}, {"factory", StructureKind::factory}}) {
+        StructureType t;
+        t.id = id;
+        t.name = id;
+        t.kind = kind;
+        types.add(t);
+    }
+    {
+        SqliteCharacterStore store(files.db);
+        fill_database(store, now);
+        const auto put_up = [&](const char* who, int type, StructureState state, int pieces, int quality, ItemGrade grade) {
+            StructureRecord s;
+            s.planet = std::string(who) == "rex" ? "yavin4" : "Naboo";
+            s.type = types.types()[size_t(type)].id;
+            s.placed.owner = store.find_by_name(who)->id;
+            s.placed.owner_name = who;
+            s.placed.state = state;
+            s.placed.placed_at = now;
+            const uint64_t id = store.create_structure(s).placed.id;
+            for (int i = 0; i < pieces; ++i) {
+                StructureItem piece;
+                piece.structure = id;
+                piece.item.def_id = "decor_all_bed_lg_s1";
+                piece.item.grade = grade;
+                piece.item.color_json = "{\"quality\":\"" + std::to_string(quality) + "\"}";
+                store.add_structure_item(piece);
+                piece.container = 1;  // (kept in storage: not counted)
+                store.add_structure_item(piece);
+            }
+            StructureItem chest;  // (storage has no quality)
+            chest.structure = id;
+            chest.item.def_id = "decor_all_toolchest_med_s01";
+            chest.item.grade = ItemGrade::exceptional;
+            store.add_structure_item(chest);
+        };
+        // Han: one of 25 at 60, one of 2 at 100. rex: 24 at 70, too few for an average.
+        put_up("Han_Solo", 0, StructureState::standing, 25, 60, ItemGrade::fine);
+        put_up("Han_Solo", 0, StructureState::standing, 2, 100, ItemGrade::exceptional);
+        put_up("rex", 0, StructureState::standing, 24, 70, ItemGrade::fine);
+        // Not counted: a factory, a condemned house, a Game Master's.
+        put_up("rex", 1, StructureState::standing, 60, 75, ItemGrade::fine);
+        put_up("rex", 0, StructureState::condemned, 60, 75, ItemGrade::fine);
+        put_up("Admin_Person", 0, StructureState::standing, 60, 75, ItemGrade::fine);
+    }
+    ExportOptions options;
+    options.database = files.db;
+    options.professions = &book;
+    options.catalog = &catalog;
+    options.structures = &types;
+    options.now = now;
+    const std::string json = export_public(options);
+    CHECK(has(json, "\"id\":\"house_total\",\"title\":\"House quality, total\",\"unit\":\"quality\",\"entries\":"
+                    "[{\"name\":\"rex\",\"faction\":\"republic\",\"value\":1680,\"detail\":\"Yavin 4\"},"
+                    "{\"name\":\"Han_Solo\",\"faction\":\"rebellion\",\"value\":1500,\"detail\":\"Naboo\"}]"));
+    CHECK(has(json, "\"id\":\"house_average\",\"title\":\"House quality, average\",\"unit\":\"quality\",\"entries\":"
+                    "[{\"name\":\"Han_Solo\",\"faction\":\"rebellion\",\"value\":60.0,\"detail\":\"Naboo\"}]"));
+}
+
 void test_export() {
     TempFiles files;
     const int64_t now = 1700000000;
@@ -221,8 +288,8 @@ void test_export() {
         CHECK(has(json, "\"id\":\"faction_points\",\"title\":\"Faction Points\",\"unit\":\"points\",\"entries\":"
                         "[{\"name\":\"Han_Solo\",\"faction\":\"rebellion\",\"value\":1200}]"));
         CHECK(has(json, "\"id\":\"experience\",\"title\":\"Experience\",\"unit\":\"experience\",\"entries\":"
-                        "[{\"name\":\"Han_Solo\",\"faction\":\"rebellion\",\"value\":50000},"
-                        "{\"name\":\"rex\",\"faction\":\"republic\",\"value\":100}]"));
+                        "[{\"name\":\"Han_Solo\",\"faction\":\"rebellion\",\"value\":200900},"
+                        "{\"name\":\"rex\",\"faction\":\"republic\",\"value\":50}]"));  // (their professions', added up)
         CHECK(has(json, "\"id\":\"quests\"") && has(json, "\"value\":1}"));
         CHECK(has(json, "\"detail\":\"Carbines\"") || has(json, "\"detail\":\"Carbine"));
 
@@ -330,6 +397,7 @@ int main() {
     test_status_json_and_file();
     test_collect_status();
     test_export();
+    test_houses();
     test_limits();
     return swbfo::test::finish("public_test");
 }

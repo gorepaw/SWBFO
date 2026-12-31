@@ -6471,6 +6471,12 @@ bool GameServer::use_specialist_item(Client& client, const ItemDef& def, uint64_
         notify(client.entity, "Pack a creature into it from your datapad (Companions, More)");
         return true;
     }
+    // (A remedy's grade, docs/CRAFTING.md, Grades: read before it's used up.)
+    const auto remedy_grade = [&] {
+        const auto it = std::find_if(client.items.begin(), client.items.end(),
+                                     [&](const ItemInstance& inst) { return inst.id == item_id; });
+        return it == client.items.end() ? ItemGrade::standard : it->grade;
+    };
     if (def.id == "droid_repair_kit" || def.id == "droid_repair_kit_advanced") {
         ActiveCompanion* comp = nullptr;
         for (ActiveCompanion& c : companions_) {
@@ -6481,9 +6487,10 @@ bool GameServer::use_specialist_item(Client& client, const ItemDef& def, uint64_
             notify(client.entity, "No damaged droid fielded");
             return true;
         }
+        const ItemGrade grade = remedy_grade();
         if (store_ == nullptr || !store_->remove_item(item_id)) return true;
-        // (A Repair Bay's advanced kit: 60%.)
-        const double share = def.id == "droid_repair_kit_advanced" ? 0.6 : 0.4;
+        // (A Repair Bay's advanced kit: 60%. Each more or less by its grade.)
+        const double share = (def.id == "droid_repair_kit_advanced" ? 0.6 : 0.4) * remedy_grade_mult(grade);
         npc->health = std::min(npc->max_health, npc->health + npc->max_health * share);
     } else if (is_structure_kit(def)) {
         // An Architect's structure (docs/PERKS.md, Architect): a rest spot,
@@ -6506,14 +6513,23 @@ bool GameServer::use_specialist_item(Client& client, const ItemDef& def, uint64_
                                           int(std::lround(d.remaining / 60.0)), int(std::lround(d.radius))));
         quest_event(client, "place", def.id);
     } else if (def.id == "doc_antidote" || def.id == "doc_performance_stim") {
+        const ItemGrade grade = remedy_grade();
         if (store_ == nullptr || !store_->remove_item(item_id)) return true;
         if (def.id == "doc_antidote") {
             if (remove_effects(client.spec.effects, effect_flag::debuff)) refresh_effect_gear(client);
+            if (const double seconds = antidote_resistance_seconds(grade); seconds > 0) {
+                TimedEffect e;
+                e.id = "doc_antidote";
+                e.name = "Bio Antidote";
+                e.remaining = e.duration = seconds;
+                e.modifiers = {{Stat::effect_resistance, antidote_resistance, 1}};
+                give_effect(client, std::move(e));
+            }
         } else {
             TimedEffect e;
             e.id = "doc_stim";
             e.name = "Performance Stim";
-            e.remaining = e.duration = 60;
+            e.remaining = e.duration = 60 * remedy_grade_mult(grade);
             e.modifiers = {{Stat::energy_restore, 0, 1.15}, {Stat::max_energy, 0, 1.08}};
             give_effect(client, std::move(e));
         }

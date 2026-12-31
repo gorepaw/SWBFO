@@ -1871,7 +1871,12 @@ void test_weaponsmith(const std::filesystem::path& root, const SpecialistBook& b
     craft("sch_wp_grenade_c22", 0, 0);
     CHECK(held("wp_grenade_c22") == grenades + 2);
     craft("sch_ammo_tibanna_burning", 0, 0);
-    CHECK(held("ammo_tibanna_burning") == 200);
+    {
+        const SchematicDef* cells = crafting.find_schematic("sch_ammo_tibanna_burning");
+        const auto filled = crafting.auto_fill(*cells, stocked, AutoFillMode::best_stat);
+        const int rounds = ammo_yield(200, crafting.preview_craft(*cells, filled, 0, 1, 0).material_score);
+        CHECK(rounds >= 160 && rounds <= 240 && held("ammo_tibanna_burning") == rounds);
+    }
     // Ahead of the Curve: Mk IX at 85, not Mk X. Full focus at half the
     // extra (5.5x), Thrifty's 20% off: a CDEF's 3 metal at Mk IX are 44, and
     // its reactive gas, power handler and barrel 18 each. (The CDEF is the
@@ -2276,6 +2281,12 @@ void test_chef(const std::filesystem::path& root, const SpecialistBook& book, co
     const ItemDef* stew = catalog.find("supply_artisan_stew");
     CHECK(rations && stew && is_meal(*rations) && is_meal(*stew) && item_takes_grade(*stew) && crafted_grade_only(*stew));
     CHECK(!is_meal(*catalog.find("doc_performance_stim")));
+    // Remedies: graded by their crafter (Standard bought or found).
+    for (const char* id : {"doc_antidote", "doc_performance_stim", "droid_repair_kit", "droid_repair_kit_advanced"}) {
+        CHECK(item_takes_grade(*catalog.find(id)) && crafted_grade_only(*catalog.find(id)));
+    }
+    CHECK(remedy_grade_mult(ItemGrade::standard) == 1.0 && remedy_grade_mult(ItemGrade::exceptional) == 1.5);
+    CHECK(antidote_resistance_seconds(ItemGrade::flawed) == 0 && antidote_resistance_seconds(ItemGrade::exceptional) == 15);
     if (!rations || !stew) return;
     ItemInstance best{0, 0, "supply_field_rations", ItemGrade::exceptional, "", "{\"simmer\":\"1.5\",\"signature\":\"1.5\"}"};
     const TimedEffect fed = meal_effect(*rations, best);

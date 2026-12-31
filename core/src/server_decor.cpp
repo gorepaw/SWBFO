@@ -129,10 +129,15 @@ void GameServer::send_decor_sync(Client& client, uint64_t structure) {
     sync.structure = structure;
     if (const auto it = decor_.find(structure); it != decor_.end()) {
         sync.rev = it->second.rev;
+        QualityScore score;
         for (const StructureItem& i : it->second.items) {
             if (i.container != 0) continue;
-            if (sync.pieces.size() >= net::max_decor_synced) break;
+            const ItemDef* def = config_.catalog ? config_.catalog->find(i.item.def_id) : nullptr;
+            const int quality = def ? item_quality(*def, i.item.grade, i.item.color_json) : 0;
+            score.add(quality);
+            if (sync.pieces.size() >= net::max_decor_synced) continue;
             net::DecorPiece p;
+            p.quality = uint8_t(quality);
             p.id = i.id;
             p.def_id = i.item.def_id;
             p.grade = uint8_t(i.item.grade);
@@ -144,6 +149,8 @@ void GameServer::send_decor_sync(Client& client, uint64_t structure) {
             p.roll = float(i.roll);
             sync.pieces.push_back(std::move(p));
         }
+        sync.quality_total = uint32_t(score.total);
+        sync.quality_pieces = uint16_t(score.pieces);
     }
     link_.send(client.endpoint, net::encode(sync));
 }

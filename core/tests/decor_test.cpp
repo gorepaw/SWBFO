@@ -167,9 +167,11 @@ void test_wire() {
     net::DecorSync sync;
     sync.structure = 42;
     sync.rev = 65535;
-    sync.pieces.push_back({1, "decor_chair", 2, "Grandmother's", 3, {1.5, 0.25, -2}, 0.5f, 0.1f, -0.2f});
+    sync.pieces.push_back({1, "decor_chair", 2, "Grandmother's", 3, {1.5, 0.25, -2}, 0.5f, 0.1f, -0.2f, 70});
     sync.pieces.push_back({9, "decor_lamp", 1, "", 1, {-1, 0, 4}, 0, 0, 0});
     sync.pieces.push_back({10, "decor_chair", 1, "", 1, {0, 0, 0}, 3.0f, 0, 0});
+    sync.quality_total = 70;
+    sync.quality_pieces = 1;
     round_trip(sync);
     round_trip(net::DecorEdit{7, 42, net::DecorEdit::move, 9, {1, 2, 3}, 0.25f, -0.5f, 1.0f});
     round_trip(net::DecorReply{7, true, 9, "Chair placed (1 of 150)."});
@@ -339,6 +341,8 @@ void test_decorating() {
         CHECK(d.pieces.size() == 1 && d.pieces[0].id == piece && d.pieces[0].def_id == "decor_all_bestine_quest_statue");
         CHECK(near(d.pieces[0].position.x, 1) && near(d.pieces[0].position.z, 1) && near(d.pieces[0].yaw, 0.5, 1e-6));
         CHECK(d.pieces[0].cell == 1);
+        // (Not a craft's: the middle of Standard.)
+        CHECK(d.pieces[0].quality == 38 && d.quality_total == 38 && d.quality_pieces == 1);
         CHECK(who->structures().structures[0].decor_rev == d.rev && d.rev != 0);
     }
     // Moved up onto the loft; Bail sees it there.

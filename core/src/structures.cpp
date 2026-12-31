@@ -780,7 +780,11 @@ bool factory_craft(PlacedStructure& s, const StructureType& type) {
     const std::string& plain = grade >= ItemGrade::exceptional && !run.json_top.empty() ? run.json_top : run.json;
     // Its augment sockets, a roll of their own (docs/AUGMENTS.md).
     const int sockets = run.sockets[0] < 1.0 ? roll_sockets(run.sockets, factory_roll(s.id, run.made, 3)) : 0;
-    const std::string json = sockets > 0 ? with_item_json_field(plain, "sockets", std::to_string(sockets)) : plain;
+    std::string json = sockets > 0 ? with_item_json_field(plain, "sockets", std::to_string(sockets)) : plain;
+    if (run.quality >= 0) {
+        json = with_item_json_field(
+            json, "quality", std::to_string(decor_quality(grade, run.quality, factory_roll(s.id, run.made, 4))));
+    }
     auto it = std::find_if(s.output.begin(), s.output.end(), [&](const FactoryOutput& o) {
         return o.item == run.item && o.grade == int(grade) && o.mark == run.mark && o.quantity == run.quantity &&
                o.json == json;
@@ -950,6 +954,7 @@ std::string factory_run_text(const FactoryRun& r) {
     }
     put("json", r.json);
     put("json_top", r.json_top);
+    if (r.quality >= 0) put("quality", std::format("{}", r.quality));
     put("progress", std::format("{}", r.progress));
     return out;
 }
@@ -982,6 +987,7 @@ FactoryRun parse_factory_run(std::string_view text) {
         }
         else if (key == "json") r.json = value;
         else if (key == "json_top") r.json_top = value;
+        else if (key == "quality") r.quality = number(value);
         else if (key == "progress") r.progress = number(value);
     }
     return r;

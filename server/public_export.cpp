@@ -75,7 +75,10 @@ struct Person {
     int64_t id = 0;
     std::string name;
     std::string species;
-    int64_t faction_points = 0, experience = 0;
+    int64_t faction_points = 0;
+    // Their professions' experience added up. (Not characters.experience, a
+    // count from before professions that misses most of what's earned.)
+    int64_t experience = 0;
     bool gm = false;
     int64_t account = 0;  // 0: none
     std::string flag;
@@ -97,6 +100,10 @@ struct Person {
     std::vector<std::pair<std::string, std::string>> mayor_of;  // city, planet
     // Their lifetime records at the slot machines and the roulette wheels.
     core::GambleRecord slots, roulette;
+    // Their best house by Quality Score's total, and by its average (tenths;
+    // quality_average_pieces or more in it), and those houses' planets.
+    int64_t house_total = 0, house_average = 0;
+    std::string house_total_planet, house_average_planet;
 };
 
 std::string lowercase(std::string s) {
@@ -116,6 +123,8 @@ struct Board {
     std::map<const Person*, std::string> detail;
     // Lowest first, and only scores below zero (a gambling game's lowest net).
     bool lowest = false;
+    // Its values are in tenths: 612 is written 61.2.
+    bool tenths = false;
 };
 
 void sort_board(Board& board) {
@@ -200,14 +209,13 @@ std::string export_public(const ExportOptions& options) {
     std::vector<Person> people;
     std::unordered_map<int64_t, size_t> by_id;
     {
-        Statement q(db, "SELECT id, name, species, faction_points, experience FROM characters ORDER BY id");
+        Statement q(db, "SELECT id, name, species, faction_points FROM characters ORDER BY id");
         while (q.step()) {
             Person p;
             p.id = q.integer(0);
             p.name = q.text(1);
             p.species = q.text(2);
             p.faction_points = std::max<int64_t>(0, q.integer(3));
-            p.experience = std::max<int64_t>(0, q.integer(4));
             by_id[p.id] = people.size();
             people.push_back(std::move(p));
         }
@@ -263,6 +271,46 @@ std::string export_public(const ExportOptions& options) {
             if (Person* p = person(q.integer(0))) p->mayor_of.emplace_back(q.text(1), q.text(2));
         }
     }
+    // Houses' Quality Scores: what's placed in each standing house or guild hall.
+    if (options.catalog != nullptr && options.structures != nullptr && database.has_table("structure_items") &&
+        database.has_table("structures")) {
+        struct House {
+            int64_t owner = 0;
+            std::string planet;
+            core::QualityScore score;
+        };
+        std::map<int64_t, House> houses;
+        Statement q(db, "SELECT s.id, s.owner, s.planet, s.type, i.def_id, i.grade, i.color_json FROM structure_items i "
+                        "JOIN structures s ON s.id = i.structure WHERE i.container = 0 AND s.owner > 0 AND s.state = ?");
+        sqlite3_bind_int(q.s, 1, int(core::StructureState::standing));
+        while (q.step()) {
+            const core::StructureType* type = options.structures->find(q.text(3));
+            if (type == nullptr ||
+                (type->kind != core::StructureKind::house && type->kind != core::StructureKind::guildhall)) {
+                continue;
+            }
+            const core::ItemDef* def = options.catalog->find(q.text(4));
+            if (def == nullptr) continue;
+            House& house = houses[q.integer(0)];
+            house.owner = q.integer(1);
+            house.planet = q.text(2);
+            house.score.add(core::item_quality(*def, core::clamp_grade(int(q.integer(5))), q.text(6)));
+        }
+        for (auto& [id, house] : houses) {
+            Person* p = person(house.owner);
+            if (p == nullptr) continue;
+            if (!house.planet.empty()) house.planet[0] = char(std::toupper(static_cast<unsigned char>(house.planet[0])));
+            if (house.planet == "Yavin4") house.planet = "Yavin 4";
+            if (house.score.total > p->house_total) {
+                p->house_total = house.score.total;
+                p->house_total_planet = house.planet;
+            }
+            if (house.score.pieces >= core::quality_average_pieces && house.score.average_tenths() > p->house_average) {
+                p->house_average = house.score.average_tenths();
+                p->house_average_planet = house.planet;
+            }
+        }
+    }
     database.exec("COMMIT");
 
     // Everyone's side, levels and career.
@@ -277,6 +325,7 @@ std::string export_public(const ExportOptions& options) {
             const core::ProfessionDef* def = book.find(id);
             if (def == nullptr || !def->available) continue;
             p.levels.push_back({id, def->name, book.level_for(xp), xp});
+            p.experience += xp;
         }
         std::sort(p.levels.begin(), p.levels.end(), [](const auto& a, const auto& b) {
             if (a.level != b.level) return a.level > b.level;
@@ -322,6 +371,16 @@ std::string export_public(const ExportOptions& options) {
     make("medals", "Medals earned", "medals", [](const Person& p) { return stat(p.stats, "medals"); });
     make("streak", "Best kill streak", "kills", [](const Person& p) { return stat(p.stats, "best_streak"); });
     make("quests", "Quests completed", "quests", [](const Person& p) { return p.quests; });
+    // Houses' Quality Scores (docs/HOUSING.md, Quality), each person's best house.
+    make("house_total", "House quality, total", "quality", [](const Person& p) { return p.house_total; });
+    for (const Person* p : listed) {
+        if (p->house_total > 0) boards.back().detail[p] = p->house_total_planet;
+    }
+    make("house_average", "House quality, average", "quality", [](const Person& p) { return p.house_average; });
+    boards.back().tenths = true;
+    for (const Person* p : listed) {
+        if (p->house_average > 0) boards.back().detail[p] = p->house_average_planet;
+    }
     // The gambling games' lifetime records (bug report 236, gamble_record.h): plays, what they
     // paid back, and the highest and lowest the running net has been (the lowest board ranks
     // the deepest first). Records from before then start their high and low at the net then.
@@ -341,7 +400,8 @@ std::string export_public(const ExportOptions& options) {
         bool first = true;
         for (const auto& [value, p] : board.rows) {
             boards_json += std::format("{}{{\"name\":{},\"faction\":{},\"value\":{}", first ? "" : ",", json_string(p->name),
-                                       json_string(p->faction), value);
+                                       json_string(p->faction),
+                                       board.tenths ? std::format("{}.{}", value / 10, value % 10) : std::to_string(value));
             if (const auto it = board.detail.find(p); it != board.detail.end()) {
                 boards_json += std::format(",\"detail\":{}", json_string(it->second));
             }

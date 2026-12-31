@@ -1749,6 +1749,7 @@ godot::Array SwbfoClient::get_decor() const {
             e["id"] = int64_t(p.id);
             e["def_id"] = godot::String::utf8(p.def_id.c_str());
             e["grade"] = int64_t(p.grade);
+            e["quality"] = int64_t(p.quality);
             e["name"] = godot::String::utf8(p.name.c_str());
             e["cell"] = int64_t(p.cell);
             e["local"] = godot::Vector3(p.position.x, p.position.y, p.position.z);
@@ -1760,6 +1761,11 @@ godot::Array SwbfoClient::get_decor() const {
             pieces.append(e);
         }
         d["pieces"] = pieces;
+        // Its Quality Score (docs/HOUSING.md, Quality), its average in tenths.
+        const core::QualityScore score{int64_t(sync.quality_total), int(sync.quality_pieces)};
+        d["quality_total"] = score.total;
+        d["quality_pieces"] = int64_t(score.pieces);
+        d["quality_average"] = double(score.average_tenths()) / 10.0;
         out.append(d);
     }
     return out;

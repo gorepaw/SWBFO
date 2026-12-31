@@ -14,7 +14,9 @@
 #include <set>
 #include <string>
 
+#include "swbfo/core/items.h"
 #include "swbfo/core/profession.h"
+#include "swbfo/core/structures.h"
 
 namespace swbfo::pub {
 
@@ -27,6 +29,9 @@ inline constexpr size_t max_profile_bytes = 800 * 1024;
 struct ExportOptions {
     std::filesystem::path database;
     const core::ProfessionBook* professions = nullptr;
+    // Both given: the houses' Quality Score boards (docs/HOUSING.md, Quality).
+    const core::ItemCatalog* catalog = nullptr;
+    const core::StructureBook* structures = nullptr;
     std::optional<std::filesystem::path> status_file;  // none given: "status" is {"online":false}
     int64_t now = 0;                                   // unix seconds
     std::set<int64_t> hidden_accounts;                 // staff: their characters are left out

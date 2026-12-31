@@ -602,7 +602,7 @@ void test_blueprints() {
                 }
                 CHECK(s.blueprint && taught_town[s.id] == town);
             }
-            CHECK(item_takes_grade(*out) == (out->kind == ItemKind::deed || is_graded_decor(*out)));
+            CHECK(item_takes_grade(*out) == (out->kind == ItemKind::deed || is_graded_decor(*out) || item_takes_quality(*out)));
             ++architect_made;
             continue;
         }
@@ -1610,6 +1610,29 @@ void test_materials() {
     CHECK(component_batch_id("metal_fasteners", 530) == "cmp_metal_fasteners_q550");
     CHECK(component_of_batch("cmp_metal_fasteners_q550") == "metal_fasteners" &&
           component_batch_quality("cmp_metal_fasteners_q550") == 550);
+    // A component's quality: its materials, up to 100 by its crafter, 50 of luck.
+    CHECK(component_quality(0.5, 1, 0, 0.5) == 500 && component_quality(0.5, 100, 0, 0.5) == 570);
+    CHECK(component_quality(0.5, 100, 0.3, 0.5) == 600 && component_quality(0.5, 100, 2.0, 0.5) == 600);
+    CHECK(component_quality(0.5, 1, 0, 0) == 450 && component_quality(0.5, 1, 0, 1) == 550);
+    CHECK(component_quality(1, 100, 0.3, 1) == 1000 && component_quality(0, 1, 0, 0) == 0);
+    // Rounds by materials.
+    CHECK(ammo_yield(200, 0.5) == 200 && ammo_yield(200, 0) == 160 && ammo_yield(200, 1) == 240 && ammo_yield(1, 0) == 1);
+    // A component slot counts twice its amount: one of 1 at 1000 against 2 of a
+    // resource at 0 is half the score, not a third.
+    {
+        SchematicDef s;
+        s.slots = {{"metal_fasteners", ResourceCategory::component, 1}, {"no_such", ResourceCategory::mineral, 2}};
+        const std::vector<std::string> best{component_batch_id("metal_fasteners", 1000), ""};
+        const std::vector<std::string> worst{component_batch_id("metal_fasteners", 0), ""};
+        CHECK(std::abs(book.preview_craft(s, best, 0, 1, 0).material_score -
+                       book.preview_craft(s, worst, 0, 1, 0).material_score - 0.5) < 1e-9);
+        // Decor: Exceptional as rare as gear's, with no sockets.
+        s.quality = true;
+        const CraftPreview p = book.preview_craft(s, best, 0, 100, 0);
+        CHECK(p.odds.exceptional < 0.02 && p.sockets[0] == 1.0);
+    }
+    const SchematicDef* bed = book.find_schematic("sch_decor_all_bed_lg_s1");
+    CHECK(bed != nullptr && bed->quality && !bed->sockets);
     const ResourceDef* batch = book.find_resource("cmp_blaster_barrel_q650");
     CHECK(batch != nullptr && batch->category == ResourceCategory::component && book.resource_has_type(*batch, "blaster_barrel"));
     CHECK(batch != nullptr && !book.resource_has_type(*batch, "metal_fasteners"));

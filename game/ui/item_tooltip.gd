@@ -427,6 +427,9 @@ static func build_lines(def: Dictionary, inst: Dictionary, store: Object, equipp
 					"color": Bf2Screen.ACCENT})
 	var grade_label := ItemGrade.label(def, inst)
 	if grade_label != "":
+		# Decor's quality too (docs/HOUSING.md, Quality).
+		if bool(def.get("takes_quality", false)) and not inst.is_empty() and store != null and store.has_method("item_quality"):
+			grade_label += ", quality %d" % int(store.item_quality(def_id, grade, str(inst.get("color_json", "{}"))))
 		lines.append({"text": grade_label, "color": ItemGrade.color(def, inst)})
 	if kind == "bodysuit":
 		lines.append({"text": "A look only: worn in the Cosmetic Override, in place of everything",

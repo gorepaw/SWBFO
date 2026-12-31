@@ -820,6 +820,12 @@ func _paint_workbench(rect: Rect2) -> void:
 			text("gamefont_tiny", part, Vector2(ox, ry), "Left", ItemGrade.COLORS[g])
 			ox += art.text_width("gamefont_tiny", part, u) + 10 * u
 		ry += 20 * u
+		# Decor's quality, in its grade's band (docs/HOUSING.md, Quality).
+		if bool(prev.get("quality", false)):
+			text("gamefont_tiny", "Quality: Flawed 1+, Standard 26+, Fine 51+, Exceptional 76+", Vector2(rx, ry), "Left", TEXT)
+			ry += 18 * u
+			text("gamefont_tiny", "Better materials land higher in the grade's range", Vector2(rx, ry), "Left", DIM)
+			ry += 20 * u
 		# Gear's augment sockets, rolled apart from the grade (docs/AUGMENTS.md):
 		# focus raises them, three the most.
 		if bool(prev.get("sockets", false)) or droid:
@@ -835,14 +841,17 @@ func _paint_workbench(rect: Rect2) -> void:
 				WARN if focus > 0 else DIM)
 		ry += 22 * u
 	elif str(sch.get("component", "")) != "":
-		# A component (docs/MATERIALS.md): into the vault, its quality its materials'.
+		# A component (docs/MATERIALS.md): into the vault, its quality its
+		# materials', its crafter's skill and a little luck.
 		var cprev: Dictionary = store.preview_craft(str(sch.get("id", "")), PackedStringArray(_slot_resources),
-				0, lv, 0, PackedStringArray()) if store != null else {}
-		var quality := roundi(float(cprev.get("material_score", 0.0)) * 20.0) * 50
+				0, lv, 0, perks.get(prof, PackedStringArray())) if store != null else {}
+		var low := int(cprev.get("component_low", 0))
+		var high := int(cprev.get("component_high", 0))
 		text("gamefont_tiny", "Makes %d %s, to your Material Vault" % [int(sch.get("output_count", 1)),
 				str(sch.get("component_name", ""))], Vector2(rx, ry), "Left", TEXT)
 		ry += 18 * u
-		text("gamefont_tiny", "Quality %d: its materials'" % quality, Vector2(rx, ry), "Left", DIM)
+		text("gamefont_tiny", ("Quality %d to %d: materials, skill and luck" % [low, high]) if low != high
+				else "Quality %d: materials, skill and luck" % low, Vector2(rx, ry), "Left", DIM)
 		ry += 24 * u
 	elif refitting:
 		# A refit keeps the droid's own grade and sockets.
@@ -853,6 +862,13 @@ func _paint_workbench(rect: Rect2) -> void:
 		text("gamefont_tiny", "Always %s." % ItemGrade.NAMES[fixed] if fixed >= 0
 				else "Ungraded: Experimentation Focus doesn't apply.", Vector2(rx, ry), "Left", DIM)
 		ry += 24 * u
+		# Ammunition: better materials, more rounds.
+		if str(output_def.get("kind", "")) == "ammo" and store != null:
+			var aprev: Dictionary = store.preview_craft(str(sch.get("id", "")), PackedStringArray(_slot_resources),
+					0, lv, 0, perks.get(prof, PackedStringArray()))
+			text("gamefont_tiny", "Makes %d rounds (better materials, more rounds)" % int(aprev.get("rounds", 0)),
+					Vector2(rx, ry), "Left", TEXT)
+			ry += 24 * u
 
 	text("gamefont_tiny", "Recipe Presets:", Vector2(rx, ry + 3 * u), "Left", ACCENT)
 	button(Rect2(rx + 158 * u, ry, 112 * u, 22 * u), "Save Preset", "save_preset")

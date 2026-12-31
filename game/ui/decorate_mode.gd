@@ -270,6 +270,7 @@ func update(client: Object, camera: Camera3D, own: Vector3) -> String:
 	_aimed = 0
 	var best := 0.35  # radians off the crosshair at most
 	var best_at := Vector3.ZERO
+	var best_quality := 0
 	for s: Dictionary in client.get_decor():
 		if int(s["structure"]) != _structure:
 			continue
@@ -284,11 +285,13 @@ func update(client: Object, camera: Camera3D, own: Vector3) -> String:
 				best = off
 				_aimed = int(piece["id"])
 				best_at = at
+				best_quality = int(piece.get("quality", 0))
 	if _marker != null:
 		_marker.visible = _aimed != 0
 		if _aimed != 0:
 			_marker.global_position = best_at + Vector3.UP * 0.8
-			_marker.text = "Click: move   X: pick up   Esc: done decorating"
+			_marker.text = ("Quality %d\n" % best_quality if best_quality > 0 else "") \
+					+ "Click: move   X: pick up   Esc: done decorating"
 	return said
 
 

@@ -93,7 +93,7 @@ void test_marks() {
     CHECK(near(station_grade_bonus(int(ItemGrade::fine)), 0.05, 1e-12));
     CHECK(near(station_grade_bonus(int(ItemGrade::exceptional)), 0.1, 1e-12));
     CHECK(near(station_grade_bonus(int(ItemGrade::legendary)), 0.1, 1e-12));
-    // What takes a grade: deeds, and decor with a job.
+    // What takes a grade: deeds and decor; a terminal has none.
     ItemDef deed;
     deed.kind = ItemKind::deed;
     ItemDef chest;
@@ -104,8 +104,29 @@ void test_marks() {
     station.decor_station = "structure";
     ItemDef chair = station;
     chair.decor_station.clear();
-    CHECK(item_takes_grade(deed) && item_takes_grade(chest) && item_takes_grade(station) && !item_takes_grade(chair));
-    CHECK(crafted_grade_only(deed) && crafted_grade_only(chest) && !crafted_grade_only(chair));
+    CHECK(item_takes_grade(deed) && item_takes_grade(chest) && item_takes_grade(station) && item_takes_grade(chair));
+    CHECK(crafted_grade_only(deed) && crafted_grade_only(chest) && crafted_grade_only(chair));
+    ItemDef terminal = chair;
+    terminal.decor_terminal = "vendor";
+    CHECK(!item_takes_grade(terminal) && !item_takes_quality(terminal));
+    // Quality (docs/HOUSING.md): furniture with no job, a band of 25 a grade.
+    CHECK(item_takes_quality(chair) && !item_takes_quality(chest) && !item_takes_quality(station) && !item_takes_quality(deed));
+    CHECK(decor_quality(ItemGrade::flawed, 0, 0) == 1 && decor_quality(ItemGrade::flawed, 1, 1) == 25);
+    CHECK(decor_quality(ItemGrade::standard, 0, 0) == 26 && decor_quality(ItemGrade::standard, 1, 1) == 50);
+    CHECK(decor_quality(ItemGrade::fine, 0, 0) == 51 && decor_quality(ItemGrade::fine, 1, 1) == 75);
+    CHECK(decor_quality(ItemGrade::exceptional, 0, 0) == 76 && decor_quality(ItemGrade::exceptional, 1, 1) == 100);
+    CHECK(decor_quality(ItemGrade::legendary, 0, 0) == 100);
+    // Materials count for more than luck.
+    CHECK(decor_quality(ItemGrade::fine, 1, 0) > decor_quality(ItemGrade::fine, 0, 1));
+    // An owned one's: what it was made with, inside its grade's band; else the middle.
+    CHECK(item_quality(chair, ItemGrade::fine, "{\"quality\":\"70\"}") == 70);
+    CHECK(item_quality(chair, ItemGrade::fine, "{\"quality\":\"400\"}") == 75);
+    CHECK(item_quality(chair, ItemGrade::standard, "{}") == 38 && item_quality(chair, ItemGrade::standard, "") == 38);
+    CHECK(item_quality(chest, ItemGrade::fine, "{\"quality\":\"70\"}") == 0);
+    QualityScore score;
+    CHECK(score.average_tenths() == 0);
+    for (const int q : {38, 70, 0, 76}) score.add(q);
+    CHECK(score.total == 184 && score.pieces == 3 && score.average_tenths() == 613);
 }
 
 void check_store(StructureStore& store) {

@@ -23,7 +23,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 170;
+inline constexpr uint16_t protocol_version = 171;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -1775,6 +1775,7 @@ struct DecorPiece {
     uint8_t cell = 0;    // its room's cell
     Vec3 position;       // the structure's own space
     float yaw = 0, pitch = 0, roll = 0;  // radians
+    uint8_t quality = 0;  // 1..100 (item_quality); 0: it has none
 
     friend bool operator==(const DecorPiece&, const DecorPiece&) = default;
 };
@@ -1785,6 +1786,9 @@ struct DecorSync {
     uint64_t structure = 0;
     uint16_t rev = 0;
     std::vector<DecorPiece> pieces;  // at most max_decor_synced
+    // Its Quality Score (structures.h, QualityScore), over every piece.
+    uint32_t quality_total = 0;
+    uint16_t quality_pieces = 0;
 
     friend bool operator==(const DecorSync&, const DecorSync&) = default;
 };

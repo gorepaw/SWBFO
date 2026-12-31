@@ -40,7 +40,7 @@ The three old organics (Cured Tatooine Hide, Dense Creature Bone, Lean Desert Me
 
 ## 3. Components
 
-Components are materials, kept in the Material Vault like resources, made at a crafting station by a component schematic (`Component =` its output, `OutputCount =` how many). A batch's quality is its materials' score, in steps of 50 (`cmp_<id>_q<NNN>`, all five stats that number), so batches of near quality stack and a recipe's grade counts its components' quality as it does a resource's. Components take no grade, Mk or sockets, and factories don't make them.
+Components are materials, kept in the Material Vault like resources, made at a crafting station by a component schematic (`Component =` its output, `OutputCount =` how many). A batch's quality is its materials' score (0 to 1000), up to 100 more by its crafter (70 of it level, 30 two Experimentation perks) and up to 50 either way by luck, rolled each craft (`component_quality`, 2026-12-31; its materials alone before), in steps of 50 (`cmp_<id>_q<NNN>`, all five stats that number), so batches of near quality stack and a recipe's grade counts its components' quality as it does a resource's. Components take no grade, Mk or sockets, and factories don't make them.
 
 | Component | Made by | From (one craft) |
 |---|---|---|

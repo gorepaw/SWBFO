@@ -134,6 +134,17 @@ void test_maths() {
     for (int64_t m = 60; m <= 5 * hour; m += 60) run_factory(b, t, 10, t0 + m);
     CHECK(a.factory.made == 30 && b.factory.made == 30 && a.output == b.output);
 
+    // Decor's quality: each craft's own, in its grade's band.
+    PlacedStructure chairs = loaded(30, 30);
+    chairs.factory.quality = 0.8;
+    chairs.installation.harvested_at = chairs.accrued_at = t0;
+    run_factory(chairs, t, 10, t0 + 5 * hour);
+    CHECK(chairs.factory.made == 30 && factory_output_count(chairs) == 30 && chairs.output.size() > 4);
+    for (const FactoryOutput& o : chairs.output) {
+        const int q = std::atoi(item_json_field(o.json, "quality").c_str());
+        CHECK(q >= decor_quality(ItemGrade(o.grade), 0.8, 0) && q <= decor_quality(ItemGrade(o.grade), 0.8, 1));
+    }
+
     // Its grades go by its odds.
     int by_grade[5] = {};
     for (int i = 0; i < 4000; ++i) {
@@ -198,6 +209,8 @@ void test_text() {
     r.extra = 0.25;
     r.copies = 2;
     r.quantity = 50;
+    CHECK(parse_factory_run(factory_run_text(r)) == r);
+    r.quality = 0.625;
     CHECK(parse_factory_run(factory_run_text(r)) == r);
     CHECK(factory_run_text(FactoryRun{}).empty() && parse_factory_run("") == FactoryRun{});
     r.modules = {"mod_a", "mod_a", "mod_b"};

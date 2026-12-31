@@ -203,6 +203,10 @@ A crafted weapon, armor piece, Deflector Shield or piece of clothing rolls its g
 
   A level-1 crafter on average materials makes mostly Standard (about 26% Flawed, 54% Standard, 19% Fine, 1% Exceptional). The workbench shows the four odds.
 - **Gear (2026-12-22, [AUGMENTS.md](AUGMENTS.md)):** a weapon, armor piece or Deflector Shield rolls Exceptional on its own first: (0.4% + 1.2% × q) × Masterwork's 2 × √(focus's materials multiplier), at most 50%, where q = 0.7 × materials + 0.3 × level + the perks' and station's grade bonus (`gear_exceptional_base`, `gear_exceptional_step`). That's 0.8% for a new crafter to 3.5% for a master on the best materials with Masterwork, at no focus; x3.2 at full focus. Flawed, Standard and Fine share the rest on the bell above over three grades, its center stopped at 1.8 (`gear_center_cap`), so Fine tops out near 59%. Shield Specialist's grade up moves Standard and Fine up together and leaves Exceptional alone. Before, a master made 45 to 61% Exceptional at no focus and all of it at full focus.
+- **Components count double (2026-12-31):** a component slot counts twice its amount in the materials' score (`component_slot_weight`), so good components show: a rifle's are 27% of its materials and 43% of its score.
+- **Decor (2026-12-31):** furniture has a grade and a quality, on gear's odds ([HOUSING.md](HOUSING.md), Quality).
+- **Remedies (2026-12-31):** a Performance Stim lasts, and a Droid Repair Kit mends, x0.75 / 1 / 1.25 / 1.5 by grade, as a meal lasts. A Bio Antidote leaves 25% effect resistance for 5 seconds a grade above Flawed. Bought or found, they're Standard.
+- **Ammunition has no grade (2026-12-31):** its materials set how many rounds a craft makes, 20% fewer with the worst to 20% more with the best (`ammo_yield`), so every round of a kind stacks.
 - **Experimentation Focus costs materials:** 0 to 100% in steps of 10, multiplying every slot's amount by up to 10 (`focus_material_mult`: 1 + 9 × focus; half the extra with Focused Experimentation, `focus_cost`), on top of the mark's (`craft_material_amount`). It starts at 0. It does nothing, and costs nothing, on an output without a grade. On gear it buys Exceptional x√m and the socket odds (Augments, below): plain crafts are the quickest way to a plain purple, full focus the cheapest way to 3 sockets. A craft's experience is multiplied by the materials multiplier it actually used, so experience per material is the same at any focus ([XP balance](XP_BALANCE.md)).
 - **Batches:** each item rolls its own grade. The notice lists them ("Crafted 3x ... (1 Exceptional, 2 Fine)"), and the gear that rolled sockets ("; 1 with 2 sockets").
 - **Its maker:** a crafted item carries its crafter's character id (`"crafter"` in its `color_json`); ammunition, which stacks with any of its kind, doesn't. Only your own crafts count toward your crafting orders and supply runs, and breaking down your own craft pays the 10% floor of Salvaging experience ([XP balance](XP_BALANCE.md), Part 6). What a vendor or quartermaster sells carries `"bought"`, and breaking it down pays the floor too.
@@ -241,7 +245,7 @@ A crafted weapon, armor piece, Deflector Shield or piece of clothing rolls its g
 | Quick-Start Emitter | Deflector Shields | recharge delay x0.8, capacity x0.9 | Armorsmith (35) |
 | Overcharge Matrix | Deflector Shields | shield overcharge +10%, recharge x0.92 | Armorsmith (40, Dantooine Mining Honored) |
 | Blast Deflector Node | Deflector Shields | blast shield +10%, capacity x0.93 | Armorsmith (40, Restuss Honored) |
-| Stim Additive | anything (medicine and food) | nothing yet: medicine has no grade | Bio-Engineer |
+| Stim Additive | anything (medicine and food) | nothing but its pull on the grade | Bio-Engineer |
 
 **Budget:**
 

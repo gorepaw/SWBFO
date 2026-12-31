@@ -230,7 +230,7 @@ The owner can turn a standing structure back into its deed when it's empty: no p
 ### Decor (the look-only exception)
 
 - New item kind `Kind = decor`: a furniture template and a name (from Galaxies' string files). It goes indoors only; outdoor decor waits for city gardens and plazas. No dyes: none of the 329 furniture templates has a palette (Galaxies' furniture was never colorable).
-- No stats, no grade, never worn. It does nothing but look.
+- No stats, never worn: it does nothing for its owner but look, and count toward the house's Quality Score (below). A grade since 2026-12-31.
 - **Catalog**: generated from the 329 furniture templates by `rebuild_imported_assets.py` (all exports live there), each with its model exported. Their models already come through the city export's furniture path (Mos Eisley places 900 pieces).
 - **Where decor comes from:**
   - **Architect** schematics (cheap, small materials; leveling filler, and decor orders at artisan terminals);
@@ -240,6 +240,26 @@ The owner can turn a standing structure back into its deed when it's empty: no p
 - **Decorate mode** (client): pick an item from inventory and it appears in your current cell at the crosshair, on the floor. Move it along x, y and z, turn it (yaw, plus pitch and roll as Galaxies' rotate commands allowed), snap on or off (0.25 m, 15°), drop to the floor, pick it back up. Admins only.
 - The server checks that the point is inside one of the structure's cells (over that cell's floor triangles, between its floor and ceiling) and that the house is under its decor limit.
 - Decor has no collision: people walk through it, as through furniture in town rooms. It never traps anyone, and needs nothing from `World`.
+
+### Quality (the owner, 2026-12-31)
+
+"People compete on leaderboards for total quality and highest average quality in their house, grade has some max/range quality equivalent." It gives nothing in play: a score to compete on.
+
+- **A piece's quality** is 1 to 100 (`decor_quality`, items.h). Its grade sets the band, and its materials' score (60%) and luck (40%) where in it:
+
+  | Grade | Quality |
+  |---|---|
+  | Flawed | 1 to 25 |
+  | Standard | 26 to 50 |
+  | Fine | 51 to 75 |
+  | Exceptional | 76 to 100 |
+  | Legendary | 100 |
+
+- **The grade** is a craft's, with gear's odds ([CRAFTING.md](CRAFTING.md), Grades): Exceptional is its own small roll, 0.8% to 3.5% before Experimentation Focus. The quality is kept in the item's json (`"quality"`). A factory rolls each craft's too.
+- **Decor found, bought or made before this** is Standard, quality 38 (`item_quality`: the middle of its band).
+- **What counts:** every piece placed in the house. Storage, crafting stations and terminals have jobs, so they have no quality, and what's kept in storage doesn't count.
+- **Shown:** on the piece's tooltip, over it in decorate mode, and as the house's total and average at its terminal, to anyone who opens it.
+- **Leaderboards** (swbfo.com/leaderboards.html, Houses): the total, and the average of houses with at least 25 pieces (`quality_average_pieces`). Each player's best standing house or guild hall counts, listed with its planet, never where it stands.
 
 ### Functional placeables (not decor)
 

@@ -63,6 +63,9 @@ struct SchematicDef {
     // Its output rolls augment sockets (item_takes_sockets, docs/AUGMENTS.md):
     // gear's grade odds (CraftingBook::grade_odds), and no enhancement slots.
     bool sockets = false;
+    // Its output is decor with a quality (item_takes_quality): Exceptional is
+    // as rare as gear's (grade_odds, gear), with no sockets.
+    bool quality = false;
     // `Blueprint = yes`: hidden and unmakeable until its blueprint is learned
     // (an item with `Teaches = <this id>`, used); otherwise everyone knows it.
     bool blueprint = false;
@@ -228,6 +231,19 @@ std::string component_batch_id(std::string_view component, int quality);
 // A batch id's component ("" for anything else) and quality.
 std::string_view component_of_batch(std::string_view id);
 int component_batch_quality(std::string_view id);
+// A component's quality (docs/MATERIALS.md, Components): its materials'
+// score x 1000, up to component_skill more by its crafter (70% of it their
+// level, 1 to 100; the rest two Experimentation perks' grade bonus), and
+// component_luck either way for a 0..1 roll; 0 to 1000.
+inline constexpr double component_skill = 100;
+inline constexpr double component_luck = 50;
+int component_quality(double material_score, int crafter_level, double grade_bonus, double unit_roll);
+// How much more a component slot counts than a resource's of the same amount
+// in a recipe's materials score.
+inline constexpr double component_slot_weight = 2.0;
+// Ammunition's rounds a craft: `base` with average materials (0.5), 20%
+// fewer with the worst, 20% more with the best.
+int ammo_yield(int base, double material_score);
 
 class CraftingBook {
 public:

@@ -105,6 +105,8 @@ const FACTORY_TITLES := {"harvest": "Run", "hopper": "Output"}  # (a factory's p
 const InstallationPanel := preload("res://ui/installation_panel.gd")
 
 var structure_id := 0
+var _quality := {}  # its decor's Quality Score ({quality_total, quality_pieces, quality_average})
+var _quality_key := []
 var detail: Dictionary = {}   # take_structure_reply()'s structure, once one has come
 var lots_used := 0
 var lots := 10
@@ -203,6 +205,7 @@ func step(client: Object, delta: float) -> void:
 	if not visible or client == null:
 		return
 	_client = client
+	_learn_quality()
 	credits = int(client.get_player_status().get("credits", 0))
 	var reply: Dictionary = client.take_structure_reply()
 	if not reply.is_empty():
@@ -230,6 +233,31 @@ func step(client: Object, delta: float) -> void:
 	_since += delta
 	if _since >= REFRESH_SECONDS and not detail.is_empty():
 		_ask(INFO)
+
+
+# "4,210, average 61.2 (69 pieces)": a house's Quality Score (get_decor's keys).
+static func quality_text(score: Dictionary) -> String:
+	var pieces := int(score.get("quality_pieces", 0))
+	if pieces <= 0:
+		return "No decor placed yet"
+	return "%s, average %.1f (%d piece%s)" % [_credits(int(score["quality_total"])), float(score["quality_average"]),
+			pieces, "" if pieces == 1 else "s"]
+
+
+# The structure's Quality Score, looked up again when any decor changes.
+func _learn_quality() -> void:
+	if _client == null or not _client.has_method("get_decor_revision"):
+		return
+	var key := [structure_id, int(_client.get_decor_revision())]
+	if key == _quality_key:
+		return
+	_quality_key = key
+	_quality = {}
+	for s: Dictionary in _client.get_decor():
+		if int(s.get("structure", 0)) == structure_id:
+			_quality = {"quality_total": s.get("quality_total", 0), "quality_pieces": s.get("quality_pieces", 0),
+					"quality_average": s.get("quality_average", 0.0)}
+	queue_redraw()
 
 
 func _ask(action: int, text_value := "", amount := 0, note := "") -> void:
@@ -357,13 +385,17 @@ func _paint() -> void:
 	var state_color := Color(1.0, 0.45, 0.35) if state == "condemned" else (ACCENT if state == "building" else TEXT)
 	var state_text := str({"building": "Under construction", "standing": "Standing", "condemned": "Condemned: locked"}.get(state, state))
 	text("gamefont_small", "State", Vector2(left_x, y), "Left", DIM)
-	text("gamefont_small", state_text, Vector2(left_x + 130 * u, y), "Left", state_color)
-	y += 22 * u
 	var condition := int(detail["condition"])
-	text("gamefont_small", "Condition", Vector2(left_x, y), "Left", DIM)
-	text("gamefont_small", "%d%%" % condition, Vector2(left_x + 130 * u, y), "Left",
-			TEXT if condition >= 100 else Color(1.0, 0.6, 0.35))
+	if state == "standing" and condition < 100:
+		state_color = Color(1.0, 0.6, 0.35)
+	text("gamefont_small", "%s, condition %d%%" % [state_text, condition], Vector2(left_x + 130 * u, y), "Left", state_color)
 	y += 22 * u
+	# Its decor's Quality Score (docs/HOUSING.md, Quality).
+	if str(detail.get("kind", "")) in ["house", "guildhall"]:
+		text("gamefont_small", "Quality", Vector2(left_x, y), "Left", DIM)
+		text("gamefont_small", quality_text(_quality), Vector2(left_x + 130 * u, y), "Left",
+				TEXT if int(_quality.get("quality_pieces", 0)) > 0 else DIM)
+		y += 22 * u
 	var rate := float(detail["maintenance"])
 	var pool := float(detail["pool"])
 	if manage:

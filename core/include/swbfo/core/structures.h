@@ -211,6 +211,9 @@ struct FactoryRun {
     std::vector<FactoryOutput> module_stock;
     std::string json;       // its items' json
     std::string json_top;   // an Exceptional one's ("": json)
+    // Decor's (item_takes_quality): its materials' score, for each piece's
+    // quality, put in its json ("quality"); below 0: it has none.
+    double quality = -1;
     double progress = 0;    // the next craft's part done (0..1)
 
     friend bool operator==(const FactoryRun&, const FactoryRun&) = default;
@@ -432,6 +435,26 @@ int decor_cell(const StructureType& type, Vec3 local);
 // The floor's height under `local` in a room (its highest at or below
 // local.y + 0.25), or nothing.
 std::optional<double> decor_floor(const StructureType& type, Vec3 local);
+
+// A house's Quality Score (docs/HOUSING.md, Quality): the quality of every
+// piece of decor placed in it, together and on average. Containers, stations
+// and terminals have none, and what's kept in storage doesn't count.
+struct QualityScore {
+    int64_t total = 0;
+    int pieces = 0;
+
+    void add(int quality) {
+        if (quality <= 0) return;
+        total += quality;
+        ++pieces;
+    }
+    // In tenths: 612 is 61.2.
+    int average_tenths() const { return pieces > 0 ? int((total * 10 + pieces / 2) / pieces) : 0; }
+
+    friend bool operator==(const QualityScore&, const QualityScore&) = default;
+};
+// The fewest pieces a house needs to be ranked by its average.
+inline constexpr int quality_average_pieces = 25;
 
 // A piece of decor in a structure, or an item kept in one of its storage
 // containers (docs/HOUSING.md, Part 2).

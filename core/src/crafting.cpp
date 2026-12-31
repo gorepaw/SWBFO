@@ -109,6 +109,19 @@ int component_batch_quality(std::string_view id) {
     return std::clamp(std::atoi(std::string(id.substr(id.rfind("_q") + 2)).c_str()), 0, 1000);
 }
 
+int component_quality(double material_score, int crafter_level, double grade_bonus, double unit_roll) {
+    const double level = std::clamp(double(crafter_level - 1) / 99.0, 0.0, 1.0);
+    const double skill = std::clamp(0.7 * level + std::max(0.0, grade_bonus), 0.0, 1.0);
+    const double luck = 2.0 * std::clamp(unit_roll, 0.0, 1.0) - 1.0;
+    return int(std::lround(std::clamp(1000.0 * std::clamp(material_score, 0.0, 1.0) + component_skill * skill +
+                                          component_luck * luck,
+                                      0.0, 1000.0)));
+}
+
+int ammo_yield(int base, double material_score) {
+    return std::max(1, int(std::lround(double(base) * (0.8 + 0.4 * std::clamp(material_score, 0.0, 1.0)))));
+}
+
 void CraftingBook::parse_resources(const Ini& ini, const std::string& where, const std::filesystem::path& dir) {
     resources_.clear();
     classes_.clear();
@@ -554,6 +567,7 @@ void CraftingBook::parse_schematics(const Ini& ini, const std::string& where, co
         // (docs/AUGMENTS.md): nothing is crafted into it.
         def.sockets = item_takes_sockets(*out);
         if (def.sockets) def.enhancement_slots = 0;
+        def.quality = item_takes_quality(*out);
         if (taught.contains(def.id)) def.blueprint = true;
         if (out->basic) def.blueprint = false;  // anyone makes the basics (catalog [basic])
     }
@@ -731,7 +745,8 @@ CraftPreview CraftingBook::preview_craft(const SchematicDef& schematic, std::spa
             }
             slot_score = den > 0.0 ? num / den : double(r->stats[size_t(ResourceStat::quality)]);
         }
-        const double amt_w = double(std::max(1, schematic.slots[i].amount));
+        const double amt_w = double(std::max(1, schematic.slots[i].amount)) *
+                             (schematic.slots[i].category == ResourceCategory::component ? component_slot_weight : 1.0);
         weighted_sum += (slot_score / 1000.0) * amt_w;
         weight_total += amt_w;
     }
@@ -741,7 +756,7 @@ CraftPreview CraftingBook::preview_craft(const SchematicDef& schematic, std::spa
     // Gear, and a droid (docs/COMPANIONS.md, 2: its grade and sockets are gear's).
     const bool gear = schematic.sockets || !schematic.droid.empty();
     out.odds = grade_odds(out.material_score, crafter_level, enhancement_count, focus_pct, grade_bonus, exceptional_mult,
-                          gear);
+                          gear || schematic.quality);
     if (gear) out.sockets = socket_odds(focus_pct, socket_extra);
     return out;
 }

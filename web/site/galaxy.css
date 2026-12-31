@@ -1,4 +1,4 @@
-/* The galaxy and character pages (galaxy.html, character.html): live numbers, faction bars, leaderboards. */
+/* The galaxy, leaderboards and character pages (galaxy.html, leaderboards.html, character.html): live numbers, faction bars, leaderboards. */
 .page.doc.galaxy { max-width: 1000px; }
 .galaxy section { margin: 44px 0; }
 
@@ -63,7 +63,11 @@
   padding: 10px 14px; font-family: var(--display); font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase;
 }
 .board-tabs button:hover { color: var(--text); background: rgba(111, 214, 255, 0.05); }
-.board-tabs button[aria-selected="true"] { color: var(--gold-ink); background: var(--gold); border-color: var(--gold); }
+.board-tabs button[aria-pressed="true"] { color: var(--gold-ink); background: var(--gold); border-color: var(--gold); }
+.board-tabs.groups { gap: 0; margin-bottom: 12px; border-bottom: 1px solid var(--line-strong); }
+.board-tabs.groups button { border: 0; background: none; font-size: 12px; padding: 12px 18px; }
+.board-tabs.groups button[aria-pressed="true"] { color: var(--gold-hot); background: none; box-shadow: inset 0 -2px 0 var(--gold); }
+.board-note { color: var(--dim); max-width: 760px; }
 .board td.rank, .board th.rank { width: 56px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .board td.value, .board th.value { text-align: right; font-variant-numeric: tabular-nums; color: var(--text); }
 .board td.side { white-space: nowrap; }

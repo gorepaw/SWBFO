@@ -2656,6 +2656,8 @@ struct Encoder {
             def_of[i] = uint16_t(it - defs.begin());
             if (it == defs.end()) defs.push_back(m.pieces[i].def_id);
         }
+        out.put(m.quality_total);
+        out.put(m.quality_pieces);
         out.put(uint16_t(defs.size()));
         for (const std::string& d : defs) out.put_string(d);
         out.put(uint16_t(count));
@@ -2664,6 +2666,7 @@ struct Encoder {
             out.put(p.id);
             out.put(def_of[i]);
             out.put(p.grade);
+            out.put(p.quality);
             out.put_string(p.name);
             out.put(p.cell);
             out.put(float(p.position.x));
@@ -4337,6 +4340,8 @@ Message decode(std::span<const uint8_t> packet) {
         DecorSync m;
         m.structure = in.get<uint64_t>();
         m.rev = in.get<uint16_t>();
+        m.quality_total = in.get<uint32_t>();
+        m.quality_pieces = in.get<uint16_t>();
         const size_t def_count = in.get<uint16_t>();
         if (def_count > max_decor_synced) throw PacketError("too many decor items");
         std::vector<std::string> defs;
@@ -4351,6 +4356,7 @@ Message decode(std::span<const uint8_t> packet) {
             if (def >= defs.size()) throw PacketError("bad decor item");
             p.def_id = defs[def];
             p.grade = in.get<uint8_t>();
+            p.quality = in.get<uint8_t>();
             p.name = in.get_string();
             p.cell = in.get<uint8_t>();
             p.position.x = in.get<float>();

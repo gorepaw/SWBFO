@@ -740,8 +740,8 @@ struct ItemInstance {
 };
 
 // Whether grades move an item's stats: a weapon, armor or a Deflector Shield
-// (and clothing, meals, structure kits, what you ride, deeds, containers and
-// stations, their own way).
+// (and clothing, meals, structure kits, what you ride, deeds, decor and
+// remedies, their own way).
 bool item_takes_grade(const ItemDef& def);
 // Whether it stays with its owner: a quest item (a heroic's token too) or
 // one marked NoTrade.
@@ -800,9 +800,28 @@ bool is_structure_kit(const ItemDef& def);
 // Decor with a job (a storage container or a private crafting station):
 // graded by the Architect who makes it, as deeds are (docs/HOUSING.md, Part 5).
 bool is_graded_decor(const ItemDef& def);
+// Furniture with no job (not a container, station or terminal): it has a
+// quality, which its house's Quality Score counts (docs/HOUSING.md, Quality).
+bool item_takes_quality(const ItemDef& def);
+// A piece of decor's quality, 1 to 100: its grade's band (Flawed 1-25,
+// Standard 26-50, Fine 51-75, Exceptional 76-100, Legendary 100), and where
+// in it, 60% its materials' score and 40% luck (both 0..1).
+inline constexpr int max_quality = 100;
+int decor_quality(ItemGrade grade, double material_score, double unit_roll);
+// An owned piece's: its "quality" json field, kept within its grade's band;
+// one without (found, bought, or made before quality): the middle of the
+// band. 0 for what has none.
+int item_quality(const ItemDef& def, ItemGrade grade, std::string_view color_json);
+// Medicine and repair kits a craft grades: a Doctor's Bio Antidote and
+// Performance Stim, a Droid Engineer's repair kits.
+bool is_graded_remedy(const ItemDef& def);
+// What a remedy's grade makes of its time or healing: a meal's (0.75 to 1.5).
+inline double remedy_grade_mult(ItemGrade grade) { return food_grade_duration(grade); }
+// A Bio Antidote's resistance afterwards: this much, 5 s a grade above Flawed.
+inline constexpr double antidote_resistance = 0.25;
+double antidote_resistance_seconds(ItemGrade grade);
 // Whether only a craft gives it a grade (clothing, meals, structure kits,
-// speeders and mounts, deeds, containers and stations): dropped or sold,
-// it's Standard.
+// speeders and mounts, deeds, decor, remedies): dropped or sold, it's Standard.
 bool crafted_grade_only(const ItemDef& def);
 // The grade an owned item shows: its def's Grade, else a graded item's own;
 // none (white) for anything else.

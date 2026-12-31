@@ -5,7 +5,8 @@
 //   swbfo_public_export --db <file> [--status-file <file>] [--game <game dir>] [--out <file>]
 //                       [--hide-accounts <id,id,...>]
 //
-// Run from the game folder, or give --game: its professions/professions.ini gives the levels.
+// Run from the game folder, or give --game: its professions/professions.ini gives the levels,
+// its items and structures the houses' Quality Scores.
 // Prints the document to stdout unless --out is given (written through a temporary file).
 // --hide-accounts: staff accounts, whose characters are left out.
 #include <chrono>
@@ -54,7 +55,14 @@ int main(int argc, char** argv) {
     try {
         swbfo::core::ProfessionBook professions;
         professions.load(fs::path(game) / "professions" / "professions.ini");
+        // The houses' Quality Score boards need what decor and structures are.
+        swbfo::core::ItemCatalog catalog;
+        catalog.load(fs::path(game) / "items" / "swg_catalog.ini");
+        swbfo::core::StructureBook structures;
+        structures.load(fs::path(game) / "structures" / "structures.ini");
         swbfo::pub::ExportOptions options;
+        options.catalog = &catalog;
+        options.structures = &structures;
         options.database = db;
         options.professions = &professions;
         if (!status.empty()) options.status_file = status;

@@ -148,6 +148,8 @@ public:
                                                  const godot::String& mode, int64_t mark = 0,
                                                  int64_t focus_pct = 0) const;
     // {material_score, material_mult, flawed, standard, fine, exceptional}.
+    // A piece of decor's quality, 1 to 100 (items.h, item_quality); 0: it has none.
+    int64_t item_quality(const godot::String& def_id, int64_t grade, const godot::String& color_json) const;
     godot::Dictionary preview_craft(const godot::String& schematic_id, const godot::PackedStringArray& resource_ids,
                                     int64_t enhancement_count, int64_t crafter_level,
                                     int64_t focus_pct, const godot::PackedStringArray& perks) const;

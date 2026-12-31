@@ -1,4 +1,4 @@
-// The galaxy page (galaxy.html) and a character's page (character.html): public numbers from the
+// The galaxy page (galaxy.html), the leaderboards (leaderboards.html) and a character's page (character.html): public numbers from the
 // game server, through /api/public. Plain JavaScript; every name is set as text, never as markup.
 (() => {
   const API = "/api/public";
@@ -78,7 +78,7 @@
         : data.updated === null ? "Nothing heard from the game server yet." : `Last heard from ${ago(data.age)}.` }));
     document.querySelector(".kicker")?.classList.toggle("live", data.online);
     if (!data.online) {
-      show(box, head, el("p", { text: "The game server isn't running, or isn't reporting. Faction balance and leaderboards below are from the last time it did." }));
+      show(box, head, el("p", { text: "The game server isn't running, or isn't reporting. The faction balance below is from the last time it did." }));
       return;
     }
     const figures = el("div", { class: "figures" },
@@ -122,35 +122,88 @@
       })));
   }
 
-  let boards = [], current = null;
+  // ---- The leaderboards ------------------------------------------------------------------------
+
+  // The boards by group, and what each counts. One the export has and this list doesn't goes under Other.
+  const GROUPS = [
+    ["Progress", ["experience", "level", "quests", "faction_points"]],
+    ["Battles", ["kills", "wins", "captures", "medals", "streak"]],
+    ["Houses", ["house_total", "house_average"]],
+    ["Casino", ["slots_won", "slots_net_high", "slots_net_low", "slots_pulls", "roulette_won", "roulette_net_high", "roulette_net_low", "roulette_spins"]],
+  ];
+  const NOTES = {
+    experience: "Experience earned in every profession, added up.",
+    level: "Each character's highest profession level.",
+    faction_points: "Faction Points held now.",
+    house_total: "The quality of every piece of decor placed in a house or guild hall, added up. Each player's best house counts.",
+    house_average: "The average quality of the decor placed in a house or guild hall with at least 25 pieces. Each player's best house counts.",
+    slots_net_low: "The furthest anyone has been down, deepest first.",
+    roulette_net_low: "The furthest anyone has been down, deepest first.",
+  };
+  const EMPTY = {
+    house_total: "Nobody has decorated a house yet. Place decor in yours to take first place.",
+    house_average: "Nobody has 25 pieces of decor in a house yet.",
+  };
+  const BATTLE_NOTE = "Counts the battles a character has finished.";
 
   function renderBoards(data) {
     const box = $("boards");
-    boards = (data.boards || []).filter((b) => b.entries && b.entries.length);
+    const boards = (data.boards || []).filter((b) => b.entries && (b.entries.length || EMPTY[b.id]));
     if (!boards.length) return unavailable(box, "No rankings yet: they fill in as people play.");
-    if (!boards.some((b) => b.id === current)) current = boards[0].id;
-    const tabs = el("div", { class: "board-tabs", role: "tablist", "aria-label": "Leaderboards" }, ...boards.map((b) =>
-      el("button", { type: "button", role: "tab", id: `tab-${b.id}`, "aria-selected": String(b.id === current), "aria-controls": "board-table", text: b.title })));
-    tabs.addEventListener("click", (event) => {
-      const button = event.target.closest("button");
-      if (!button) return;
-      current = button.id.slice(4);
+    const known = new Set(GROUPS.flatMap(([, ids]) => ids));
+    const groups = [...GROUPS.map(([name, ids]) => [name, ids.map((id) => boards.find((b) => b.id === id)).filter(Boolean)]),
+      ["Other", boards.filter((b) => !known.has(b.id))]].filter(([, list]) => list.length);
+    const asked = location.hash.slice(1);
+    const board = boards.find((b) => b.id === asked) || groups[0][1][0];
+    const [group, shown] = groups.find(([, list]) => list.includes(board));
+    const pick = (id) => {
+      history.replaceState(null, "", `#${id}`);
       renderBoards(data);
-      $(`tab-${current}`).focus();
-    });
-    const board = boards.find((b) => b.id === current);
+    };
+    const tab = (id, text, selected, target) => {
+      const button = el("button", { type: "button", id, "aria-pressed": String(selected), text });
+      button.addEventListener("click", () => {
+        pick(target);
+        $(id)?.focus();
+      });
+      return button;
+    };
     const hasDetail = board.entries.some((e) => e.detail);
-    const table = el("div", { class: "table-wrap", id: "board-table", role: "tabpanel", "aria-labelledby": `tab-${current}` },
-      el("table", { class: "board" },
-        el("thead", {}, el("tr", {}, el("th", { class: "rank", text: "#" }), el("th", { text: "Character" }), el("th", { text: "Side" }),
-          hasDetail ? el("th", { text: "In" }) : null, el("th", { class: "value", text: titleCase(board.unit) }))),
-        el("tbody", {}, ...board.entries.map((e, i) => el("tr", {},
-          el("td", { class: "rank", text: String(i + 1) }),
-          el("td", {}, el("a", { href: `/character.html?name=${encodeURIComponent(e.name)}`, text: e.name })),
-          el("td", { class: `side ${sideClass(e.faction)}` }, el("span", { class: "dot" }), sideName(e.faction)),
-          hasDetail ? el("td", { text: e.detail || "" }) : null,
-          el("td", { class: "value", text: number(e.value) }))))));
-    show(box, tabs, table);
+    const note = NOTES[board.id] || (group === "Battles" ? BATTLE_NOTE : null);
+    show(box,
+      el("div", { class: "board-tabs groups", role: "group", "aria-label": "Kinds of leaderboard" },
+        groups.map(([name, list]) => tab(`group-${name.toLowerCase()}`, name, name === group, list[0].id))),
+      el("div", { class: "board-tabs", role: "group", "aria-label": `${group} leaderboards` },
+        shown.map((b) => tab(`tab-${b.id}`, b.title, b === board, b.id))),
+      el("h2", { text: board.title }),
+      note ? el("p", { class: "board-note", text: note }) : null,
+      board.entries.length ? el("div", { class: "table-wrap" },
+        el("table", { class: "board" },
+          el("thead", {}, el("tr", {}, el("th", { class: "rank", text: "#" }), el("th", { text: "Character" }), el("th", { text: "Side" }),
+            hasDetail ? el("th", { text: group === "Houses" ? "Planet" : "In" }) : null, el("th", { class: "value", text: titleCase(board.unit) }))),
+          el("tbody", {}, board.entries.map((e, i) => el("tr", {},
+            el("td", { class: "rank", text: String(i + 1) }),
+            el("td", {}, el("a", { href: `/character.html?name=${encodeURIComponent(e.name)}`, text: e.name })),
+            el("td", { class: `side ${sideClass(e.faction)}` }, el("span", { class: "dot" }), sideName(e.faction)),
+            hasDetail ? el("td", { text: e.detail || "" }) : null,
+            el("td", { class: "value", text: board.id === "house_average" ? Number(e.value).toFixed(1) : number(e.value) }))))))
+        : el("p", { text: EMPTY[board.id] }));
+  }
+
+  async function leaderboardsPage() {
+    let data = null;
+    const refresh = async () => {
+      try {
+        data = await load("/leaderboards");
+        renderBoards(data);
+      } catch {
+        if (!data) unavailable($("boards"));
+      }
+    };
+    window.addEventListener("hashchange", () => { if (data) renderBoards(data); });
+    await refresh();
+    // (Not while someone's on a button or a link in it: drawing it again would drop their place.)
+    setInterval(() => { if (!document.hidden && !$("boards").contains(document.activeElement)) refresh(); }, 60000);
   }
 
   function setupSearch() {
@@ -201,11 +254,6 @@
         unavailable($("status"));
         unavailable($("balance"));
       }
-      try {
-        renderBoards(await load("/leaderboards"));
-      } catch {
-        unavailable($("boards"));
-      }
     };
     await refresh();
     setInterval(() => { if (!document.hidden) refresh(); }, 60000);
@@ -236,7 +284,7 @@
           : el("p", { text: "None yet." })),
       el("section", {}, el("h2", { text: "Record" }),
         el("div", { class: "stats" },
-          profileStat(c.experience, "experience"), profileStat(c.faction_points, "Faction Points"), profileStat(c.quests, "quests completed"),
+          profileStat(c.experience, "experience, all professions"), profileStat(c.faction_points, "Faction Points"), profileStat(c.quests, "quests completed"),
           battles ? [profileStat(battles.played, "battles played"), profileStat(battles.wins, "won"), profileStat(battles.kills, "kills"),
             profileStat(battles.deaths, "deaths"), kd ? profileStat(kd, "kills per death") : null, profileStat(battles.captures, "posts captured"),
             profileStat(battles.medals, "medals"), profileStat(battles.best_streak, "best kill streak")] : null)));
@@ -263,5 +311,6 @@
 
   const page = document.body.dataset.page;
   if (page === "galaxy") galaxyPage();
+  else if (page === "leaderboards") leaderboardsPage();
   else if (page === "character") characterPage();
 })();

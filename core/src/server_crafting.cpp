@@ -1149,6 +1149,7 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
         std::array<int, item_grade_count> made{};
         std::array<int, max_sockets + 1> socketed{};
         int extras = 0;
+        int quality_low = 0, quality_high = 0;  // (decor's, docs/HOUSING.md, Quality)
         const bool steady = plan->graded && wears_garb(client, "steady_hands");
         for (int i = 0; i < batch; ++i) {
             ItemGrade grade = plan->graded ? CraftingBook::roll_craft_grade(preview, random_unit()) : ItemGrade::standard;
@@ -1168,8 +1169,14 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
                 if (plan->stacked) {
                     grant_stacked_item(client, *out_def, plan->unit_count, grade);
                 } else {
-                    client.items.push_back(store_->grant_item({0, client.character, output_id, grade, "",
-                                                               craft_json(*plan, mods, grade, sockets), 1, mark}));
+                    std::string json = craft_json(*plan, mods, grade, sockets);
+                    if (sch->quality) {
+                        const int q = decor_quality(grade, preview.material_score, random_unit());
+                        json = with_item_json_field(json, "quality", std::to_string(q));
+                        quality_low = quality_low == 0 ? q : std::min(quality_low, q);
+                        quality_high = std::max(quality_high, q);
+                    }
+                    client.items.push_back(store_->grant_item({0, client.character, output_id, grade, "", json, 1, mark}));
                 }
             }
         }
@@ -1230,6 +1237,11 @@ void GameServer::handle_craft_request(Client& client, const net::CraftRequest& r
                             (batch + extras > 1 ? std::format("{} with {}", socketed[size_t(n)], what) : what);
         }
         if (!sockets_said.empty()) grades += (grades.empty() ? "" : "; ") + sockets_said;
+        if (quality_high > 0) {
+            grades += (grades.empty() ? "" : "; ") +
+                      (quality_low == quality_high ? std::format("quality {}", quality_low)
+                                                   : std::format("quality {} to {}", quality_low, quality_high));
+        }
         show_action(client, "craft", 0, client.state.position);
         notify(client.entity, std::format("Crafted {}x {}{}", batch + extras,
                                           out_def ? item_display_name(*out_def, mark) : sch->name,
@@ -1373,6 +1385,10 @@ std::optional<GameServer::CraftPlan> GameServer::plan_craft(const Client& client
     // items, each with its crafter: only ammunition stacks (grant_stacked_item),
     // and until 2026-12-22 such a craft gave one.
     plan.stacked = ammo;
+    if (ammo) {
+        // (Better materials, more rounds: every round of a kind is the same.)
+        plan.unit_count = ammo_yield(plan.unit_count, book.preview_craft(*sch, resources, 0, lv, 0).material_score);
+    }
     const int units = ammo ? 1 : plan.unit_count;
     if (!ammo) plan.unit_count = 1;
     const int pressed = (ammo ? 1 : press) * (lining ? 2 : 1);  // grenades: whole ones
@@ -1435,12 +1451,19 @@ void GameServer::craft_component(Client& client, const SchematicDef& schematic, 
         }
     }
     for (const auto& [rid, amt] : needed) add_material(client.materials, rid, -amt);
-    // Its quality: its materials', as the schematic weighs their stats.
+    // Its quality: its materials', as the schematic weighs their stats, its
+    // crafter's skill and a little luck, rolled each craft (component_quality).
     const CraftPreview preview = book.preview_craft(schematic, req.resource_ids, 0, plan.level, 0);
-    const int quality = int(std::lround(preview.material_score * 1000.0));
-    const std::string batch_id = component_batch_id(schematic.component, quality);
-    const int64_t count = int64_t(std::max(1, schematic.output_count)) * batch;
-    add_material(client.materials, batch_id, count);
+    const int64_t each = int64_t(std::max(1, schematic.output_count));
+    std::map<int, int64_t> made;  // by batch quality
+    for (int i = 0; i < batch; ++i) {
+        const std::string batch_id = component_batch_id(
+            schematic.component,
+            component_quality(preview.material_score, plan.level, plan.grade_bonus, random_unit()));
+        add_material(client.materials, batch_id, each);
+        made[component_batch_quality(batch_id)] += each;
+    }
+    const int64_t count = each * batch;
     save_materials(client);
     ++client.crafting_rev;
     client.crafting_sync_tick = 0;
@@ -1448,8 +1471,13 @@ void GameServer::craft_component(Client& client, const SchematicDef& schematic, 
     quest_event(client, "craft", schematic.profession + "," + schematic.component + ",component");
     show_action(client, "craft", 0, client.state.position);
     const ComponentDef* c = book.find_component(schematic.component);
-    notify(client.entity, std::format("Crafted {}x {} (quality {})", count, c ? c->name : schematic.name,
-                                      component_batch_quality(batch_id)));
+    std::string qualities;
+    for (auto it = made.rbegin(); it != made.rend(); ++it) {
+        qualities += (qualities.empty() ? "" : ", ") +
+                     (made.size() == 1 ? std::format("quality {}", it->first)
+                                       : std::format("{} of quality {}", it->second, it->first));
+    }
+    notify(client.entity, std::format("Crafted {}x {} ({})", count, c ? c->name : schematic.name, qualities));
 }
 
 void GameServer::fit_augment(Client& client, uint64_t item_id, uint64_t augment_id, int socket) {
