@@ -2715,9 +2715,9 @@ func _update_objective_markers(client: Object) -> void:
 
 # Our quests' objects (a use step's, not used yet): each stands in the world
 # (its template's model if the planet's city export has one, else a marker)
-# with a quest chevron over it. One without a height is put on the floor
-# there, from the player's height down, once they're near; one with a height
-# on the floor at or below it.
+# with a quest chevron over it. One without a height is put on the ground or
+# a floor a little over it, as the hub stands its people; one with a height
+# on the floor at or below it (core::quest_object_floor).
 func _update_quest_objects(client: Object, own: Vector3, chevron: Texture2D, seen: Dictionary) -> void:
 	var wanted := {}
 	for o: Dictionary in _usable_objects(client):
@@ -2726,19 +2726,13 @@ func _update_quest_objects(client: Object, own: Vector3, chevron: Texture2D, see
 		if Vector2(at.x - own.x, at.z - own.z).length() > MARKER_RANGE:
 			continue
 		if not _quest_object_floors.has(key):
-			if bool(o.get("has_height", false)):
-				# The floor at or below its height (a cave's floor slopes;
-				# a bunker room's height is its doors').
-				var top := at + Vector3.UP * 1.5
-				var t := float(client.raycast(top, at + Vector3.DOWN * 30.0))
-				_quest_object_floors[key] = top.lerp(at + Vector3.DOWN * 30.0, t) if t >= 0.0 else at
-			else:
-				var from := Vector3(at.x, own.y + 3.0, at.z)
-				var to := Vector3(at.x, own.y - 40.0, at.z)
-				var t := float(client.raycast(from, to))
-				if t < 0.0:
-					continue  # (not loaded there yet)
-				_quest_object_floors[key] = from.lerp(to, t)
+			# Its floor (core::quest_object_floor), wherever we are: cast
+			# from over the player, from a dune top the Shock Rods' drum
+			# stood on the Sarlacc pit's unseen rim, 21 m up (admin report 390).
+			var floor_at: Vector3 = client.quest_object_floor(at, bool(o.get("has_height", false)))
+			if is_nan(floor_at.y):
+				continue  # (no world yet)
+			_quest_object_floors[key] = floor_at
 			var placed := against_wall(client, _quest_object_floors[key])
 			_quest_object_floors[key] = placed[0]
 			_quest_object_yaws[key] = placed[1]

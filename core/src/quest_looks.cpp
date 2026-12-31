@@ -12,6 +12,7 @@
 #include "swbfo/core/hub.h"
 #include "swbfo/core/json.h"
 #include "swbfo/core/quest.h"
+#include "swbfo/core/world.h"
 
 namespace swbfo::core {
 
@@ -217,6 +218,34 @@ double quest_object_fit_scale(const ModelBounds& bounds, double reach) {
     double scale = std::min(1.0, quest_object_most / largest);
     if (const double side = nearest_side(bounds); side > 0) scale = std::min(scale, inside_reach(reach) / side);
     return scale;
+}
+
+Vec3 quest_object_floor(const World& world, Vec3 at, bool has_height) {
+    if (has_height) {
+        // The floor at or below its height (a cave's floor slopes; a bunker
+        // room's height is its doors').
+        const Vec3 top{at.x, at.y + 1.5, at.z}, bottom{at.x, at.y - 30.0, at.z};
+        if (const auto t = world.raycast(top, bottom)) return top + (bottom - top) * *t;
+        return at;
+    }
+    const double terrain = world.terrain().height_at(at.x, at.z);
+    const double reach = terrain >= 0 && terrain < 6.0 ? 7.8 : terrain + 1.8;
+    // The first surface down from there (a step over it, as the hub's
+    // ground_at) with room over it: not a ledge inside a model (Mos Eisley's
+    // mockup moisture harvesters have one 3 m up, half a meter under their
+    // tops), but the top of a low one (a harvester's base) is fine.
+    const Vec3 bottom{at.x, terrain - 0.5, at.z};
+    Vec3 from{at.x, reach + 0.5, at.z};
+    for (int tries = 0; tries < 8 && from.y > bottom.y; ++tries) {
+        const auto t = world.raycast(from, bottom);
+        if (!t) break;
+        const double y = from.y + (bottom.y - from.y) * *t;
+        if (!world.raycast({at.x, y + 0.2, at.z}, {at.x, y + quest_object_headroom, at.z})) {
+            return {at.x, y, at.z};
+        }
+        from.y = y - 0.05;
+    }
+    return {at.x, terrain, at.z};
 }
 
 std::vector<QuestObjectSpot> quest_object_spots(const HubConfig& hub, std::string_view planet,

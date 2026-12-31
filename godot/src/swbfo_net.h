@@ -511,6 +511,10 @@ public:
     // Where along from..to (0..1) the segment first hits the world (terrain,
     // buildings, a map's props), as a shot would; -1 if nothing.
     double raycast(const godot::Vector3& from, const godot::Vector3& to) const;
+    // Where a quest object at `at` stands (core::quest_object_floor: on the
+    // floor at or below its height, else the ground there, whoever looks);
+    // y NaN if there's no world yet.
+    godot::Vector3 quest_object_floor(const godot::Vector3& at, bool has_height) const;
     // The same: {"t": 0..1, "part": the destructible it struck (a capital
     // ship's system, its hull's section, a barricade), -1 for none}; empty
     // if nothing (admin report 356: whether the reticle's ray meets a part's

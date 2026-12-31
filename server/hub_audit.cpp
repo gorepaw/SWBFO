@@ -40,6 +40,10 @@
 // it leads there, nor any spot within 250 m that was walked to; lifts
 // within 300 m are ridden). In a placed building's rooms that's worth a
 // look, not proof: a room behind its doors reads as shut in.
+// Each use step's object is also stood where the client draws it (core::
+// quest_object_floor) and reported FLOATING, OFF ITS HEIGHT or UNDER A
+// FLOOR when it isn't on its floor or can't be used there (admin report 390,
+// see audit_quest_floors); --quest-floors does only that, quickly.
 //
 // --path <x> <y> <z> <x> <y> <z> prints, instead, the grid's route between
 // two Galaxies points (feet at about y there; 0: on the ground): its corners and how close
@@ -160,7 +164,7 @@ namespace core = swbfo::core;
 
 int usage() {
     std::cerr << "usage: swbfo_hub_audit [--galaxy <galaxy.ini>] [--planet <name>] [--town <name>] [--reach <m>]\n"
-                 "                       [--clearance <m>] [--map <x> <z> <r>] [--quests] [--kills]\n"
+                 "                       [--clearance <m>] [--map <x> <z> <r>] [--quests] [--quest-floors] [--kills]\n"
                  "                       [--path <x> <y> <z> <x> <y> <z>] [--layers <x0> <z0> <x1> <z1> <y>] [--races]\n"
                  "                       [--fit-race <quest id>] [--tops <x0> <z0> <x1> <z1>]\n"
                  "                       [--battle-posts] [--pads] [--pad-map] [--shuttleports] [--caves] [--objects] [--terminals]\n"
@@ -1669,6 +1673,65 @@ int audit_indoor_camps(const core::World& world, const core::HubConfig& hub) {
     return faults;
 }
 
+
+// A use step's object as the client stands it (core::quest_object_floor;
+// admin report 390: the Shock Rods' Sarlacc drum stood 21 m up on the pit's
+// unseen rim floor), each on the planet (see the comment at the top):
+//   FLOATING: given a height with nothing under it in 30 m;
+//   OFF ITS HEIGHT: drawn on a floor more than 2.8 m under its Height, so
+//     whoever stands by it there can't use it (hub_ui's at_quest_object:
+//     within 2.8 m of that height);
+//   UNDER A FLOOR: a surface within quest_object_headroom over where it's drawn.
+// (Under the terrain is no fault: a bunker's or a cave's rooms lie under it.)
+// And noted, not counted: a floor over one without a height, more than 1 m
+// up, which a cast down from a player's height (the client's before report
+// 390) could have stood it on. Returns how many are off their floor.
+int audit_quest_floors(const core::World& world, const core::HubConfig& hub, const std::string& slug) {
+    int faults = 0, over_it = 0, checked = 0;
+    for (const core::QuestDef& def : hub.quests.quests()) {
+        for (size_t s = 0; s < def.steps.size(); ++s) {
+            const core::QuestStep& step = def.steps[s];
+            if (step.kind != core::QuestStepKind::use) continue;
+            if (!step.planet.empty() && step.planet != slug) continue;
+            if (step.planet.empty() && !def.planet.empty() && def.planet != slug) continue;
+            if (!core::QuestBook::instance_of(def, int(s)).empty()) continue;  // (aboard an instance: its own world)
+            for (size_t i = 0; i < step.spots.size(); ++i) {
+                ++checked;
+                const std::string what =
+                    std::format("{} step {} ({})", def.id, s + 1, core::QuestBook::object_name(step, int(i)));
+                const bool has_height = step.spot_heights;
+                const core::Vec3 at = has_height ? step.spots[i] : core::Vec3{step.spots[i].x, 0, step.spots[i].z};
+                const core::Vec3 put = core::quest_object_floor(world, at, has_height);
+                const auto say = [&](const std::string& why) {
+                    ++faults;
+                    std::cout << std::format("  {} {} at {:.0f} {:.0f}{}: drawn at {:.1f} (terrain {:.1f})\n", why, what,
+                                             -at.x, at.z, has_height ? std::format(" (height {:.1f})", at.y) : "",
+                                             put.y, world.terrain().height_at(put.x, put.z));
+                };
+                if (has_height && !world.raycast({at.x, at.y + 1.5, at.z}, {at.x, at.y - 30.0, at.z})) {
+                    say("FLOATING (nothing under it in 30 m)");
+                } else if (has_height && put.y < at.y - 2.8) {
+                    say(std::format("OFF ITS HEIGHT (drawn {:.1f} m under it)", at.y - put.y));
+                } else if (const auto t = world.raycast({put.x, put.y + 0.2, put.z},
+                                                        {put.x, put.y + core::quest_object_headroom, put.z})) {
+                    say(std::format("UNDER A FLOOR ({:.1f} m over it)", 0.2 + (core::quest_object_headroom - 0.2) * *t));
+                } else if (!has_height) {
+                    const core::World::Ground high = world.ground_at(put.x, put.z, put.y + 40.0, 0.0);
+                    if (high.on_floor && high.height > put.y + 1.0) {
+                        ++over_it;
+                        std::cout << std::format("  (over it) {} at {:.0f} {:.0f}: a floor {:.1f} m over it\n", what,
+                                                 -at.x, at.z, high.height - put.y);
+                    }
+                }
+            }
+        }
+    }
+    std::cout << std::format("  {} quest objects stood as the client does: {} off their floor, {} with a floor over "
+                             "them (noted)\n",
+                             checked, faults, over_it);
+    return faults;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1678,6 +1741,7 @@ int main(int argc, char** argv) {
     double clearance = 0;  // m kept from walls beyond a body's radius (NavGrid::Settings)
     bool map = false;
     bool quests = false;
+    bool quest_floors = false;
     bool races_only = false;
     std::string fit_race;
     bool kills = false;
@@ -1730,6 +1794,8 @@ int main(int argc, char** argv) {
             for (double& d : tops_box) d = std::atof(argv[++i]);
         } else if (arg == "--quests") {
             quests = true;
+        } else if (arg == "--quest-floors") {
+            quest_floors = true;
         } else if (arg == "--fit-race" && i + 1 < argc) {
             fit_race = argv[++i];
         } else if (arg == "--races") {
@@ -1794,6 +1860,11 @@ int main(int argc, char** argv) {
             const auto world = core::load_world(planet.bake);
             std::cout << std::format("{} ({}): {} people, {} terminals, {} towns\n", planet.name, hub.name,
                                      hub.people.size(), hub.mission_terminals.size(), hub.towns.size());
+            if (quest_floors) {
+                unreachable += audit_quest_floors(
+                    *world, hub, core::normalize_planet(hub.planet.empty() ? planet.name : hub.planet));
+                continue;
+            }
             if (clone_bays) {
                 unreachable += audit_clone_bays(planet, hub, *world, only_town, clearance);
                 continue;
@@ -2843,6 +2914,7 @@ int main(int argc, char** argv) {
                     std::cout << u.line << '\n';
                 }
                 std::cout << std::format("  {} spots checked\n", checked);
+                if (!races_only) unreachable += audit_quest_floors(*world, hub, slug);
                 continue;
             }
             // use_range: for a terminal, how far off it can be used (the

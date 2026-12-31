@@ -24,6 +24,7 @@
 #include "swbfo/core/net/link.h"
 #include "swbfo/core/profession.h"
 #include "swbfo/core/quest.h"
+#include "swbfo/core/quest_looks.h"
 #include "swbfo/core/server.h"
 #include "swbfo/core/specialist.h"
 #include "swbfo/core/sqlite_store.h"
@@ -739,8 +740,14 @@ void test_tatooine_quests() {
     // Shock Rods: three objects in any order; the Sarlacc eats five livers.
     const QuestDef* rods = hub.quests.find("legacy_2_shock_rods");
     CHECK(rods != nullptr && rods->steps[0].spots.size() == 3 && rods->steps[0].count == 3 &&
-          QuestBook::object_name(rods->steps[0], 2) == "Sarlacc Pit" &&
+          QuestBook::object_name(rods->steps[0], 2) == "Sarlacc Bait Drum" &&
           QuestBook::object_needs(rods->steps[0], 2).second == 5 && rods->steps[0].drop_from == "jundland_eopie");
+    // Its drum stands well off the Pit of Carkoon (-6174 -3361), not on the
+    // Sarlacc the Zicx Bug Bomb takes its bile from (admin report 391).
+    if (rods != nullptr && rods->steps[0].spots.size() == 3) {
+        const Vec3 drum = rods->steps[0].spots[2];
+        CHECK(std::hypot(drum.x - 6174, drum.z + 3361) > 60);
+    }
     // Another ten minutes, another set (most likely: 22 lairs and camps).
     const auto later = book.missions(1234 + 600, {});
     CHECK(later.size() == 6);
@@ -1342,6 +1349,41 @@ void test_server_chain() {
     CHECK(client.take_comms().empty());
     client.disconnect();
     run(0.1);
+}
+
+// Where a quest object stands (quest_object_floor, what the client draws it
+// on): admin report 390, the owner: "thing is up in the sky". The Shock
+// Rods' Sarlacc drum stood on the pit's unseen rim floor, 21 m over the sand,
+// the client having cast down from over the player as they came over a dune.
+// Without a height: on the terrain, or a floor a little over it, never one
+// higher up; with one, on the floor at or below it.
+void test_quest_object_floor() {
+    Heightfield sand{201, 2.0, -200, -200, std::vector<float>(201 * 201, 20.0f)};
+    World world{sand};
+    BuildingCollision built;
+    const auto square = [&](double x0, double x1, double z0, double z1, double y) {
+        built.floors.push_back({{x0, y, z0}, {x0, y, z1}, {x1, y, z1}});
+        built.floors.push_back({{x0, y, z0}, {x1, y, z1}, {x1, y, z0}});
+    };
+    square(-20, 20, -20, 20, 41);   // the pit's rim floor, nothing drawn on it, 21 m up
+    square(40, 60, -10, 10, 21);    // a porch 1 m over the sand
+    square(80, 100, -10, 10, 28);   // a house's upper storey, 8 m up
+    square(80, 100, -10, 10, 20.5); // and its ground floor
+    square(120, 130, -5, 5, 21.5);  // a ledge inside a model (a moisture harvester's),
+    square(120, 130, -5, 5, 22.4);  // its top 0.9 m over it
+    world.add_building(built, {});
+    const Vec3 drum = quest_object_floor(world, {10, 0, 5}, false);
+    CHECK(std::abs(drum.y - 20) < 0.01 && drum.x == 10 && drum.z == 5);  // on the sand, under the rim
+    CHECK(std::abs(quest_object_floor(world, {50, 0, 0}, false).y - 21) < 0.01);   // on the porch
+    CHECK(std::abs(quest_object_floor(world, {90, 0, 0}, false).y - 20.5) < 0.01); // the ground floor, not the roof
+    CHECK(std::abs(quest_object_floor(world, {125, 0, 0}, false).y - 20) < 0.01);  // not inside the harvester
+    // (The terrain's met to within a centimeter: World::cast bisects it.)
+    // With a height: the floor at or below it (from 1.5 m over it).
+    CHECK(std::abs(quest_object_floor(world, {90, 28.5, 0}, true).y - 28) < 0.01);
+    CHECK(std::abs(quest_object_floor(world, {90, 26, 0}, true).y - 20.5) < 0.01);
+    CHECK(std::abs(quest_object_floor(world, {150, 22, 0}, true).y - 20) < 0.01);  // the terrain
+    // Under the world (nothing in 30 m under it): as given.
+    CHECK(std::abs(quest_object_floor(world, {150, 80, 0}, true).y - 80) < 0.01);
 }
 
 // A use step through a server: its objects in the log, used in reach.
@@ -5889,6 +5931,7 @@ int main() {
     test_legacy_book();
     test_server_chain();
     test_use_steps();
+    test_quest_object_floor();
     test_server_use();
     test_reward_choice();
     test_server_choice();

@@ -21,6 +21,7 @@
 #include "swbfo/core/melee_combo.h"
 #include "swbfo/core/npc_special.h"
 #include "swbfo/core/profession.h"
+#include "swbfo/core/quest_looks.h"
 #include "swbfo/core/roulette.h"
 #include "swbfo/core/sabacc.h"
 #include "swbfo/core/slots.h"
@@ -4346,6 +4347,14 @@ double SwbfoClient::raycast(const godot::Vector3& from, const godot::Vector3& to
     return t ? *t : -1;
 }
 
+godot::Vector3 SwbfoClient::quest_object_floor(const godot::Vector3& at, bool has_height) const {
+    if (!world()) {
+        return {at.x, std::numeric_limits<float>::quiet_NaN(), at.z};
+    }
+    const core::Vec3 p = core::quest_object_floor(*world(), {at.x, at.y, at.z}, has_height);
+    return {float(p.x), float(p.y), float(p.z)};
+}
+
 godot::Dictionary SwbfoClient::raycast_part(const godot::Vector3& from, const godot::Vector3& to) const {
     godot::Dictionary out;
     if (!world()) {
@@ -4585,6 +4594,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_view_floor", "x", "z", "below"), &SwbfoClient::get_view_floor);
     ClassDB::bind_method(D_METHOD("raycast", "from", "to"), &SwbfoClient::raycast);
     ClassDB::bind_method(D_METHOD("raycast_part", "from", "to"), &SwbfoClient::raycast_part);
+    ClassDB::bind_method(D_METHOD("quest_object_floor", "at", "has_height"), &SwbfoClient::quest_object_floor);
     ClassDB::bind_method(D_METHOD("lift_at", "feet"), &SwbfoClient::lift_at);
 }
 

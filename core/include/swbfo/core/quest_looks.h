@@ -12,6 +12,7 @@
 namespace swbfo::core {
 
 struct HubConfig;
+class World;
 
 // Quest objects' looks (admin reports 345-347, the owner, 2026-12-28: Pod
 // Retrieval's droid motivator was drawn as a 29 m Lucky Despot engine, the
@@ -67,6 +68,20 @@ std::string quest_object_size_fault(const ModelBounds& bounds, double reach);
 // The scale that draws it at a sane size: 1 if it is one (hub_ui.gd's
 // quest_object_scale does the same, the client's guard).
 double quest_object_fit_scale(const ModelBounds& bounds, double reach);
+
+// Where a quest object stands (hub_ui.gd _update_quest_objects asks the
+// client for it; hub_audit --quests checks it), game space. One with a height
+// (a room's, a cave's): the first surface down from 1.5 m over it, at most
+// 30 m under it, else that height. One without: the first surface down from
+// a little over the terrain (Hub's floor_reach, which the hub stands its
+// people by: at least 7.8 m on Mos Eisley's low ground, for its raised
+// floors) with quest_object_headroom clear over it, else the terrain.
+// Never anything higher, whoever looks: the client cast down from 3 m over
+// the player when it first came within 160 m, so from a dune top the Shock
+// Rods' Sarlacc drum stood on the pit's unseen rim floor
+// (poi_tato_sarlacc_collision), 21 m over the sand (admin report 390).
+inline constexpr double quest_object_headroom = 1.0;  // m
+Vec3 quest_object_floor(const World& world, Vec3 at, bool has_height);
 
 // Every quest object a hub draws: its planet's use steps' objects (instance
 // "") or an instance's (the steps aboard it), and its panels.
