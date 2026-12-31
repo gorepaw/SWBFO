@@ -429,8 +429,8 @@ void test_families() {
             CHECK(made(def.id));
         }
         if (def.kind == ItemKind::clothing && def.faction == "neutral" && def.id != "cloth_backpack_lok_revenant" &&
-            def.id != "dwb_augmented_rebreather") {
-            CHECK(made(def.id));  // (but a collection's reward, and the bunker's Rebreather quest's)
+            def.id != "dwb_augmented_rebreather" && !def.id.starts_with("q_")) {
+            CHECK(made(def.id));  // (but a collection's reward, and quests' own: Rebreather, Legacy)
         }
         if (def.kind == ItemKind::vehicle || (def.kind == ItemKind::deflector_shield && def.faction == "neutral")) {
             CHECK(made(def.id));
