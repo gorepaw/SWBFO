@@ -952,11 +952,15 @@ def run(steps, log_dir):
 # under its middle, walled in the space under its belly, so no one could
 # walk in there (the owner's decision, 2026-12-30: rest-pose solids; a
 # walker on the move leaves them, as the moving-vehicle shove covers).
+# swgtool export-people 8: Barada (Wayfar), Klaatu (the Corellian corvette),
+# Lord Hethrir (Theed) and Mara Jade (Endor), whose Galaxies templates are
+# bodies of their own that Galaxies' server dressed, wear SWGEmu's outfits for
+# them (named_npc_outfit); they stood naked (admin report 385).
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 8, "bf2tool export-map": 7, "bf2tool export-vehicle": 17, "bf2tool export-effects": 9,
                    "bf2tool export-loadout": 8, "bf2tool export-character": 8, "bf2tool export-hud": 4,
                    "bf2tool export-loadscreens": 2, "bf2tool export-shell": 1, "bf2tool export-audio": 8, "swgtool": 1,
                    "swgtool export-city": 27, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
-                   "swgtool export-vehicles": 2, "swgtool export-structures": 7, "swgtool export-decor": 1, "swgtool export-people": 7,
+                   "swgtool export-vehicles": 2, "swgtool export-structures": 7, "swgtool export-decor": 1, "swgtool export-people": 8,
                    "swgtool export-effects": 2, "swgtool export-flora": 5, "swgtool export-ships": 4,
                    # (At the tools' own versions, which they had before: a
                    # bump to one command's re-runs only its steps.)

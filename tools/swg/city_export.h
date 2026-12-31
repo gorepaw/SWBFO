@@ -165,7 +165,8 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
 // What a named theme-park person wears whose Galaxies template wears nothing
 // (object/creature/npc/base/shared_base_npc_theme_park.iff's children with no
 // client data file: Galaxies' server dressed them, and the template alone is
-// a bare body), as the meshes SWGEmu's outfit group for them names: `look` a
+// a bare body, or one of their own such as barada.sat), as the meshes
+// SWGEmu's outfit group for them names: `look` a
 // mobile template ("object/mobile/shared_huff_darklighter.iff"); {} for any
 // other. export_person wears them when the template's client data has none.
 std::vector<std::string> named_npc_outfit(std::string_view look);

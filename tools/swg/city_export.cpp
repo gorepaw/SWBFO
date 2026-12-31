@@ -43,7 +43,18 @@ std::vector<std::string> named_npc_outfit(std::string_view look) {
     // hair object's (hair_human_male_s23 is hum_m_hair_s23). Galaxies' Porcellus
     // has a dressed template of his own (shared_dressed_porcellus.iff), so he
     // isn't here (admin report 371: the bare shared_porcellus.iff stood naked).
+    // Barada, Klaatu, Lord Hethrir and Mara Jade have bodies of their own
+    // (barada.sat: his head, arms and body, bare skin) that Galaxies' server
+    // dressed too (admin report 385: Barada stood naked in his garage).
     static const std::vector<std::pair<std::string_view, std::vector<std::string>>> outfits = {
+        {"barada",
+         {"appearance/mesh/shirt_s16_m.lmg", "appearance/mesh/pants_s08_m.lmg", "appearance/mesh/boots_s03_m.lmg",
+          "appearance/mesh/belt_s01_m.lmg", "appearance/mesh/bandolier_s02_m.lmg"}},
+        {"klaatu",
+         {"appearance/mesh/vest_s05_m.lmg", "appearance/mesh/shirt_s09_m.lmg", "appearance/mesh/pants_s01_m.lmg",
+          "appearance/mesh/shoes_s02_m.lmg"}},
+        {"lord_hethrir", {"appearance/mesh/robe_s01_m.lmg", "appearance/mesh/shoes_s03_m.lmg"}},
+        {"mara_jade", {"appearance/mesh/bodysuit_s15_f.lmg"}},
         {"huff_darklighter",
          {"appearance/mesh/shirt_s08_m.lmg", "appearance/mesh/pants_s12_m.lmg", "appearance/mesh/hum_m_hair_s23.lmg",
           "appearance/mesh/boots_s05_m.lmg", "appearance/mesh/belt_s04_m.lmg"}},

@@ -1507,8 +1507,20 @@ void test_named_npc_outfit() {
     const std::vector<std::string> reelo = named_npc_outfit("object/mobile/shared_reelo_baruk.iff");
     CHECK(std::find(reelo.begin(), reelo.end(), "appearance/mesh/jacket_s12_m.lmg") != reelo.end());
     CHECK(!named_npc_outfit("object/mobile/shared_loam_redge.iff").empty());
+    // Those with bodies of their own (admin report 385: Barada stood naked):
+    // Barada his shirt, pants, boots, belt and bandolier; Mara Jade, a woman,
+    // her bodysuit.
+    const std::vector<std::string> barada = named_npc_outfit("object/mobile/shared_barada.iff");
+    CHECK(barada.size() == 5);
+    CHECK(std::find(barada.begin(), barada.end(), "appearance/mesh/bandolier_s02_m.lmg") != barada.end());
+    CHECK(named_npc_outfit("object/mobile/shared_mara_jade.iff") ==
+          std::vector<std::string>{"appearance/mesh/bodysuit_s15_f.lmg"});
+    CHECK(named_npc_outfit("object/mobile/shared_klaatu.iff").size() == 4);
+    CHECK(named_npc_outfit("object/mobile/shared_lord_hethrir.iff").size() == 2);
     for (const char* look : {"object/mobile/shared_reelo_baruk.iff", "object/mobile/shared_loam_redge.iff",
-                             "object/mobile/shared_kaja_orzee.iff", "object/mobile/shared_huff_darklighter.iff"}) {
+                             "object/mobile/shared_kaja_orzee.iff", "object/mobile/shared_huff_darklighter.iff",
+                             "object/mobile/shared_barada.iff", "object/mobile/shared_klaatu.iff",
+                             "object/mobile/shared_lord_hethrir.iff", "object/mobile/shared_mara_jade.iff"}) {
         for (const std::string& mesh : named_npc_outfit(look)) {
             CHECK(mesh.starts_with("appearance/mesh/") && mesh.ends_with(".lmg"));
         }
