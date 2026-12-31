@@ -856,7 +856,8 @@ int audit_swim(const core::World& world, const core::HubConfig& hub, const std::
 //     out of the ground over it, and the ground's flora and the sky show
 //     inside (bug reports 393-395: the Skaak Tipper hideout on Naboo's beach,
 //     its domes 9 m out of the sand). Ground over it, though taken away (a
-//     ramp's or a stair's way in), isn't;
+//     ramp's or a stair's way in), isn't, and a room is out with two or more
+//     of its spots 0.5 m or more out;
 //   WATER IN ROOM: a room's floor under the surface of water standing there
 //     (core::Heightfield::water_at: over terrain lower than it, not taken
 //     away nor a lid, which a room hides, and its water with it) and its
@@ -1770,10 +1771,19 @@ int audit_caves(const core::World& world, const core::HubConfig& hub, const std:
                 if (x < min_x || z < min_z || x > max_x || z > max_z) return none;
                 return buckets[size_t((z - min_z) / bucket) * size_t(columns) + size_t((x - min_x) / bucket)];
             };
-            int out_spots = 0, wet_spots = 0, spots_seen = 0;
-            std::set<size_t> out_rooms, wet_rooms;
-            std::string out_example, wet_example;
-            double out_most = -1e9;
+            int wet_spots = 0, spots_seen = 0;
+            std::set<size_t> wet_rooms;
+            std::string wet_example;
+            // By room: its spots out, the most and where (a room counts with
+            // two or more spots 0.5 m or more out: one alone is a wall's edge
+            // on a slope, or a house's sunken room under its own floor's lip,
+            // and less is within the ground's samples).
+            struct Out {
+                int spots = 0;
+                double most = -1e9;
+                std::string example;
+            };
+            std::map<size_t, Out> outs;
             for (size_t c = 1; c < rooms.size(); ++c) {
                 const Room& r = rooms[c];
                 if (r.area <= 0) continue;
@@ -1802,13 +1812,12 @@ int audit_caves(const core::World& world, const core::HubConfig& hub, const std:
                         if (d.cell == c || spot.x < d.lo_x || spot.x > d.hi_x || spot.z < d.lo_z || spot.z > d.hi_z) continue;
                         if (const auto h = height_in(d.a, d.b, d.c, spot.x, spot.z); h && *h > top - 0.05) covered = true;
                     }
-                    if (!covered) {
-                        ++out_spots;
-                        out_rooms.insert(c);
-                        const double by = top - terrain;
-                        if (by > out_most) {
-                            out_most = by;
-                            out_example = std::format("{} at {:.0f} {:.0f}: its {} at {:.1f}, the ground at {:.1f}{}", room_name,
+                    if (const double by = top - terrain; !covered && by >= 0.5) {
+                        Out& out = outs[c];
+                        ++out.spots;
+                        if (by > out.most) {
+                            out.most = by;
+                            out.example = std::format("{} at {:.0f} {:.0f}: its {} at {:.1f}, the ground at {:.1f}{}", room_name,
                                                       -spot.x, spot.z, ceiling ? "roof" : "head room (no roof)", top, terrain,
                                                       cut ? " (taken away)" : "");
                         }
@@ -1826,9 +1835,19 @@ int audit_caves(const core::World& world, const core::HubConfig& hub, const std:
                     }
                 }
             }
-            if (out_spots > 0) {
+            int out_spots = 0;
+            size_t out_rooms = 0;
+            double out_most = -1e9;
+            std::string out_example;
+            for (const auto& [room, out] : outs) {
+                if (out.spots < 2) continue;
+                out_spots += out.spots;
+                ++out_rooms;
+                if (out.most > out_most) out_most = out.most, out_example = out.example;
+            }
+            if (out_rooms > 0) {
                 fault(roofs_out, std::format("ROOF OUT OF THE GROUND: {} of {} spots in {} rooms, up to {:.1f} m over it, e.g. {}",
-                                             out_spots, spots_seen, out_rooms.size(), out_most, out_example));
+                                             out_spots, spots_seen, out_rooms, out_most, out_example));
             }
             if (wet_spots > 0) {
                 fault(wet, std::format("WATER IN ROOM: {} of {} spots in {} rooms, e.g. {}", wet_spots, spots_seen,
