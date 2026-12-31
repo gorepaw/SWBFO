@@ -117,6 +117,29 @@ void test_tatooine_loot_tables() {
     CHECK(gear_drops > 0);
 }
 
+// A miniboss (make_minibosses, admin report 387) rolls its table's gear for
+// sure: a table that drops gear one time in ten (or never) drops it every time.
+void test_sure_gear_roll() {
+    const std::filesystem::path ini = std::filesystem::temp_directory_path() / "swbfo_loot_sure_test.ini";
+    {
+        std::ofstream out(ini);
+        out << "[loot_table]\nId = seldom\nJunkMin = 0\nGearChance = 0.1\nGear = wp_rifle_e11\n"
+            << "[loot_table]\nId = never\nJunkMin = 0\nGearChance = 0\nGear = wp_rifle_e11\n";
+    }
+    LootTableSet tables;
+    tables.load(ini);
+    std::filesystem::remove(ini);
+    uint64_t rng = 7;
+    int plain = 0;
+    for (int i = 0; i < 100; ++i) {
+        plain += int(tables.roll("seldom", rng, 20).items.size());
+        CHECK(tables.roll("seldom", rng, 20, true).items.size() == 1);
+        CHECK(tables.roll("never", rng, 20).items.empty());
+        CHECK(tables.roll("never", rng, 20, true).items.size() == 1);
+    }
+    CHECK(plain > 0 && plain < 30);
+}
+
 // A table's gear drops at Mk tiers between GearMarkMin and GearMarkMax.
 void test_loot_marks() {
     const std::filesystem::path ini = std::filesystem::temp_directory_path() / "swbfo_loot_marks_test.ini";
@@ -932,6 +955,7 @@ int main() {
     test_catalog_junk_and_supplies();
     test_tatooine_loot_tables();
     test_loot_marks();
+    test_sure_gear_roll();
     test_loot_rares();
     test_loot_most_items();
     test_dyes();

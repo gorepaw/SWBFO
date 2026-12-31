@@ -1135,7 +1135,9 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 				var level := int(target.get("level", 0))
 				if level > 0:
 					var mine := int(client.get_player_status().get("combat_level", 1))
-					b["player1.weapon1.target.className.suffix"] = "  [Lv %d]" % level
+					# (A miniboss's, admin report 387: marked Elite.)
+					var elite := "  Elite" if bool(target.get("elite", false)) else ""
+					b["player1.weapon1.target.className.suffix"] = "  [Lv %d]%s" % [level, elite]
 					b["player1.weapon1.target.className.suffixColor"] = QuestScreen.level_color(level, mine)
 			if (bool(target["hostile"]) or bool(target.get("part", false)) or bool(target.get("vitals", false))) \
 					and float(target["max_health"]) > 0.0:
@@ -1626,6 +1628,7 @@ func _aim_candidates(client: Object, team: int, camera: Camera3D) -> Array:
 		# A creature's, bandit's or lair's combat level, shown by its name (the open world's).
 		var level := int(remote.get("level", 0)) if in_world and kind in [2, 3, 5] else 0
 		var entry := {"key": "e%d" % int(remote["id"]), "name": str(remote.get("name", "")), "level": level,
+				"elite": bool(remote.get("elite", false)),
 				"at": (remote["position"] as Vector3) + Vector3.UP * (0.7 if kind == 2 else 1.1),
 				"team": int(remote["team"]), "friend": friend,
 				"hostile": hostile, "peaceful": person and kind < 2, "vitals": companion,

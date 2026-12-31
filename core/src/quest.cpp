@@ -1386,11 +1386,20 @@ void QuestBook::fit_spawns(WorldSpawns& spawns, std::vector<std::string>* grown)
                     there += n;
                     if (n > most) most = n, big_lair = &lair, big_camp = nullptr;
                 }
+                // (The largest that can grow: a camp of bosses alone can't,
+                // a miniboss's escort a body fewer beside it, admin report 387.)
+                const auto grows = [&](const CampSpawn& camp) {
+                    return std::any_of(camp.members.begin(), camp.members.end(), [&](const std::string& m) {
+                        bool boss = false;
+                        const auto tags = tags_for(spawns, m, &boss);
+                        return tags && !boss && target_matches(prey, *tags) && !unseen_on(camp, m, on);
+                    });
+                };
                 for (CampSpawn& camp : spawns.camps) {
                     if (flat_distance(*step.where, camp.position) > step.radius + camp.radius) continue;
                     const int n = camp_holds(spawns, camp, prey, on);
                     there += n;
-                    if (n > most) most = n, big_camp = &camp, big_lair = nullptr;
+                    if (n > most && grows(camp)) most = n, big_camp = &camp, big_lair = nullptr;
                 }
                 if (there >= need) continue;
                 if (big_lair) grow_lair(*big_lair, lair_worth(*big_lair) + need - there);

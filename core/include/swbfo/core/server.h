@@ -766,6 +766,7 @@ public:
         uint8_t actor_kind = 1;  // 1=citizen, 2=wild creature, 3=bandit
         bool passive = false;    // a creature that leaves you be unless you hit it
         int level = 0;           // its combat level (level_damage_factor); 0: none, no level difference
+        bool elite = false;      // a miniboss (make_minibosses): its name drawn in gold (EntityState::elite)
         double max_health = 100;
         double hit_radius = 0.45;
         double hit_height = 1.8;
@@ -1966,6 +1967,7 @@ private:
         uint16_t colors = 0;
         uint8_t scale = 100;  // percent of its look's size (EntityState::scale)
         int level = 0;        // NpcCombatSpec::level (a companion's: its owner's, fight_level)
+        bool elite = false;   // NpcCombatSpec::elite
         double radius = 0;  // 0: a person's
         double health = 100;
         double max_health = 100;

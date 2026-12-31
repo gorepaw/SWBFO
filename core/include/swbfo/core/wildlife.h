@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -109,6 +110,8 @@ struct CreatureArchetype {
     // Boss = yes: a named elite or lair boss, who may carry rare jewelry
     // (roll_jewelry_drop, loot.h).
     bool boss = false;
+    // A miniboss (make_minibosses, admin report 387): an open-world boss.
+    bool miniboss = false;
     // Specials = its Galaxies special attacks, as SWGEmu's mobiles name them
     // (npc_special.h: knockdownattack, mildpoison, creatureareaattack...).
     std::vector<std::string> specials;
@@ -166,6 +169,8 @@ struct BanditArchetype {
     bool surrenders = false;
     // Boss = yes: a named elite, who may carry rare jewelry (roll_jewelry_drop, loot.h).
     bool boss = false;
+    // A miniboss (make_minibosses, admin report 387): an open-world boss.
+    bool miniboss = false;
     // Specials = its Galaxies special attacks (SWGEmu's names, ranked:
     // headshot2, melee1hdizzyhit1, forcelightningcone1), those its weapon
     // can use (npc_special.h: a shot's ride on its next shot).
@@ -298,6 +303,25 @@ inline constexpr double pack_assist_radius = 30.0;
 // someone calls: hitting one already fighting calls no more.
 inline constexpr int pack_pull_most = 3;
 
+// Attack slots (admin report 386: "we need to figure out how to slow the
+// pace of npc encounters"; the owner, 2026-12-31: "do A and B"). At most
+// attack_slots of the wild's outlaws and creatures attack one player at
+// once; a player's companions share their owner's slots (a pet doesn't let
+// three more at its owner). The rest stay in the fight but hold off, out of
+// reach and in cover, without shooting, biting or using a special; one
+// takes a slot as it frees: its holder dead, gone (asleep, retired), home
+// (leashed), after someone else, or attack_slot_idle_seconds without a shot
+// or a bite at them (then it waits attack_slot_rest_seconds before taking
+// another). A boss (Boss = yes, or a Ranger's quarry) always attacks and
+// takes none. Not in an instance: a dungeon's fights are tuned as they are.
+inline constexpr int attack_slots = 3;
+inline constexpr double attack_slot_idle_seconds = 6.0;
+inline constexpr double attack_slot_rest_seconds = 2.0;
+// While it waits for a slot, a gun holds at least this far off (to 0.9 of
+// its reach) and a creature this far (or 3 m past its bite's reach, if more).
+inline constexpr double attack_slot_hold_gun = 18.0;
+inline constexpr double attack_slot_hold_creature = 6.0;
+
 // How far a fight takes a creature or outlaw from its lair or camp out of
 // doors (bug report 299: a dewback shot from a sniper's range turned for home
 // 80 m out). Its type's LeashRadius, or this if more: 100 m past the
@@ -364,6 +388,53 @@ inline constexpr double alpha_growth = 1.15;
 bool big_creature(const CreatureArchetype& c);
 // What it thinned, as "lair of <type> at x z: 16 -> 10 (6 alphas)".
 std::vector<std::string> thin_big_packs(WorldSpawns& spawns);
+
+// Named enemies are minibosses (admin report 387: "any named enemies could
+// be like minibosses"; the owner, 2026-12-31: "make named enemies minibosses
+// too"). A miniboss is an open-world boss: a type with Boss = yes placed in
+// a camp or lair that isn't a dungeon's (`dungeon_camps`, `dungeon_lairs`:
+// by index, those read from a dungeons folder), or the one member of a
+// quest's own camp (Missions = no) that a quest step sends players to kill
+// (`quest_targets`, its type id), which is made a boss. Instances' hubs
+// don't call it: a dungeon's bosses are tuned as they are. A miniboss
+// (BanditArchetype / CreatureArchetype::miniboss):
+// - has at least miniboss_kind_health times its campmates' kind's health
+//   (their median), and miniboss_band_health times its planet's median for
+//   its level band (non-boss outlaws or creatures within
+//   miniboss_band_levels of its level; twice that if fewer than three are);
+// - hits miniboss_damage times as hard (its gun and so its shots'
+//   specials; a creature's bite and specials);
+// - is miniboss_growth bigger out of doors (a creature boss's boss_growth
+//   too, within boss_most_growth and boss_largest_size);
+// - has its name in gold (EntityState::elite);
+// - has a signature attack, telegraphed (a marked spot to get off): an
+//   outlaw's miniboss_signature_gun on a clock of its own, a creature's
+//   miniboss_signature_bite among its specials;
+// - pays miniboss_xp times its written experience, rolls its loot table's
+//   gear for sure, and counts as one, as before.
+// Its escort, the other members of camps within miniboss_escort_reach of its
+// own (bosses aside), lose one body for each miniboss there, never under
+// half of what they were. Run before the quests are fitted, so a step that
+// needs them grows them back. What it did, for the log and the audit.
+inline constexpr double miniboss_kind_health = 4.0;
+inline constexpr double miniboss_band_health = 3.0;
+inline constexpr int miniboss_band_levels = 5;
+inline constexpr double miniboss_damage = 1.25;
+inline constexpr double miniboss_growth = 1.15;
+inline constexpr double miniboss_xp = 3.0;
+inline constexpr double miniboss_escort_reach = 30.0;
+inline constexpr std::string_view miniboss_signature_gun = "miniboss_barrage";
+inline constexpr std::string_view miniboss_signature_bite = "miniboss_slam";
+std::vector<std::string> make_minibosses(WorldSpawns& spawns, const std::set<std::string>& quest_targets,
+                                         const std::vector<bool>& dungeon_camps = {},
+                                         const std::vector<bool>& dungeon_lairs = {});
+// How much bigger a miniboss creature is out of doors: its boss_growth,
+// times miniboss_growth, within boss_most_growth and boss_largest_size.
+inline double miniboss_creature_growth(const CreatureArchetype& c) {
+    const double size = creature_size(c);
+    return std::max(boss_growth(c),
+                    std::min({boss_growth(c) * miniboss_growth, boss_most_growth, boss_largest_size / size}));
+}
 
 // A Ranger's quarry (bug report 170) is an elite of its hunt's level, the
 // hunter's Ranger level: its kind (the planet's toughest wild creature up to
@@ -460,6 +531,19 @@ public:
     std::string bandit_weapon(uint32_t entity) const;
     // Whom an outlaw is after (0: no one, or not an outlaw).
     uint32_t bandit_target(uint32_t entity) const;
+    // Attack slots (attack_slots): whether a creature or outlaw holds one
+    // now, and how many of a player's (and their companions') are held.
+    bool has_attack_slot(uint32_t entity) const;
+    int attack_slots_held(uint32_t player) const;
+    // How many may attack one player at once (attack_slots); 0: as many as
+    // like (the balance simulator's and pace measurements' before).
+    void set_attack_slots(int slots) { attack_slots_ = std::max(0, slots); }
+    // Whether a creature or outlaw is a miniboss (make_minibosses).
+    bool miniboss(uint32_t entity) const;
+    // Its plain hit as written times its own factors (a veteran's, an
+    // alpha's, a miniboss's), levels aside: an outlaw's gun's damage, a
+    // creature's bite. 0: none of ours.
+    double hit_damage(uint32_t entity) const;
 
     // Lairs and camps, and how many are awake; mobs asleep (out of the world).
     size_t group_count() const { return lair_states_.size() + camp_states_.size(); }
@@ -544,6 +628,10 @@ private:
         double chase_closest = 0;
         double engaged_at = 0;
         std::shared_ptr<const QuestGate> gate;  // a quest-only foe's (LairSpawn::gate)
+        // Attack slots: when it last bit, spat or used a special on its
+        // target (or took its slot), and till when it may take none.
+        double attacked_at = 0;
+        double slot_rest_until = 0;
     };
 
     struct LairState {
@@ -607,6 +695,10 @@ private:
         // when it may use it next (0: not yet fighting).
         std::optional<SpecialUse> role_special;
         double role_ready = 0;
+        // Attack slots (as a creature's): when it last had its target in
+        // sight and reach (or took its slot), and till when it may take none.
+        double attacked_at = 0;
+        double slot_rest_until = 0;
     };
 
     struct CampState {
@@ -618,6 +710,10 @@ private:
         std::vector<size_t> mobs;  // indices into bandits_
         std::optional<double> floor;  // CampSpawn::height: its members stand on the floor below it
         double leash_floor = 0;  // (as a lair's)
+        // A staggered start (admin report 386): by player, the member that
+        // saw them first. While it's still after them, a campmate that sees
+        // them too answers its call (pack_role_alert_delay), not at once.
+        std::map<uint32_t, uint32_t> spotter;
     };
 
     struct PlayerPos {
@@ -669,6 +765,15 @@ private:
     void sleep_bandit(BanditMob& mob);
     // How many times its RespawnTime a group's dead wait (PopulationActivity).
     double respawn_scale(Vec3 center, double radius) const;
+    // Attack slots (attack_slots): whose slots a target's are (a companion's:
+    // its owner's); whether `entity` (after `target`) may attack this
+    // update, taking a free slot if it has none (a boss always, taking
+    // none); whether a holder still holds its slot in `pool` (gone idle it
+    // doesn't if `idle_frees`, and rests attack_slot_rest_seconds if
+    // `rest_if_idle`).
+    uint32_t slot_pool(uint32_t target) const;
+    bool attack_slot(uint32_t entity, uint32_t target, bool boss, double now);
+    bool slot_held(uint32_t entity, uint32_t pool, double now, bool idle_frees, bool rest_if_idle);
 
     GameServer& server_;
     const World& world_;
@@ -695,6 +800,9 @@ private:
     // entity -> (bandit?, index into creatures_ or bandits_)
     std::map<uint32_t, std::pair<bool, size_t>> by_entity_;
     std::map<uint32_t, size_t> lair_by_entity_;  // a lair's den: its lair's index
+    // Attack slots: by pool (a player, or a companion's owner), who holds one.
+    std::map<uint32_t, std::vector<uint32_t>> slot_holders_;
+    int attack_slots_ = attack_slots;
 };
 
 } // namespace swbfo::core

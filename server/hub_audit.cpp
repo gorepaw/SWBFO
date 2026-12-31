@@ -248,6 +248,9 @@ int audit_kills(const core::HubConfig& hub, const std::string& slug) {
         return gate && std::find(gate->steps.begin(), gate->steps.end(), std::make_pair(quest, int(step))) ==
                            gate->steps.end();
     };
+    // Its named foes made minibosses, their escorts a body fewer (admin
+    // report 387, make_minibosses: load_hub's, before the fitting).
+    for (const std::string& m : hub.minibosses) std::cout << std::format("  BOSS  {}\n", m);
     for (const std::string& g : grown) {
         const size_t arrow = g.rfind("-> ");
         const int now = arrow == std::string::npos ? 0 : std::atoi(g.c_str() + arrow + 3);

@@ -169,6 +169,62 @@ On the live data (2026-12-30, `swbfo_hub_audit --kills`): 92 lairs on 9 planets 
 
 All the numbers above are ASSUMPTIONs, to tune in play.
 
+## Encounter pace: attack slots and a staggered start
+
+Admin report 386 (the owner, 2026-12-30, at level 36 after the Valarian pod racers' bunker): "that ambush was nuts, im level 36 i shouldnt barely survive that, we need to figure out how to slow the pace of npc encounters". The owner chose two fixes (A and B).
+
+### Attack slots (`attack_slots`, `wildlife.h`)
+
+- At most 3 creatures and outlaws attack any one player at a time. The cap is `attack_slots`, one constant (`WorldPopulation::set_attack_slots` overrides it per population; 0 lifts it, for measuring).
+- A player's companion shares the player's 3 slots. Those after the companion count against its owner.
+- A group faces 3 per member. Slots are counted per target, not per camp.
+- Bosses and minibosses (`Boss = yes`) and a Ranger's quarry always attack, and take no slot.
+- An NPC waiting for a slot stays in the fight but doesn't fire, bite or use specials:
+  - an outlaw holds at least 18 m off (`attack_slot_hold_gun`, within 0.9 x its FireRange), in cover where it can, and strafes less;
+  - a creature circles at its reach + 3 m, 6 m at least (`attack_slot_hold_creature`), sprinting to catch up when far behind.
+- A slot frees when its holder dies, is despawned, goes home (leash, chase given up) or turns on someone else.
+- A holder idle for 6 s (`attack_slot_idle_seconds`: not in sight and reach of its target) gives its slot up, but only while someone waits for it. It then rests 2 s (`attack_slot_rest_seconds`) so the next one gets a turn. A lone chaser keeps its slot all the way.
+- Kills, experience, loot and quest Counts are unchanged.
+- Not in instances (dungeons and heroics are tuned as they are), and not for queued or city battles' bots.
+
+### A staggered start
+
+- When a camp first sees a player, or a quest step opens its quest-only foes around them, only the first member that sees them engages at once.
+- Campmates with a part (`PackRole`) join over `pack_role_alert_delay` (0.3 to 2.4 s by part), as they do when a campmate is hit.
+
+## Minibosses
+
+Admin report 387 (the owner, 2026-12-30): "any named enemies could be like minibosses". The owner approved it: "make named enemies minibosses too".
+
+### Which (`make_minibosses`, `wildlife.h`)
+
+`load_hub` runs it once per planet hub, before the quests are fitted (so a step that needs an escort grows it back). Instances don't run it.
+
+- Every `Boss = yes` outlaw or creature placed in a camp or lair out in the world, and in no dungeon's (spawn files read from `game/hubs/dungeons/`). Dungeon bosses are untouched.
+- The lone target of a quest's kill step: the one member of a quest's own camp (`Missions = no`), a kind in no other camp. It is made a boss first.
+
+### What a miniboss is
+
+- **Health:** at least 4 x its escort's kind (`miniboss_kind_health`: the median health of the non-boss members of camps or lairs within 30 m of its own) and at least 3 x its planet's median for its level band (`miniboss_band_health`: non-boss outlaw or creature kinds within 5 levels of its own, `miniboss_band_levels`; within 10 if fewer than three are). Never less than written.
+- **Damage:** its gun, or bite, and so its specials, x1.25 (`miniboss_damage`).
+- **Size:** x1.15 out of doors (`miniboss_growth`). A creature boss's own growth is multiplied by it, within `boss_most_growth` (2.5x) and `boss_largest_size` (16 m). Indoors it keeps its size.
+- **Name:** in gold on its tag (`EntityState::elite`), and "Elite" after its level in the target readout.
+- **Signature attack** (`game/hubs/npc_specials.ini`), telegraphed with a marked spot to get off:
+  - an outlaw's Barrage (`miniboss_barrage`): a mark under each player it fights within 30 m, 2.5 s to get off it, radius 4 m, 1.5 x its gun's damage, explosive, knockback 5. It is on its own clock, every 18 s (and up to a third more), first 3 to 7 s into the fight;
+  - a creature's Crushing Slam (`miniboss_slam`), among its specials: it stands while a mark under its target shows, 2 s to get off it, radius 5 m, 2 x its bite, knockback 6.
+- **Rewards:** 3 x its written experience (`miniboss_xp`), and its loot table's gear rolled for sure (`LootTableSet::roll`'s `sure_gear`). It counts as one for quests, as before.
+
+### Its escort
+
+- The non-boss members of camps (or lairs) within 30 m of its own (`miniboss_escort_reach`) lose one body for each miniboss there, from the camp holding the most of them.
+- Never under half of what they were, and no camp or lair is emptied.
+- A quest step that counts them in an area grows them back: `fit_spawns` grows the largest camp there that can grow (one holding a non-boss of the kind), not a camp of bosses alone.
+- `swbfo_hub_audit --kills` lists each miniboss and each body taken as `BOSS` lines.
+
+On the live data (2026-12-31, `swbfo_hub_audit --kills`): 222 minibosses on 10 planets (Corellia 60, Naboo 37, Tatooine 27, Dathomir 25, Lok 18, Endor 15, Talus 13, Rori 11, Dantooine 8, Yavin 4 8), one of them a lone quest target made a boss (Corellia), and 159 escort bodies fewer. Every kill step is still met (0 to look at).
+
+All the numbers above are ASSUMPTIONs, to tune in play.
+
 ## Tests
 
 - `core/tests/wildlife_test.cpp`, `test_ranged_packs_fewer_tougher_mixed`:
@@ -181,6 +237,17 @@ All the numbers above are ASSUMPTIONs, to tune in play.
   - which kinds are big, and thinning (pairs, small kinds and bosses left alone);
   - a kill step of 16 met by the 10 left, its waypoint, and `fit_spawns` growing a thinned lair by what it's short;
   - alphas' names, size (out of doors only), health, experience and kill worth.
+- `core/tests/wildlife_test.cpp`, `test_attack_slots`:
+  - 3 of 8 shooting, a waiting one taking a dead holder's slot, every slot freed once they give up the chase or are despawned;
+  - 8 guns hurting about as much as 3;
+  - two players, 3 slots each;
+  - a boss attacking without a slot, and a creature pack held to 3.
+- `core/tests/wildlife_test.cpp`, `test_staggered_start`: a quest-only camp of 4 opening around a player, one engaging at once and all 4 within 3 s.
+- `core/tests/wildlife_test.cpp`, `test_minibosses`:
+  - which are made minibosses (open-world bosses, a lone quest target; not a dungeon's, not a lone one no quest names), their health and experience;
+  - the escort a body fewer, never under half;
+  - in the world: the gun x1.25, the size, worth 1, experience x3, and the gold name on the client.
+- `core/tests/loot_test.cpp`, `test_sure_gear_roll`: a miniboss's sure gear roll.
 - `core/tests/npc_special_test.cpp`:
   - book parsing, ranks and aliases;
   - every `Specials` / `Spit` in the spawn files resolving;

@@ -819,6 +819,7 @@ uint32_t GameServer::add_combat_npc(const std::string& name, Vec3 position, doub
     npc.actor_kind = spec.actor_kind;
     npc.passive = spec.passive;
     npc.level = std::max(0, spec.level);
+    npc.elite = spec.elite;
     npc.colors = colors;
     npc.radius = spec.move_radius > 0 ? spec.move_radius : spec.hit_radius;
     npc.max_health = std::max(1.0, spec.max_health);
@@ -3136,6 +3137,7 @@ void GameServer::step() {
         }
         if (npc.actor_kind == 2 || npc.actor_kind == 3 || npc.actor_kind == 5) {
             entity.level = uint8_t(std::clamp(npc.level, 0, 255));  // what you'd fight
+            entity.elite = npc.elite;
         }
         if (npc.actor_kind == 3 || (npc.actor_kind == 4 && !npc.weapon_model.empty())) {
             entity.weapon_model = npc.weapon_model;

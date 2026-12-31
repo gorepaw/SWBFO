@@ -168,6 +168,9 @@ struct HubConfig {
     // What fitting them to the hub's own (untagged) quests grew
     // (QuestBook::fit_spawns: "camp <name> at x z: 3 -> 5"), for swbfo_hub_audit.
     std::vector<std::string> spawns_grown;
+    // What make_minibosses made of its named foes and their escorts (admin
+    // report 387: "<name> (<id>): a miniboss, health 900 -> 1600"), for swbfo_hub_audit.
+    std::vector<std::string> minibosses;
     LootTableSet loot_tables;
     // Its quests (Quests = a file of them) and mission terminals
     // ([mission_terminal]: Name, Position x z, Radius).

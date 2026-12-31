@@ -23,7 +23,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 171;
+inline constexpr uint16_t protocol_version = 172;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -431,6 +431,7 @@ struct EntityState {
     bool bot = false;         // a hub's bot (actor_kind 0), not a player: bots look like players now
     bool gm = false;          // a Game Master character (docs/GM.md): marked over its head
     int8_t pvp_side = -1;     // outside a match: the PvP side it's flagged for (pvp.h), its hologram's; -1 none
+    bool elite = false;       // a miniboss (make_minibosses, admin report 387): its name in gold
     uint16_t colors = 0;      // a look's colors: 0 its own; else a seed the client varies them by
     uint8_t scale = 100;      // percent of its look's size it's drawn at (a Tactical Strain companion: smaller)
     uint8_t species = 0;      // index into core::all_species() (0 = human .. 9 = ithorian)

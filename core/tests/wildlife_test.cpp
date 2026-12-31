@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <memory>
 #include <set>
 #include <string>
 #include <utility>
@@ -2679,7 +2680,402 @@ void test_big_packs_fewer_tougher() {
     }
 }
 
+// Admin report 386 ("that ambush was nuts ... we need to figure out how to
+// slow the pace of npc encounters"; the owner, 2026-12-31: "do A and B").
+// A: no more than attack_slots of the wild attack one player at once (a
+// boss besides, taking none); the rest wait in the fight, and one takes a
+// slot as it frees. B: the first of a camp to see someone goes for them at
+// once, the campmates who see them too a moment later, by part.
+namespace slots {
+
+struct Fight {
+    Heightfield ground{101, 4.0, -200.0, -200.0, std::vector<float>(101 * 101, 0.0f)};
+    World world{ground};
+    LoopbackHub hub;
+    LoopbackLink srv_link{hub, {1, 1}};
+    LoopbackLink a_link{hub, {2, 1}};
+    LoopbackLink b_link{hub, {3, 1}};
+    ServerConfig scfg;
+    std::unique_ptr<GameServer> server;
+    std::unique_ptr<WorldPopulation> pop;
+    std::unique_ptr<GameClient> a, b;
+    double now = 0;
+    uint32_t giver = 0;
+
+    explicit Fight(const WorldSpawns& spawns, bool two = false, const QuestBook* book = nullptr,
+                   double chase_leash = open_world_chase_leash) {
+        scfg.spawn = {0, 0, 0};
+        scfg.loadout.weapons[primary_slot] = test_rifle();
+        scfg.pvp_enabled = false;
+        scfg.base_stats.max_health = 1e6;  // (no one dies of it here)
+        server = std::make_unique<GameServer>(srv_link, world, scfg);
+        server->set_looks({"object/mobile/shared_dressed_commoner_tatooine_rodian_male_01.iff",
+                           "object/mobile/shared_dressed_criminal_thug_human_male_02.iff", "object/mobile/shared_worrt.iff"});
+        if (book) {
+            giver = server->add_npc("Pah", {4, 0, 2}, 0, 1);
+            server->set_quests(book, {{giver, "Pah", {4, 0, 2}, true}}, {});
+        }
+        pop = std::make_unique<WorldPopulation>(
+            *server, world, nullptr, spawns, nullptr,
+            std::map<std::string, uint16_t>{{"object/mobile/shared_dressed_criminal_thug_human_male_02.iff", uint16_t(2)},
+                                            {"object/mobile/shared_worrt.iff", uint16_t(3)}});
+        pop->set_chase_leash(chase_leash);
+        pop->spawn_all();
+        a = std::make_unique<GameClient>(a_link, world, ClientConfig{.server = {1, 1}, .name = "Alice", .loadout = scfg.loadout});
+        if (two) b = std::make_unique<GameClient>(b_link, world, ClientConfig{.server = {1, 1}, .name = "Bob", .loadout = scfg.loadout});
+        run(0.6);
+    }
+    void run(double secs) {
+        for (const double end = now + secs; now < end; now += 1.0 / 60.0) {
+            a->update(now);
+            if (b) b->update(now);
+            server->update(now);
+            pop->update(now);
+        }
+    }
+    void put(const GameClient& who, Vec3 at) {
+        MoveState st = *server->state_of(who.entity_id());
+        st.position = at;
+        st.velocity = {};
+        server->set_state(who.entity_id(), st);
+    }
+    int after(uint32_t player) const {
+        int n = 0;
+        for (const uint32_t e : pop->mob_entities()) n += pop->bandit_target(e) == player ? 1 : 0;
+        return n;
+    }
+    int slotted() const {
+        int n = 0;
+        for (const uint32_t e : pop->mob_entities()) n += pop->has_attack_slot(e) ? 1 : 0;
+        return n;
+    }
+};
+
+BanditArchetype thug(const char* id = "thug") {
+    BanditArchetype t;
+    t.id = id;
+    t.name = "Thug";
+    t.gang = "Thugs";
+    t.template_path = "object/mobile/shared_dressed_criminal_thug_human_male_02.iff";
+    t.health = 5000;
+    t.level = 0;  // (no level gap: the shots as they are)
+    t.skill = BotSkill::preset("hard");
+    t.skill.fire_range = 40;
+    t.aggro_radius = 30;
+    t.leash_radius = 60;
+    t.respawn_time = 600;
+    return t;
+}
+
+double lost_to(int guns) {
+    WorldSpawns spawns;
+    spawns.bandits.push_back(thug());
+    spawns.camps.push_back({"Thugs", {0, 0, 0}, 4.0, std::vector<std::string>(size_t(guns), "thug")});
+    Fight f(spawns);
+    f.put(*f.a, {6, 0, 0});
+    f.run(4.0);  // (all of them on her)
+    const double before = f.server->health_of(f.a->entity_id());
+    f.run(8.0);
+    return before - f.server->health_of(f.a->entity_id());
+}
+
+}  // namespace slots
+
+void test_attack_slots() {
+    using namespace slots;
+    CHECK(attack_slots == 3);
+    WorldSpawns spawns;
+    spawns.bandits.push_back(thug());
+    spawns.camps.push_back({"Thugs", {0, 0, 0}, 4.0, std::vector<std::string>(8, "thug")});
+    {
+        Fight f(spawns, false, nullptr, 0.0);  // (their type's leash alone, 60 m: as in a bunker)
+        const uint32_t alice = f.a->entity_id();
+        f.put(*f.a, {6, 0, 0});
+        f.run(4.0);
+        // All 8 are after her; 3 hold slots, the rest wait.
+        CHECK(f.after(alice) == 8);
+        CHECK(f.pop->attack_slots_held(alice) == 3 && f.slotted() == 3);
+        // One holding a slot killed: one waiting takes it.
+        uint32_t holder = 0;
+        for (const uint32_t e : f.pop->mob_entities()) {
+            if (f.pop->has_attack_slot(e)) holder = e;
+        }
+        f.server->npc_melee(alice, holder, 1e7, DamageType::melee);
+        f.run(0.3);
+        CHECK(f.server->npc_info(holder)->life != Life::alive);
+        CHECK(f.pop->attack_slots_held(alice) == 3 && !f.pop->has_attack_slot(holder));
+        // Gone past their leash: they hold at its edge a while, then give up
+        // the chase (chase_give_up_seconds) and go home, every slot free.
+        f.put(*f.a, {180, 0, 0});
+        f.run(chase_give_up_seconds + 10.0);
+        CHECK(f.pop->attack_slots_held(alice) == 0 && f.slotted() == 0);
+    }
+    // Only 3 shoot: 8 hurt about as much as 3 (a third more at most).
+    const double three = lost_to(3), eight = lost_to(8);
+    CHECK(three > 0 && eight <= three * 1.35);
+    std::printf("attack slots: 3 guns took %.0f in 8 s, 8 guns %.0f\n", three, eight);
+
+    // Two players: each has slots of their own.
+    {
+        Fight f(spawns, true);
+        f.put(*f.a, {6, 0, 2});
+        f.put(*f.b, {6, 0, -2});
+        f.run(4.0);
+        const uint32_t alice = f.a->entity_id(), bob = f.b->entity_id();
+        const int on_a = f.after(alice), on_b = f.after(bob);
+        const int held_a = f.pop->attack_slots_held(alice), held_b = f.pop->attack_slots_held(bob);
+        std::printf("attack slots, two players: %d and %d after them, %d and %d slots held\n", on_a, on_b, held_a, held_b);
+        CHECK(on_a + on_b == 8);
+        CHECK(held_a == std::min(3, on_a) && held_b == std::min(3, on_b));
+    }
+    // A boss always attacks and takes no slot.
+    {
+        WorldSpawns with_boss = spawns;
+        BanditArchetype boss = thug("boss");
+        boss.name = "Boss";
+        boss.boss = true;
+        with_boss.bandits.push_back(boss);
+        with_boss.camps[0].members.push_back("boss");
+        Fight f(with_boss);
+        const uint32_t alice = f.a->entity_id();
+        f.put(*f.a, {6, 0, 0});
+        f.run(4.0);
+        CHECK(f.after(alice) == 9 && f.pop->attack_slots_held(alice) == 3);
+        for (const uint32_t e : f.pop->mob_entities()) {
+            if (f.server->npc_info(e)->name == "Boss") CHECK(!f.pop->has_attack_slot(e) && f.pop->bandit_target(e) == alice);
+        }
+    }
+    // A bounty mark's outlaws retired: their slots are free.
+    {
+        WorldSpawns none;
+        none.bandits.push_back(thug());
+        Fight f(none);
+        const uint32_t alice = f.a->entity_id();
+        const std::vector<uint32_t> mark = f.pop->spawn_mark("Kleetus", {0, 0, 20}, 1, 4);
+        CHECK(mark.size() == 5);
+        f.put(*f.a, {0, 0, 14});
+        f.run(4.0);
+        CHECK(f.pop->attack_slots_held(alice) == 3);
+        f.pop->retire_mark(mark);
+        f.run(0.2);
+        CHECK(f.pop->attack_slots_held(alice) == 0);
+    }
+    // Creatures too: an aggressive lair of 6 has 3 at her at once.
+    {
+        WorldSpawns wild;
+        CreatureArchetype worrt;
+        worrt.id = "worrt";
+        worrt.name = "Worrt";
+        worrt.template_path = "object/mobile/shared_worrt.iff";
+        worrt.behavior = CreatureBehavior::aggressive;
+        worrt.health = 5000;
+        worrt.damage = 10;
+        worrt.aggro_radius = 30;
+        worrt.leash_radius = 60;
+        wild.creatures.push_back(worrt);
+        LairSpawn lair{"worrt", {0, 0, 0}, 5, 6};
+        lair.den = false;
+        wild.lairs.push_back(lair);
+        Fight f(wild);
+        const uint32_t alice = f.a->entity_id();
+        f.put(*f.a, {4, 0, 0});
+        f.run(4.0);
+        CHECK(f.pop->attack_slots_held(alice) == 3 && f.slotted() == 3);
+    }
+}
+
+void test_staggered_start() {
+    using namespace slots;
+    // A quest-only camp of 4 that her quest's second step opens while she
+    // stands in it (its first: go there).
+    QuestBook book;
+    {
+        QuestDef def;
+        def.id = "bunker";
+        def.title = "The Bunker";
+        def.giver = "Pah";
+        QuestStep go;
+        go.kind = QuestStepKind::go_to;
+        go.where = Vec3{0, 0, 0};
+        go.radius = 12;
+        go.text = "Go to the bunker";
+        QuestStep kill;
+        kill.kind = QuestStepKind::kill;
+        kill.target = "thug";
+        kill.count = 4;
+        kill.text = "Clear it";
+        def.steps = {go, kill};
+        book.add(def);
+    }
+    WorldSpawns spawns;
+    spawns.bandits.push_back(thug());
+    CampSpawn camp{"Bunker", {0, 0, 0}, 3.0, std::vector<std::string>(4, "thug")};
+    camp.missions = false;
+    spawns.camps.push_back(camp);
+    CHECK(book.gate_spawns(spawns).size() == 1 && spawns.camps[0].gates.contains("thug"));
+    Fight f(spawns, false, &book);
+    const uint32_t alice = f.a->entity_id();
+    f.put(*f.a, {5, 0, 1});
+    f.run(1.0);
+    CHECK(f.after(alice) == 0);  // not there for her yet
+    f.a->talk_to(f.giver);
+    f.run(0.3);
+    f.a->accept_quest("bunker");
+    // The step opens where she stands: one goes for her at once, the rest
+    // answer over the next moments.
+    int first = 0;
+    for (int i = 0; i < 60 && first == 0; ++i) {
+        f.run(1.0 / 60.0);
+        first = f.after(alice);
+    }
+    CHECK(first == 1);
+    f.run(3.0);
+    CHECK(f.a->quests().active.size() == 1 && f.a->quests().active[0].step == 1);
+    CHECK(f.after(alice) == 4);
+    std::printf("staggered start: %d at once, %d after 3 s\n", first, f.after(alice));
+}
+
+// Admin report 387 ("any named enemies could be like minibosses"): a named
+// foe out in the world (Boss = yes, or the lone target of a quest's kill
+// step) is made a miniboss, its escort a body fewer; a dungeon's stay as
+// they are (make_minibosses).
+void test_minibosses() {
+    using namespace slots;
+    WorldSpawns spawns;
+    const auto add = [&](const char* id, double health, bool boss = false) {
+        BanditArchetype b = thug(id);
+        b.health = health;
+        b.boss = boss;
+        b.xp_reward = 300;
+        spawns.bandits.push_back(b);
+    };
+    add("chief", 900, true);
+    add("thug", 400);
+    add("cutter", 200);
+    add("warden", 900, true);  // a dungeon's
+    add("mark", 300);          // a quest's lone target
+    add("loner", 300);         // a lone one no quest names
+    add("trio", 900, true);
+    const auto camp = [&](const char* name, Vec3 at, std::vector<std::string> members, bool missions = true) {
+        CampSpawn c{name, at, 4.0, std::move(members)};
+        c.missions = missions;
+        spawns.camps.push_back(c);
+    };
+    camp("Chief's", {0, 0, 0}, {"chief", "thug", "thug", "thug", "thug", "thug"});
+    camp("Lookouts", {20, 0, 0}, {"thug", "thug", "thug"});
+    camp("Far", {200, 0, 0}, {"cutter", "cutter", "cutter", "cutter"});
+    camp("Vault", {400, 0, 0}, {"warden", "thug", "thug", "thug"});
+    camp("Mark's", {-200, 0, 0}, {"mark"}, false);
+    camp("Loner's", {-300, 0, 0}, {"loner"}, false);
+    camp("Trio's", {300, 0, 100}, {"trio", "trio", "trio", "cutter", "cutter"});
+    CreatureArchetype worrt;
+    worrt.id = "worrt";
+    worrt.name = "a worrt";
+    worrt.health = 100;
+    worrt.damage = 10;
+    CreatureArchetype rat = worrt;
+    rat.id = "rat";
+    rat.health = 60;
+    CreatureArchetype queen = worrt;
+    queen.id = "queen";
+    queen.name = "the Worrt Queen";
+    queen.health = 200;
+    queen.boss = true;
+    CreatureArchetype beast = queen;
+    beast.id = "beast";  // a dungeon's
+    spawns.creatures = {worrt, rat, queen, beast};
+    spawns.lairs.push_back({"queen", {0, 0, 500}, 5.0, 1});
+    spawns.lairs.push_back({"worrt", {10, 0, 500}, 5.0, 6});
+    spawns.lairs.push_back({"worrt", {300, 0, 500}, 5.0, 4});
+    spawns.lairs.push_back({"rat", {-300, 0, 500}, 5.0, 4});
+    spawns.lairs.push_back({"beast", {600, 0, 500}, 5.0, 1});
+    spawns.lairs.push_back({"worrt", {605, 0, 500}, 5.0, 4});
+    const std::vector<bool> dungeon_camps{false, false, false, true}, dungeon_lairs{false, false, false, false, true, true};
+    const auto notes = make_minibosses(spawns, {"mark", "thug"}, dungeon_camps, dungeon_lairs);
+    for (const std::string& n : notes) std::printf("  %s\n", n.c_str());
+    const auto type = [&](const char* id) -> const BanditArchetype& {
+        return *std::find_if(spawns.bandits.begin(), spawns.bandits.end(), [&](const auto& b) { return b.id == id; });
+    };
+    // Its health: 4x its escort's kind (thugs, 400) and at least 3x its band's
+    // median (200 300 300 400: 300); its experience 3x.
+    CHECK(type("chief").miniboss && type("chief").health == 4 * 400.0 && type("chief").xp_reward == 900);
+    CHECK(type("trio").miniboss && type("trio").health == 900.0);  // (cutters' 4x: 800; the band's 3x: 900)
+    // The lone quest target a boss now, and a miniboss; the one no quest names not.
+    CHECK(type("mark").boss && type("mark").miniboss && type("mark").health == 900.0);
+    CHECK(!type("loner").boss && !type("loner").miniboss && type("loner").health == 300.0);
+    // A dungeon's boss untouched, and its guards.
+    CHECK(!type("warden").miniboss && type("warden").health == 900.0 && type("warden").xp_reward == 300);
+    CHECK(spawns.camps[3].members.size() == 4);
+    // Its escort a body fewer, from the camp by it holding the most: of 8, 7.
+    CHECK(spawns.camps[0].members.size() == 5 && spawns.camps[1].members.size() == 3);
+    CHECK(spawns.camps[2].members.size() == 4);
+    // Three minibosses over two escorts: never under half (one).
+    CHECK(spawns.camps[6].members.size() == 4);
+    // The creature boss: 4x its escort (worrts, 100), its slam among its specials.
+    CHECK(spawns.creatures[2].miniboss && spawns.creatures[2].health == 400.0 && spawns.creatures[2].xp_reward == 150);
+    CHECK(std::find(spawns.creatures[2].specials.begin(), spawns.creatures[2].specials.end(),
+                    miniboss_signature_bite) != spawns.creatures[2].specials.end());
+    CHECK(spawns.lairs[1].count == 5 && spawns.lairs[2].count == 4 && spawns.lairs[3].count == 4);
+    CHECK(!spawns.creatures[3].miniboss && spawns.creatures[3].health == 200.0 && spawns.lairs[5].count == 4);
+    // A step counting a boss and its escort in an area (Dantooine's Janta
+    // warband: 2 warriors and a champion, 3 champions a way off): the escort
+    // a body fewer, the fitting grows it back, not the champions' camp
+    // (bosses alone, which can't grow).
+    {
+        WorldSpawns janta;
+        BanditArchetype champion = thug("champion");
+        champion.gang = "Janta";
+        champion.boss = true;
+        BanditArchetype warrior = thug("warrior");
+        warrior.gang = "Janta";
+        janta.bandits = {champion, warrior};
+        janta.camps.push_back({"Warband", {0, 0, 0}, 22.0, {"warrior", "warrior", "champion"}});
+        janta.camps.push_back({"War-circle", {68, 0, -24}, 15.0, {"champion", "champion", "champion"}});
+        QuestBook book;
+        QuestDef def;
+        def.id = "warband";
+        def.title = "The Warband";
+        def.giver = "Pah";
+        QuestStep kill;
+        kill.kind = QuestStepKind::kill;
+        kill.target = "Janta";
+        kill.count = 6;
+        kill.where = Vec3{0, 0, 0};
+        kill.radius = 160;
+        kill.text = "Kill Janta";
+        def.steps = {kill};
+        book.add(def);
+        make_minibosses(janta, {});
+        CHECK(janta.camps[0].members.size() == 2 && janta.camps[1].members.size() == 3);
+        book.fit_spawns(janta);
+        CHECK(janta.camps[0].members.size() == 3 && janta.camps[1].members.size() == 3);
+    }
+
+    // In the world: its gun 1.25x, 1.15x bigger out of doors, its name gold
+    // on the client, worth one, 3x its experience.
+    WorldSpawns world;
+    world.bandits = {spawns.bandits[0], spawns.bandits[1]};
+    world.camps.push_back({"Chief's", {0, 0, 0}, 4.0, {"chief", "thug", "thug"}});
+    Fight f(world);
+    f.run(0.5);
+    uint32_t chief = 0, mate = 0;
+    for (const uint32_t e : f.pop->mob_entities()) (f.pop->miniboss(e) ? chief : mate) = e;
+    CHECK(chief != 0 && mate != 0);
+    CHECK(std::abs(f.pop->hit_damage(chief) - f.pop->hit_damage(mate) * miniboss_damage) < 1e-6);
+    CHECK(f.pop->worth_of(chief) == 1 && f.pop->xp_for(chief) == 900 && f.pop->xp_for(mate) == 300);
+    CHECK(f.server->npc_info(chief)->hit_height > f.server->npc_info(mate)->hit_height * 1.1);
+    bool elite = false, plain = false;
+    for (const auto& r : f.a->remotes()) {
+        if (r.id == chief) elite = r.elite && r.scale == 115;
+        if (r.id == mate) plain = !r.elite && r.scale == 100;
+    }
+    CHECK(elite && plain);
+}
+
 int main() {
+    test_attack_slots();
+    test_staggered_start();
+    test_minibosses();
     test_ranged_packs_fewer_tougher_mixed();
     test_big_packs_fewer_tougher();
     test_body_stays_while_loot_remains();

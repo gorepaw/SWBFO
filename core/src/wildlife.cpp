@@ -519,6 +519,200 @@ std::vector<std::string> thin_big_packs(WorldSpawns& spawns) {
     return notes;
 }
 
+std::vector<std::string> make_minibosses(WorldSpawns& spawns, const std::set<std::string>& quest_targets,
+                                         const std::vector<bool>& dungeon_camps, const std::vector<bool>& dungeon_lairs) {
+    std::vector<std::string> notes;
+    const auto dungeon_camp = [&](size_t i) { return i < dungeon_camps.size() && dungeon_camps[i]; };
+    const auto dungeon_lair = [&](size_t i) { return i < dungeon_lairs.size() && dungeon_lairs[i]; };
+    const auto bandit = [&](const std::string& id) -> BanditArchetype* {
+        const auto it = std::find_if(spawns.bandits.begin(), spawns.bandits.end(),
+                                     [&](const BanditArchetype& b) { return b.id == id; });
+        return it == spawns.bandits.end() ? nullptr : &*it;
+    };
+    const auto creature = [&](const std::string& id) -> CreatureArchetype* {
+        const auto it = std::find_if(spawns.creatures.begin(), spawns.creatures.end(),
+                                     [&](const CreatureArchetype& c) { return c.id == id; });
+        return it == spawns.creatures.end() ? nullptr : &*it;
+    };
+    const auto median = [](std::vector<double> v) {
+        if (v.empty()) return 0.0;
+        std::sort(v.begin(), v.end());
+        return v.size() % 2 ? v[v.size() / 2] : 0.5 * (v[v.size() / 2 - 1] + v[v.size() / 2]);
+    };
+    const auto near = [](Vec3 a, Vec3 b) { return horiz_dist(a, b) <= miniboss_escort_reach; };
+    const auto escort = [&](const std::string& id) {
+        const BanditArchetype* b = bandit(id);
+        return b != nullptr && !b->boss;
+    };
+
+    // The lone quest targets: the one member of a quest's own camp (Missions
+    // = no) that a kill step names, a kind found in no other camp, made a boss.
+    const auto lone = [&](const CampSpawn& camp) { return !camp.missions && camp.members.size() == 1; };
+    for (size_t i = 0; i < spawns.camps.size(); ++i) {
+        const CampSpawn& camp = spawns.camps[i];
+        if (!lone(camp) || dungeon_camp(i) || !quest_targets.contains(camp.members[0])) continue;
+        BanditArchetype* b = bandit(camp.members[0]);
+        if (b == nullptr || b->boss || !b->faction.empty()) continue;
+        const bool elsewhere = std::any_of(spawns.camps.begin(), spawns.camps.end(), [&](const CampSpawn& o) {
+            return !lone(o) && std::find(o.members.begin(), o.members.end(), b->id) != o.members.end();
+        });
+        if (elsewhere) continue;
+        b->boss = true;
+        notes.push_back(std::format("{} ({}): a lone quest target, a boss now", b->name, b->id));
+    }
+
+    // Their planet's median health about their level: the non-boss kinds
+    // within miniboss_band_levels of it (twice that if fewer than three are,
+    // else all of them).
+    std::vector<std::pair<int, double>> outlaws, beasts;
+    for (const BanditArchetype& b : spawns.bandits) {
+        if (!b.boss && b.faction.empty()) outlaws.emplace_back(b.level, b.health);
+    }
+    for (const CreatureArchetype& c : spawns.creatures) {
+        if (!c.boss) beasts.emplace_back(c.level, c.health);
+    }
+    const auto band = [&](const std::vector<std::pair<int, double>>& kinds, int level) {
+        for (const int reach : {miniboss_band_levels, 2 * miniboss_band_levels, 1000}) {
+            std::vector<double> near_level;
+            for (const auto& [l, health] : kinds) {
+                if (std::abs(l - level) <= reach) near_level.push_back(health);
+            }
+            if (near_level.size() >= 3 || reach == 1000) return median(near_level);
+        }
+        return 0.0;
+    };
+    const auto made = [&](std::string_view name, std::string_view id, double was, double health) {
+        notes.push_back(std::format("{} ({}): a miniboss, health {:.0f} -> {:.0f}", name, id, was, health));
+    };
+
+    // Outlaw bosses placed out of the dungeons (and in none of them).
+    for (BanditArchetype& b : spawns.bandits) {
+        if (!b.boss || !b.faction.empty()) continue;
+        bool open = false, dungeon = false;
+        std::vector<double> kind;
+        for (size_t i = 0; i < spawns.camps.size(); ++i) {
+            const CampSpawn& camp = spawns.camps[i];
+            if (std::find(camp.members.begin(), camp.members.end(), b.id) == camp.members.end()) continue;
+            (dungeon_camp(i) ? dungeon : open) = true;
+            for (size_t j = 0; j < spawns.camps.size(); ++j) {
+                if (!near(spawns.camps[j].position, camp.position)) continue;
+                for (const std::string& m : spawns.camps[j].members) {
+                    if (escort(m)) kind.push_back(bandit(m)->health);
+                }
+            }
+        }
+        if (!open || dungeon) continue;
+        b.miniboss = true;
+        const double was = b.health;
+        b.health = std::max({b.health, miniboss_kind_health * median(kind),
+                             miniboss_band_health * band(outlaws, b.level)});
+        b.xp_reward = int64_t(std::llround(double(b.xp_reward) * miniboss_xp));
+        made(b.name, b.id, was, b.health);
+    }
+    // Creature bosses the same, their escort the lairs by theirs.
+    for (CreatureArchetype& c : spawns.creatures) {
+        if (!c.boss) continue;
+        bool open = false, dungeon = false;
+        std::vector<double> kind;
+        for (size_t i = 0; i < spawns.lairs.size(); ++i) {
+            const LairSpawn& lair = spawns.lairs[i];
+            if (lair.type_id != c.id) continue;
+            (dungeon_lair(i) ? dungeon : open) = true;
+            for (const LairSpawn& o : spawns.lairs) {
+                const CreatureArchetype* mate = creature(o.type_id);
+                if (mate != nullptr && !mate->boss && near(o.position, lair.position)) kind.push_back(mate->health);
+            }
+        }
+        if (!open || dungeon) continue;
+        c.miniboss = true;
+        const double was = c.health;
+        c.health = std::max({c.health, miniboss_kind_health * median(kind),
+                             miniboss_band_health * band(beasts, c.level)});
+        c.xp_reward = int64_t(std::llround(double(c.xp_reward) * miniboss_xp));
+        if (std::find(c.specials.begin(), c.specials.end(), miniboss_signature_bite) == c.specials.end()) {
+            c.specials.push_back(std::string(miniboss_signature_bite));
+        }
+        made(c.name, c.id, was, c.health);
+    }
+
+    // Their escorts: one body fewer for each miniboss, from the camp (or
+    // lair) by it holding the most, never under half of what they were, and
+    // none emptied.
+    const auto escorts_in = [&](const CampSpawn& camp) {
+        return int(std::count_if(camp.members.begin(), camp.members.end(), escort));
+    };
+    std::vector<int> camp_was(spawns.camps.size(), 0);
+    for (size_t i = 0; i < spawns.camps.size(); ++i) {
+        for (size_t j = 0; j < spawns.camps.size(); ++j) {
+            if (!dungeon_camp(j) && near(spawns.camps[j].position, spawns.camps[i].position)) {
+                camp_was[i] += escorts_in(spawns.camps[j]);
+            }
+        }
+    }
+    for (size_t i = 0; i < spawns.camps.size(); ++i) {
+        if (dungeon_camp(i)) continue;
+        const int bosses = int(std::count_if(spawns.camps[i].members.begin(), spawns.camps[i].members.end(),
+                                             [&](const std::string& m) {
+                                                 const BanditArchetype* b = bandit(m);
+                                                 return b != nullptr && b->miniboss;
+                                             }));
+        for (int k = 0; k < bosses; ++k) {
+            int now = 0, most = 1;
+            size_t from = spawns.camps.size();
+            for (size_t j = 0; j < spawns.camps.size(); ++j) {
+                if (dungeon_camp(j) || !near(spawns.camps[j].position, spawns.camps[i].position)) continue;
+                const int n = escorts_in(spawns.camps[j]);
+                now += n;
+                if (n > most) most = n, from = j;
+            }
+            if (from == spawns.camps.size() || now - 1 < (camp_was[i] + 1) / 2) break;
+            CampSpawn& donor = spawns.camps[from];
+            for (size_t m = donor.members.size(); m-- > 0;) {
+                if (!escort(donor.members[m])) continue;
+                notes.push_back(std::format("camp {} at {:.0f} {:.0f}: one {} fewer, for the miniboss at {}", donor.name,
+                                            0.0 - donor.position.x, donor.position.z, donor.members[m],
+                                            spawns.camps[i].name));
+                donor.members.erase(donor.members.begin() + std::ptrdiff_t(m));
+                if (m < donor.worth.size()) donor.worth.erase(donor.worth.begin() + std::ptrdiff_t(m));
+                break;
+            }
+        }
+    }
+    const auto lair_escort = [&](const LairSpawn& lair) {
+        const CreatureArchetype* c = creature(lair.type_id);
+        return c != nullptr && !c->boss ? std::max(0, lair.count) : 0;
+    };
+    std::vector<int> lair_was(spawns.lairs.size(), 0);
+    for (size_t i = 0; i < spawns.lairs.size(); ++i) {
+        for (size_t j = 0; j < spawns.lairs.size(); ++j) {
+            if (!dungeon_lair(j) && near(spawns.lairs[j].position, spawns.lairs[i].position)) {
+                lair_was[i] += lair_escort(spawns.lairs[j]);
+            }
+        }
+    }
+    for (size_t i = 0; i < spawns.lairs.size(); ++i) {
+        const CreatureArchetype* c = creature(spawns.lairs[i].type_id);
+        if (dungeon_lair(i) || c == nullptr || !c->miniboss) continue;
+        for (int k = 0; k < spawns.lairs[i].count; ++k) {
+            int now = 0, most = 1;
+            size_t from = spawns.lairs.size();
+            for (size_t j = 0; j < spawns.lairs.size(); ++j) {
+                if (dungeon_lair(j) || !near(spawns.lairs[j].position, spawns.lairs[i].position)) continue;
+                const int n = lair_escort(spawns.lairs[j]);
+                now += n;
+                if (n > most) most = n, from = j;
+            }
+            if (from == spawns.lairs.size() || now - 1 < (lair_was[i] + 1) / 2) break;
+            LairSpawn& donor = spawns.lairs[from];
+            --donor.count;
+            donor.veterans = std::min(donor.veterans, donor.count);
+            notes.push_back(std::format("lair of {} at {:.0f} {:.0f}: one fewer, for the miniboss {}", donor.type_id,
+                                        0.0 - donor.position.x, donor.position.z, c->id));
+        }
+    }
+    return notes;
+}
+
 PackRole pack_role(size_t order, size_t guns) {
     if (guns < 2) return PackRole::none;
     static constexpr std::array<PackRole, 8> cycle{PackRole::rifleman,  PackRole::skirmisher, PackRole::grenadier,
@@ -896,6 +1090,7 @@ Loadout WorldPopulation::build_bandit_loadout(const BanditArchetype& arch, PackR
     }
     lo.weapons[primary_slot] = gun ? *gun : fallback_bandit_weapon();
     if (worth > 1) lo.weapons[primary_slot]->damage *= veteran_damage;  // (a veteran's)
+    if (arch.miniboss) lo.weapons[primary_slot]->damage *= miniboss_damage;  // (and its shots' specials)
     return lo;
 }
 
@@ -1039,8 +1234,13 @@ void WorldPopulation::spawn_all() {
             spec.run_speed = arch->run_speed;
             // A boss, out of doors, bigger (bug report 172; a cave's keeps its
             // size), and an alpha alpha_growth bigger (out of doors too).
-            const double grow = lair.height ? 1.0 : arch->boss ? boss_growth(*arch) : worth > 1 ? alpha_growth : 1.0;
+            const double grow = lair.height     ? 1.0
+                                : arch->miniboss ? miniboss_creature_growth(*arch)
+                                : arch->boss     ? boss_growth(*arch)
+                                : worth > 1      ? alpha_growth
+                                                 : 1.0;
             grow_spec(spec, grow);
+            spec.elite = arch->miniboss;  // (its name in gold: make_minibosses)
             const uint16_t colors = uint16_t((li * 17 + i * 7) % 100 + 1);
             const uint32_t entity =
                 server_.add_combat_npc(worth > 1 ? "Alpha " + arch->name : arch->name, pos, yaw, look, spec, colors);
@@ -1050,6 +1250,7 @@ void WorldPopulation::spawn_all() {
             mob.size = grow;
             mob.worth = worth;
             mob.damage_scale = worth > 1 ? veteran_damage : 1.0;  // (an alpha's bite)
+            if (arch->miniboss) mob.damage_scale *= miniboss_damage;
             mob.archetype = arch_idx;
             mob.lair = lair_states_.size() - 1;  // lairs of unknown types have no state
             mob.gate = lair.gate;
@@ -1104,9 +1305,14 @@ void WorldPopulation::spawn_all() {
                 spec.weapon_model = w->model;
                 spec.anim_set = w->anim_set;
             }
+            // A miniboss (make_minibosses): bigger out of doors, its name in gold.
+            const double grow = arch->miniboss && !camp.height ? miniboss_growth : 1.0;
+            grow_spec(spec, grow);
+            spec.elite = arch->miniboss;
             const uint16_t colors = uint16_t((ci * 23 + mi * 11) % 100 + 1);
             const uint32_t entity =
                 server_.add_combat_npc(worth > 1 ? "Veteran " + arch->name : arch->name, pos, yaw, look, spec, colors);
+            if (grow != 1.0) server_.set_npc_scale(entity, grow);
             BanditMob mob;
             mob.entity = entity;
             mob.archetype = arch_idx;
@@ -1120,6 +1326,7 @@ void WorldPopulation::spawn_all() {
             if (const std::string_view special = pack_role_special(role); !special.empty()) {
                 mob.role_special = spawns_.specials.resolve(special);
             }
+            if (arch->miniboss) mob.role_special = spawns_.specials.resolve(miniboss_signature_gun);  // (its signature)
             if (const auto g = camp.gates.find(camp.members[mi]); g != camp.gates.end()) {
                 mob.gate = g->second;  // a quest-only foe (admin report 348)
                 server_.set_npc_gate(entity, mob.gate);
@@ -1276,6 +1483,88 @@ double WorldPopulation::respawn_scale(Vec3 center, double radius) const {
         near += dx * dx + dz * dz <= reach * reach ? 1 : 0;
     }
     return std::clamp(activity_.respawn_players / std::max(1, near), 1.0, std::max(1.0, activity_.respawn_max_scale));
+}
+
+uint32_t WorldPopulation::slot_pool(uint32_t target) const {
+    for (const PlayerPos& p : players_) {
+        if (p.entity == target) return target;  // a player's own (or an escort's person's)
+    }
+    for (const PlayerPos& p : players_) {
+        if (const auto c = server_.companion_of(p.entity); c && c->entity == target) return p.entity;
+    }
+    return target;
+}
+
+bool WorldPopulation::slot_held(uint32_t entity, uint32_t pool, double now, bool idle_frees, bool rest_if_idle) {
+    const auto it = by_entity_.find(entity);
+    if (it == by_entity_.end()) return false;
+    const auto info = server_.npc_info(entity);
+    if (!info || info->life != Life::alive) return false;
+    uint32_t target = 0;
+    double attacked_at = 0;
+    double* rest = nullptr;
+    if (it->second.first) {
+        BanditMob& m = bandits_[it->second.second];
+        if (m.gone || m.dormant || m.returning || m.dead_since >= 0) return false;
+        target = m.target;
+        attacked_at = m.attacked_at;
+        rest = &m.slot_rest_until;
+    } else {
+        CreatureMob& m = creatures_[it->second.second];
+        if (m.gone || m.dormant || m.returning || m.dead_since >= 0) return false;
+        target = m.target;
+        attacked_at = m.attacked_at;
+        rest = &m.slot_rest_until;
+    }
+    if (target == 0 || slot_pool(target) != pool) return false;
+    if (idle_frees && now - attacked_at > attack_slot_idle_seconds) {
+        if (rest_if_idle) *rest = now + attack_slot_rest_seconds;  // (the next waiting one's turn)
+        return false;
+    }
+    return true;
+}
+
+bool WorldPopulation::attack_slot(uint32_t entity, uint32_t target, bool boss, double now) {
+    if (boss || target == 0 || attack_slots_ == 0 || server_.config().instance) return true;
+    const uint32_t pool = slot_pool(target);
+    std::vector<uint32_t>& holders = slot_holders_[pool];
+    // (Dead, gone, home, after someone else: free. Idle, only when one waits
+    // for it: a lone chaser keeps its slot all the way.)
+    std::erase_if(holders, [&](uint32_t h) { return !slot_held(h, pool, now, false, false); });
+    if (std::find(holders.begin(), holders.end(), entity) != holders.end()) return true;
+    if (holders.size() >= size_t(attack_slots_)) {
+        std::erase_if(holders, [&](uint32_t h) { return !slot_held(h, pool, now, true, true); });
+    }
+    if (holders.size() >= size_t(attack_slots_)) return false;
+    const auto it = by_entity_.find(entity);
+    if (it == by_entity_.end()) return true;  // (none of the wild's)
+    double& rest = it->second.first ? bandits_[it->second.second].slot_rest_until
+                                    : creatures_[it->second.second].slot_rest_until;
+    double& attacked = it->second.first ? bandits_[it->second.second].attacked_at
+                                        : creatures_[it->second.second].attacked_at;
+    if (now < rest) return false;
+    holders.push_back(entity);
+    attacked = now;  // (its time to get at them starts now)
+    return true;
+}
+
+bool WorldPopulation::has_attack_slot(uint32_t entity) const {
+    for (const auto& [pool, holders] : slot_holders_) {
+        if (std::find(holders.begin(), holders.end(), entity) == holders.end()) continue;
+        // (Still held: as slot_held, without resting anyone.)
+        return const_cast<WorldPopulation*>(this)->slot_held(entity, pool, last_update_, false, false);
+    }
+    return false;
+}
+
+int WorldPopulation::attack_slots_held(uint32_t player) const {
+    const auto it = slot_holders_.find(player);
+    if (it == slot_holders_.end()) return 0;
+    int n = 0;
+    for (const uint32_t h : it->second) {
+        n += const_cast<WorldPopulation*>(this)->slot_held(h, player, last_update_, false, false) ? 1 : 0;
+    }
+    return n;
 }
 
 size_t WorldPopulation::awake_groups() const {
@@ -1657,9 +1946,24 @@ void WorldPopulation::update_creatures(double now) {
                 server_.steer_npc(mob.entity, input);
                 continue;
             }
+            // Attack slots (attack_slots, admin report 386): waiting for one,
+            // it stays in the fight but keeps off, no bite, spit or special.
+            if (!attack_slot(mob.entity, mob.target, arch.boss || mob.level > 0, now)) {
+                const double hold = std::max(attack_slot_hold_creature, creature_reach(mob, arch) + 3.0);
+                if (dist <= hold + 4.0) mob.engaged_at = now;  // (holding by them: not giving up)
+                if (dist > hold + 2.0) {
+                    input.forward = 127;
+                    if (dist > hold + 8.0) input.buttons = MoveInput::sprint;  // (coming with the rest)
+                } else if (dist < hold) {
+                    input.forward = -80;
+                }
+                server_.steer_npc(mob.entity, input);
+                continue;
+            }
             // Its specials (and a spitter's spit): winding up, it stands.
             if (creature_special(mob, arch, pos, *target_st, dist, now)) {
                 mob.engaged_at = now;
+                mob.attacked_at = now;
                 server_.steer_npc(mob.entity, input);
                 continue;
             }
@@ -1672,6 +1976,7 @@ void WorldPopulation::update_creatures(double now) {
                                                   target_st->position + Vec3{0, 1.0, 0});
             if (spitting) {
                 mob.engaged_at = now;
+                mob.attacked_at = now;
                 server_.steer_npc(mob.entity, input);
                 continue;
             }
@@ -1680,6 +1985,7 @@ void WorldPopulation::update_creatures(double now) {
                 input.buttons = MoveInput::sprint;
             } else {
                 mob.engaged_at = now;  // (at them)
+                mob.attacked_at = now;
                 if (now >= mob.next_attack) {
                     mob.next_attack = now + arch.attack_cooldown;
                     mob.pose = 2;
@@ -1884,6 +2190,32 @@ void WorldPopulation::update_bandits(double now) {
                     mob.lost_target_at = 0;
                 }
             }
+            // A staggered start (admin report 386; the owner, 2026-12-31:
+            // "do A and B"): the first of a camp to see someone goes for
+            // them at once; while it's on them, a campmate seeing them too
+            // (a quest-only foe's, its gate just open, among them) answers
+            // its call as it would a campmate hit (pack_role_alert_delay).
+            if (const uint32_t seen = mob.target; seen != 0) {
+                CampState& camp = camp_states_[mob.camp];
+                bool first_on_them = false;
+                if (const auto sp = camp.spotter.find(seen); sp != camp.spotter.end() && sp->second != mob.entity) {
+                    if (const auto it = by_entity_.find(sp->second); it != by_entity_.end() && it->second.first) {
+                        const BanditMob& first = bandits_[it->second.second];
+                        const auto first_info = server_.npc_info(first.entity);
+                        first_on_them = first_info && first_info->life == Life::alive && !first.returning &&
+                                        (first.target == seen || first.pending_target == seen);
+                    }
+                }
+                if (first_on_them && mob.role != PackRole::none) {
+                    mob.target = 0;
+                    if (mob.pending_target == 0) {
+                        mob.pending_target = seen;
+                        mob.pending_at = now + pack_role_alert_delay(mob.role, random_unit());
+                    }
+                } else if (!first_on_them) {
+                    camp.spotter[seen] = mob.entity;
+                }
+            }
         }
 
         // Past the leash it goes home, unless it's hitting back: then it holds
@@ -1945,7 +2277,11 @@ void WorldPopulation::update_bandits(double now) {
                 mob.chase_closest = apart;
                 mob.engaged_at = now;
             }
-            if (los && apart <= shoots_to) mob.engaged_at = now;
+            if (los && apart <= shoots_to) mob.engaged_at = now, mob.attacked_at = now;
+            // Attack slots (attack_slots, admin report 386): waiting for one,
+            // it stays in the fight (no giving up) but holds off, in cover,
+            // without a shot or a special.
+            const bool slotted = attack_slot(mob.entity, mob.target, arch.boss, now);
             if (now - mob.engaged_at > chase_give_up_seconds) {
                 mob.target = 0;
                 mob.chase_target = 0;
@@ -1976,13 +2312,20 @@ void WorldPopulation::update_bandits(double now) {
                 skill.fire_range = std::max(skill.fire_range,
                                             std::min(120.0, (target_st->position - pos).length() + 5.0));
             }
-            if (los && held.stunned <= 0) bandit_special(mob, (target_st->position - pos).length(), now);
+            if (!slotted) {
+                skill.hold_range = std::min(0.9 * skill.fire_range, std::max(skill.hold_range, attack_slot_hold_gun));
+                skill.hold_needs_sight = true;
+                skill.cover = 1.0;
+                skill.sidestep = std::min(skill.sidestep, 0.5);
+            }
+            if (slotted && los && held.stunned <= 0) bandit_special(mob, (target_st->position - pos).length(), now);
             mob.brain.route_budget = mob_route_budget;
             // (At a player's own body: a Jawa's chest is lower than a human's.)
             const BodySize* target_body = server_.body_of(mob.target);
             input = mob.brain.step_combat(info->state, info->health / std::max(1.0, info->max_health), mob.loadout,
                                           stats, mob.target, target_st->position, target_st->velocity, world_, nav_,
                                           skill, now, rng_, target_body != nullptr ? *target_body : human_body);
+            if (!slotted) input.buttons &= uint8_t(~(MoveInput::fire | MoveInput::secondary));
             // At the leash's edge: no further out (it keeps aiming and firing).
             if (from_camp > leash - 3.0) {
                 const double s = std::sin(double(input.yaw)), c = std::cos(double(input.yaw));
@@ -2232,8 +2575,11 @@ std::vector<uint32_t> WorldPopulation::spawn_ambush(const std::string& type_id, 
             spec.run_speed = arch->run_speed;
             // A boss in a quest's ambush out of doors, bigger (bug report 172);
             // an encounter's (on_spot, in its rooms) or one indoors keeps its size.
-            const double grow = arch->boss && !on_spot && !indoors ? boss_growth(*arch) : 1.0;
+            const double grow = !arch->boss || on_spot || indoors ? 1.0
+                                : arch->miniboss                  ? miniboss_creature_growth(*arch)
+                                                                  : boss_growth(*arch);
             grow_spec(spec, grow);
+            spec.elite = arch->miniboss;
             const Vec3 pos = around();
             const uint32_t entity = server_.add_combat_npc(arch->name, pos, random_unit() * 2.0 * std::numbers::pi,
                                                            lit != look_indices_.end() ? lit->second : 0, spec,
@@ -2242,6 +2588,7 @@ std::vector<uint32_t> WorldPopulation::spawn_ambush(const std::string& type_id, 
             CreatureMob mob;
             mob.entity = entity;
             mob.size = grow;
+            mob.damage_scale = arch->miniboss ? miniboss_damage : 1.0;
             mob.archetype = arch_idx;
             mob.lair = lair_states_.size() - 1;
             mob.home = pos;
@@ -2274,14 +2621,19 @@ std::vector<uint32_t> WorldPopulation::spawn_ambush(const std::string& type_id, 
                 spec.weapon_model = w->model;
                 spec.anim_set = w->anim_set;
             }
+            const double grow = arch->miniboss && !on_spot && !indoors ? miniboss_growth : 1.0;
+            grow_spec(spec, grow);
+            spec.elite = arch->miniboss;
             const Vec3 pos = around();
             const uint32_t entity = server_.add_combat_npc(arch->name, pos, random_unit() * 2.0 * std::numbers::pi,
                                                            lit != look_indices_.end() ? lit->second : 0, spec,
                                                            uint16_t(random_unit() * 99.0) + 1);
+            if (grow != 1.0) server_.set_npc_scale(entity, grow);
             BanditMob mob;
             mob.entity = entity;
             mob.archetype = arch_idx;
             mob.camp = camp_states_.size() - 1;
+            if (arch->miniboss) mob.role_special = spawns_.specials.resolve(miniboss_signature_gun);
             mob.home = pos;
             mob.patrol_goal = pos;
             mob.target = target;
@@ -2378,6 +2730,25 @@ int WorldPopulation::boss_level(uint32_t entity) const {
     const CreatureArchetype& c = spawns_.creatures[mob.archetype];
     if (mob.level > 0) return mob.level;  // a Ranger's quarry: a named elite (bug report 170)
     return c.boss ? std::max(1, c.level) : 0;
+}
+
+double WorldPopulation::hit_damage(uint32_t entity) const {
+    const auto it = by_entity_.find(entity);
+    if (it == by_entity_.end()) return 0;
+    const auto [bandit, index] = it->second;
+    if (bandit) {
+        const WeaponDef* w = weapon_in_slot(bandits_[index].loadout, primary_slot);
+        return w != nullptr ? w->damage : 0;
+    }
+    return spawns_.creatures[creatures_[index].archetype].damage * creatures_[index].damage_scale;
+}
+
+bool WorldPopulation::miniboss(uint32_t entity) const {
+    const auto it = by_entity_.find(entity);
+    if (it == by_entity_.end()) return false;
+    const auto [bandit, index] = it->second;
+    return bandit ? spawns_.bandits[bandits_[index].archetype].miniboss
+                  : creatures_[index].level == 0 && spawns_.creatures[creatures_[index].archetype].miniboss;
 }
 
 int WorldPopulation::force_user_level(uint32_t entity) const {

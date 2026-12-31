@@ -153,7 +153,9 @@ public:
     const std::vector<LootTable>& all() const { return tables_; }
 
     // `level`: the killed foe's, which its gear's Mk follows (mark_by_level).
-    RolledLoot roll(std::string_view table_id, uint64_t& rng_state, int level = 0) const;
+    // `sure_gear`: its gear pool rolled for sure, GearChance aside (a
+    // miniboss's: make_minibosses, admin report 387).
+    RolledLoot roll(std::string_view table_id, uint64_t& rng_state, int level = 0, bool sure_gear = false) const;
 
 private:
     std::vector<LootTable> tables_;

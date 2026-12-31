@@ -266,7 +266,7 @@ const LootTable* LootTableSet::find(std::string_view id) const {
     return it == index_.end() ? nullptr : &tables_[it->second];
 }
 
-RolledLoot LootTableSet::roll(std::string_view table_id, uint64_t& rng_state, int level) const {
+RolledLoot LootTableSet::roll(std::string_view table_id, uint64_t& rng_state, int level, bool sure_gear) const {
     RolledLoot out;
     const LootTable* t = find(table_id);
     if (!t) return out;
@@ -300,7 +300,7 @@ RolledLoot LootTableSet::roll(std::string_view table_id, uint64_t& rng_state, in
                              : t->gear_mark_min;
         return RolledLootItem{id, grade, mark};
     };
-    if (!t->gear_pool.empty() && t->gear_chance > 0.0 && next_unit(rng_state) < t->gear_chance) {
+    if (!t->gear_pool.empty() && (sure_gear || (t->gear_chance > 0.0 && next_unit(rng_state) < t->gear_chance))) {
         if (const LootEntry* e = pick_weighted(t->gear_pool, rng_state)) {
             out.items.push_back(graded(e->item_id));
         }

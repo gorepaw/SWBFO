@@ -4002,6 +4002,8 @@ func _update_person(id: int, state: Dictionary) -> void:
 			tag.text = "%s  %d/%d" % [mob_name, int(ceilf(float(state.get("health", 0.0)))),
 					int(ceilf(float(state.get("max_health", 100.0))))]
 			tag.modulate = Color(1.0, 0.35, 0.3) if actor_kind == 3 else Color(1.0, 0.72, 0.3)
+			if bool(state.get("elite", false)):  # a miniboss (admin report 387): its name in gold
+				tag.modulate = GM_COLOR
 		else:
 			tag.text = "%s [Dead]" % mob_name
 			tag.modulate = Color(0.55, 0.55, 0.55)

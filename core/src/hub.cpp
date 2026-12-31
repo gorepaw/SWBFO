@@ -1009,6 +1009,29 @@ HubConfig load_hub(const std::filesystem::path& path) {
     }
     // And every other planet's, known but not offered here (bug report 147).
     add_galaxy_quests(hub.quests, path, quest_files);
+    if (hub.spawns && !hub.instance) {
+        // Named foes out in the world made minibosses (admin report 387),
+        // before the quests are fitted: a step that needs their escort grows
+        // it back. Not a dungeon's (its spawns read from a dungeons folder).
+        std::set<std::string> targets;
+        for (const QuestDef& quest : hub.quests.quests()) {
+            for (const QuestStep& step : quest.steps) {
+                if (step.kind == QuestStepKind::kill) targets.insert(step.target);
+            }
+        }
+        std::vector<bool> dungeon_camps(hub.spawns->camps.size(), false);
+        std::vector<bool> dungeon_lairs(hub.spawns->lairs.size(), false);
+        for (const HubSource& source : hub.spawns->sources) {
+            const bool dungeon = std::any_of(source.file.begin(), source.file.end(),
+                                             [](const std::filesystem::path& part) { return part == "dungeons"; });
+            if (source.kind == HubPlaceKind::camp && source.index < dungeon_camps.size()) {
+                dungeon_camps[source.index] = dungeon;
+            } else if (source.kind == HubPlaceKind::lair && source.index < dungeon_lairs.size()) {
+                dungeon_lairs[source.index] = dungeon;
+            }
+        }
+        hub.minibosses = make_minibosses(*hub.spawns, targets, dungeon_camps, dungeon_lairs);
+    }
     if (hub.spawns) {
         hub.quests.fit_spawns(*hub.spawns, &hub.spawns_grown);  // the hub's own (untagged) quests; Hub fits its planet's
     }
@@ -1554,9 +1577,12 @@ Hub::Hub(GameServer& server, uint16_t port, const World& world, HubConfig config
         const int level = population_->mob_level(npc_entity);
         // A veteran (admin report 380) carries what two of its kind would:
         // each rolled and capped on its own.
+        // A miniboss (make_minibosses, admin report 387) rolls its table's gear for sure.
         RolledLoot rolled;
+        const bool sure_gear = population_->miniboss(npc_entity);
         for (int carried = population_->worth_of(npc_entity); carried > 0; --carried) {
-            RolledLoot one = table_id.empty() ? RolledLoot{} : config_.loot_tables.roll(table_id, loot_rng_, level);
+            RolledLoot one =
+                table_id.empty() ? RolledLoot{} : config_.loot_tables.roll(table_id, loot_rng_, level, sure_gear);
             if (const ItemCatalog* catalog = gave_up ? nullptr : server_.catalog()) {
                 // Its table's jewelry, for anyone (JewelryChance; a boss rolls its own below too).
                 if (const LootTable* table = config_.loot_tables.find(table_id)) {

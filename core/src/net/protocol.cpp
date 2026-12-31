@@ -1493,10 +1493,10 @@ struct Encoder {
             }
             out.put(entity.pose);
             out.put(entity.actor_kind);
-            // (Bits 4-6: its PvP side + 1, 0 none.)
+            // (Bits 4-6: its PvP side + 1, 0 none; bit 7 a miniboss's gold name.)
             const uint8_t pvp = uint8_t(std::clamp<int>(entity.pvp_side + 1, 0, 7));
             out.put(uint8_t(uint8_t(entity.passive) | (uint8_t(entity.quiet) << 1) | (uint8_t(entity.bot) << 2) |
-                            (uint8_t(entity.gm) << 3) | uint8_t(pvp << 4)));
+                            (uint8_t(entity.gm) << 3) | uint8_t(pvp << 4) | (uint8_t(entity.elite) << 7)));
             out.put(entity.colors);
             out.put(entity.scale);
             out.put(entity.species);
@@ -3132,6 +3132,7 @@ Message decode(std::span<const uint8_t> packet) {
                 entity.quiet = (flags & 2) != 0;
                 entity.bot = (flags & 4) != 0;
                 entity.gm = (flags & 8) != 0;
+                entity.elite = (flags & 128) != 0;
                 const int pvp = (flags >> 4) & 7;
                 entity.pvp_side = pvp >= 1 && pvp <= pvp_side_count ? int8_t(pvp - 1) : int8_t(-1);
             }
