@@ -1287,6 +1287,21 @@ bool anywhere_target(std::string_view target) {
     return same_ci(target, "any") || same_ci(target, "creature") || same_ci(target, "bandit");
 }
 
+// How many of a collect step's item players hold already from the quest's
+// earlier steps (a collect step counts what's held): the Count of the latest
+// earlier collect step of it, none past a deliver step that hands it over.
+int held_from_before(const QuestDef& def, size_t step_index) {
+    const QuestStep& step = def.steps[step_index];
+    if (step.kind != QuestStepKind::collect || step.target.empty()) return 0;
+    for (size_t i = step_index; i > 0; --i) {
+        const QuestStep& before = def.steps[i - 1];
+        if (!same_ci(before.target, step.target)) continue;
+        if (before.kind == QuestStepKind::collect) return std::min(before.count, step.count);
+        if (before.kind == QuestStepKind::deliver) return 0;
+    }
+    return 0;
+}
+
 } // namespace
 
 int QuestBook::clear_need(const QuestDef& def, size_t step_index, const WorldSpawns* spawns) {
@@ -1294,7 +1309,12 @@ int QuestBook::clear_need(const QuestDef& def, size_t step_index, const WorldSpa
     const QuestStep& step = def.steps[step_index];
     const std::string& prey = quest_step_prey(step);
     if (prey.empty()) return 0;
-    int need = quest_step_foes(step);
+    // A collect step's own: what's still to drop, as the items an earlier
+    // step had players collect are in hand (the Legacy's Barada's Suspicions:
+    // 5 fuel cells from the mechanics, then 12 in all, so 7 from the crew
+    // chiefs; its bunker stood 12 crew chiefs, 8 once thinned, where 7 and 5
+    // were enough: admin report 386).
+    int need = quest_step_foes(step) - held_from_before(def, step_index);
     for (size_t i = step_index; i > 0; --i) {
         const QuestStep& before = def.steps[i - 1];
         const bool same_place = before.where.has_value() == step.where.has_value() &&

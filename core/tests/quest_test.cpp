@@ -293,6 +293,59 @@ void test_clearing_is_enough() {
     CHECK(book.nearest_of("womp_rat", {0, 0, 800}, 8)->z == 900);
 }
 
+// Admin report 386: a collect step counts what's held, so the items an
+// earlier step had players collect are in hand. The Legacy's Barada's
+// Suspicions takes 5 fuel cells from the mechanics, then 12 in all: 7 from
+// the crew chiefs, not 12 (their bunker had grown to 12 crew chiefs, 8 once
+// thinned, where 7 and 5 were enough).
+void test_collect_counts_what_is_held() {
+    const auto collect = [](const char* item, int count, const char* from) {
+        QuestStep s;
+        s.kind = QuestStepKind::collect;
+        s.target = item;
+        s.count = count;
+        s.drop_from = from;
+        return s;
+    };
+    QuestDef def;
+    def.id = "barada";
+    QuestStep schedule;
+    schedule.kind = QuestStepKind::use;
+    QuestStep deliver;
+    deliver.kind = QuestStepKind::deliver;
+    deliver.target = "fuel_cell";
+    deliver.count = 12;
+    def.steps = {schedule, collect("fuel_cell", 5, "mechanic"), collect("fuel_cell", 12, "crew_chief"), deliver};
+    CHECK(QuestBook::clear_need(def, 1) == 5);
+    CHECK(QuestBook::clear_need(def, 2) == 7);
+    // Off the same foes: 4 teeth, then 10 in all, is 10 of them.
+    QuestDef rats;
+    rats.id = "teeth";
+    rats.steps = {collect("tooth", 4, "rat"), collect("tooth", 10, "rat")};
+    CHECK(QuestBook::clear_need(rats, 0) == 4 && QuestBook::clear_need(rats, 1) == 10);
+    // Handed over in between, none are held: the next step's Count in full.
+    QuestDef again;
+    again.id = "again";
+    QuestStep give = deliver;
+    give.target = "tooth";
+    give.count = 4;
+    again.steps = {collect("tooth", 4, "rat"), give, collect("tooth", 6, "boar")};
+    CHECK(QuestBook::clear_need(again, 2) == 6);
+
+    // The bunker as written (3 and 3) grows to 5 mechanics and 7 crew chiefs.
+    WorldSpawns spawns;
+    spawns.bandits.push_back({.id = "mechanic", .name = "Mechanic", .gang = "Pod Racers"});
+    spawns.bandits.push_back({.id = "crew_chief", .name = "Crew Chief", .gang = "Pod Racers"});
+    spawns.camps.push_back(
+        {"Bunker", {0, 0, 0}, 4, {"mechanic", "mechanic", "mechanic", "crew_chief", "crew_chief", "crew_chief"}});
+    QuestBook book;
+    book.add(def);
+    book.set_world(&spawns, {0, 0, 0});
+    book.fit_spawns(spawns);
+    const std::vector<std::string>& m = spawns.camps[0].members;
+    CHECK(std::count(m.begin(), m.end(), "mechanic") == 5 && std::count(m.begin(), m.end(), "crew_chief") == 7);
+}
+
 void test_missions() {
     WorldSpawns spawns;
     spawns.creatures.push_back({.id = "womp_rat", .name = "Lesser Womp Rat", .tier = 1, .xp_reward = 30});
@@ -5824,6 +5877,7 @@ int main() {
     test_missions();
     test_targets_and_waiting_givers();
     test_clearing_is_enough();
+    test_collect_counts_what_is_held();
     test_tatooine_quests();
     test_naboo_quests();
     test_other_planets_quests();
