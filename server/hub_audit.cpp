@@ -38,8 +38,15 @@
 // a solid model, up a cliff or under a lake. Reported: WATER, NO GROUND
 // (nothing walkable within its reach), SHUT IN (walkable, but nothing round
 // it leads there, nor any spot within 250 m that was walked to; lifts
-// within 300 m are ridden). In a placed building's rooms that's worth a
-// look, not proof: a room behind its doors reads as shut in.
+// within 300 m are ridden, and a building's sill, or the porch or steps in
+// front of it, within 150 m whose edge stands no more than a jump over the
+// ground is jumped up onto). Walked as a player walks: up slopes as steep
+// as a player climbs (no bot's margin), to anywhere in reach (a go_to step's
+// whole radius, across, as the server finishes it; a used object from 10 m
+// under its height to 3 m over it; one with no height from any floor, as
+// the server asks only how far it is across).
+// In a placed building's rooms that's worth a look, not proof: a room
+// behind its doors reads as shut in.
 // Each use step's object is also stood where the client draws it (core::
 // quest_object_floor) and reported FLOATING, OFF ITS HEIGHT or UNDER A
 // FLOOR when it isn't on its floor or can't be used there (admin report 390,
@@ -955,6 +962,131 @@ std::optional<double> height_in(const core::Vec3& a, const core::Vec3& b, const 
     return wa * a.y + wb * b.y + wc * c.y;
 }
 
+// A building's way in (a cell 0 portal) where what's in front of it (its
+// sill, or a porch or steps out from it) ends in a ledge over the ground
+// more than a step high and no more than a jump (sill_jump), as --caves
+// passes a sill: jumped up onto; or where the ground in front stands that
+// much over its sill: dropped down into, and jumped back out of. The grid
+// walks no jumps or drops, so --quests got to the ledge and called what's
+// inside SHUT IN (Borvo's bunker by Theed, its door 1 m over the slope; an
+// Anchorhead house's porch 1.1 m up; Talus's NSH Base, its door 0.8 m under
+// the hillside).
+struct SillHop {
+    core::Vec3 foot;    // the ground under the ledge
+    core::Vec3 inside;  // the floor 1.5 m in
+};
+
+std::vector<SillHop> sill_hops(const core::World& world, const std::filesystem::path& bake) {
+    std::vector<SillHop> hops;
+    std::ifstream listed(bake.string() + ".objects.json");
+    std::map<std::string, CaveModel> models;
+    for (std::string line; std::getline(listed, line);) {
+        if (line.find("\"building\": true") == std::string::npos) continue;
+        const auto text_of = [&](const char* key) {
+            const std::string tag = std::format("\"{}\": \"", key);
+            const size_t at = line.find(tag);
+            if (at == std::string::npos) return std::string();
+            const size_t from = at + tag.size();
+            return line.substr(from, line.find('"', from) - from);
+        };
+        const auto numbers_of = [&](const char* key, size_t n) {
+            std::vector<double> out;
+            const std::string tag = std::format("\"{}\": [", key);
+            const size_t at = line.find(tag);
+            if (at == std::string::npos) return out;
+            const char* p = line.c_str() + at + tag.size();
+            for (size_t i = 0; i < n; ++i) {
+                while (*p == ' ' || *p == ',') ++p;
+                char* end = nullptr;
+                const double v = std::strtod(p, &end);
+                if (end == p) return std::vector<double>{};
+                out.push_back(v);
+                p = end;
+            }
+            return out;
+        };
+        const std::string model_path = text_of("model");
+        const std::vector<double> position = numbers_of("position", 3);
+        std::vector<double> basis = numbers_of("basis", 9);
+        if (model_path.empty() || position.size() != 3) continue;
+        if (basis.size() != 9) basis = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        auto found = models.find(model_path);
+        if (found == models.end()) {
+            found = models.emplace(model_path, read_cave_model(bake.parent_path() / model_path)).first;
+        }
+        const CaveModel& model = found->second;
+        if (!model.read || model.entrances.empty()) continue;
+        const core::Vec3 origin{position[0], position[1], position[2]};
+        const auto place = [&](const core::Vec3& v) {
+            return origin + core::Vec3{basis[0] * v.x + basis[1] * v.y + basis[2] * v.z,
+                                       basis[3] * v.x + basis[4] * v.y + basis[5] * v.z,
+                                       basis[6] * v.x + basis[7] * v.y + basis[8] * v.z};
+        };
+        for (const CaveModel::Entrance& entrance : model.entrances) {
+            if (entrance.cell <= 0) continue;
+            // The room it leads into: the middle of its biggest floor triangle.
+            double best = 0;
+            core::Vec3 room{};
+            for (const core::BuildingCollision::Floor& f : model.floors) {
+                if (f.cell != entrance.cell) continue;
+                const double area = triangle_area(f.a, f.b, f.c);
+                if (area > best) best = area, room = place((f.a + f.b + f.c) * (1.0 / 3));
+            }
+            if (best <= 0) continue;
+            core::Vec3 middle{}, normal{};
+            double bottom = 1e30;
+            for (size_t i = 0; i < entrance.polygon.size(); ++i) {
+                const core::Vec3 p = place(entrance.polygon[i]);
+                const core::Vec3 q = place(entrance.polygon[(i + 1) % entrance.polygon.size()]);
+                middle = middle + p * (1.0 / double(entrance.polygon.size()));
+                normal = normal + core::Vec3{(p.y - q.y) * (p.z + q.z), (p.z - q.z) * (p.x + q.x), (p.x - q.x) * (p.y + q.y)};
+                bottom = std::min(bottom, p.y);
+            }
+            normal.y = 0;
+            if (normal.length() < 1e-9) continue;  // (a hatch in a floor)
+            normal = normal * (1.0 / normal.length());
+            if (std::hypot(middle.x + normal.x - room.x, middle.z + normal.z - room.z) <
+                std::hypot(middle.x - normal.x - room.x, middle.z - normal.z - room.z)) {
+                normal = normal * -1.0;  // (outward: away from its room)
+            }
+            const double in_x = middle.x - normal.x * 1.5, in_z = middle.z - normal.z * 1.5;
+            const core::World::Ground in = world.ground_at(in_x, in_z, bottom + 1.0, 0.5);
+            if (!in.on_floor || std::abs(in.height - bottom) > 2.5) continue;
+            // Out from its sill over what's in front, half a meter at a time,
+            // to the first drop of more than a step (within 6 m); or the
+            // ground in front over its sill by more than a step, which
+            // players drop down off into it (Talus's NSH Base: its door
+            // 0.8 m under the hillside in front of it).
+            const double step_up = core::MoveParams{}.step_up;
+            double last = bottom;
+            for (double d = 0.5; d <= 6.0; d += 0.5) {
+                const double x = middle.x + normal.x * d, z = middle.z + normal.z * d;
+                const core::World::Ground g = world.ground_at(x, z, last + step_up + 0.1, 0.5);
+                if (g.height < -1e8) break;
+                if (g.height - last > step_up) {
+                    if (g.height - last <= sill_jump) {
+                        const double fx = x + normal.x * 0.5, fz = z + normal.z * 0.5;
+                        const double fy = world.ground_at(fx, fz, g.height + step_up + 0.1, 0.5).height;
+                        hops.push_back({{fx, fy, fz}, {in_x, in.height, in_z}});
+                    }
+                    break;
+                }
+                if (last - g.height > step_up) {
+                    if (last - g.height <= sill_jump) {
+                        // (Its foot half a meter on, clear of the ledge's edge.)
+                        const double fx = x + normal.x * 0.5, fz = z + normal.z * 0.5;
+                        const double fy = world.ground_at(fx, fz, g.height + step_up + 0.1, 0.5).height;
+                        hops.push_back({{fx, fy, fz}, {in_x, in.height, in_z}});
+                    }
+                    break;
+                }
+                last = g.height;
+            }
+        }
+    }
+    return hops;
+}
+
 // Whether the segment a..b passes through the (convex, planar) polygon.
 bool segment_through(const core::Vec3& a, const core::Vec3& b, const std::vector<core::Vec3>& polygon) {
     for (size_t i = 1; i + 1 < polygon.size(); ++i) {
@@ -1310,9 +1442,11 @@ int audit_caves(const core::World& world, const core::HubConfig& hub, const std:
                 const core::Vec3 end = way.back();
                 // In, or up onto its sill with a jump (a bunker's door 0.8 m
                 // over the ground in front of it): the way ends at its foot,
-                // under it by no more than a jump.
+                // under it by no more than a jump, and by enough that a jump
+                // is what stopped it (level with it, something else did: the
+                // Rancher's house's front door, its box's face across it).
                 in = (std::hypot(end.x - inside.x, end.z - inside.z) <= 1.5 && std::abs(end.y - inside.y) <= 2.0) ||
-                     (std::hypot(end.x - middle.x, end.z - middle.z) <= 2.5 && bottom - end.y >= -0.5 &&
+                     (std::hypot(end.x - middle.x, end.z - middle.z) <= 2.5 && bottom - end.y > 0.25 &&
                       bottom - end.y <= sill_jump);
                 if (!in) continue;
                 // And back out to the open ground (anywhere 3 m or more out
@@ -2035,6 +2169,11 @@ int main(int argc, char** argv) {
             core::NavGrid::Settings settings;
             settings.max_expansions = 2'000'000;
             settings.clearance = clearance;
+            // --quests walks as a player does, up slopes as steep as a player
+            // walks (as --caves walks to its rooms and spots), no bot's
+            // margin: the Squill cave's bowl by Mos Eisley is walked down
+            // into at 50 to 55 degrees.
+            if (quests) settings.slope_margin = 0;
             const core::NavGrid grid(*world, field, core::MoveParams{}, settings);
             if (caves) {
                 core::NavGrid::Settings steep_settings = settings;
@@ -2605,31 +2744,70 @@ int main(int argc, char** argv) {
                 }
                 return stops;
             };
+            // (Read when a spot first needs them.)
+            std::vector<SillHop> hops;
+            bool hops_read = false;
             // Walked to from round a spot out in the country (the first
             // walkable starts on rings 40, 60 and 25 m out, a few each, then
-            // the lifts near it ridden from the first two), `there` saying
+            // the lifts near it ridden from the first two, then the sills
+            // jumped up onto near it), `there` saying
             // whether a way ends close enough: how many starts were tried,
             // and whether one got there.
-            const auto walk_in = [&](core::Vec3 target, const auto& there) {
+            // `also`: other spots in its reach, on its floor, tried after it
+            // from each place (the Emperor, by his throne, where the grid's
+            // cell under him has only the floor 20 m down).
+            const auto walk_in = [&](core::Vec3 target, const auto& there, const std::vector<core::Vec3>& also = {}) {
+                const auto gets_there = [&](core::Vec3 from) {
+                    if (there(grid.find_path(from, target))) return true;
+                    for (const core::Vec3& other : also) {
+                        if (there(grid.find_path(from, other))) return true;
+                    }
+                    return false;
+                };
                 int tried = 0;
                 std::vector<core::Vec3> starts;
                 // Then 90 m out, with as many tries again: over a building's
                 // deep rooms (Stonewell Labs' critter cell, 47 m under its
                 // hill) what's nearer is the hill.
+                // (Each ring's tries spread round it, not its first half only:
+                // with slopes as steep as a player climbs walkable, the six
+                // first starts round Talus's NSH Base were all on the hill
+                // behind it, cut off from its door.)
                 for (const double ring : {40.0, 60.0, 25.0, 90.0}) {
-                    for (int k = 0; k < 12 && tried < (ring > 60.0 ? 12 : 6); ++k) {
+                    for (const int k : {0, 6, 3, 9, 1, 7, 4, 10, 2, 8, 5, 11}) {
+                        if (tried >= (ring > 60.0 ? 12 : 6)) break;
                         const double a = k * std::numbers::pi / 6;
                         const core::Vec3 from =
                             on_ground(*world, {target.x + std::cos(a) * ring, 0.0, target.z + std::sin(a) * ring});
                         if (!grid.walkable(from) || world->swim_floor_at(from.x, from.z)) continue;
                         ++tried;
                         if (starts.size() < 2) starts.push_back(from);
-                        if (there(grid.find_path(from, target))) return std::pair{tried, true};
+                        if (gets_there(from)) return std::pair{tried, true};
                     }
                 }
                 for (const core::Vec3& start : starts) {
                     for (const core::Vec3& stop : ridden_near(start, target)) {
-                        if (there(grid.find_path(stop, target))) return std::pair{tried, true};
+                        if (gets_there(stop)) return std::pair{tried, true};
+                    }
+                }
+                // Then jumped up onto a building's sill (or the porch in
+                // front of it) within 150 m: a way from a start that ends at
+                // the ledge's foot, and on from inside.
+                if (!hops_read) {
+                    hops = sill_hops(*world, planet.bake);
+                    hops_read = true;
+                }
+                for (const SillHop& hop : hops) {
+                    if (std::hypot(hop.foot.x - target.x, hop.foot.z - target.z) > 150) continue;
+                    if (!gets_there(hop.inside)) continue;
+                    for (const core::Vec3& start : starts) {
+                        const std::vector<core::Vec3> way = grid.find_path(start, hop.foot);
+                        if (way.empty()) continue;
+                        const core::Vec3 end = way.back();
+                        if (std::hypot(end.x - hop.foot.x, end.z - hop.foot.z) <= 1.0 &&
+                            std::abs(end.y - hop.foot.y) <= 0.6) {
+                            return std::pair{tried, true};
+                        }
                     }
                 }
                 return std::pair{tried, false};
@@ -2686,19 +2864,22 @@ int main(int argc, char** argv) {
                     core::Vec3 at, feet, target;
                     bool has_height, used;
                     double spot_reach;
+                    std::vector<core::Vec3> also;  // (check_spot's other spots in its reach)
                 };
                 // Where a way there may end: within the spot's reach (a use
                 // step's radius, a camp's or lair's spread), on its floor if
                 // it has a height; a used object with a height, as the
                 // server allows, from 10 m under that height to 3 m over it
                 // (Corellia's ryll crates, at Galaxies' heights, were 11 m
-                // under our bunker's floors).
+                // under our bunker's floors), not only on its floor (a
+                // terminal 2.7 m over the floor of the Darkwalker cave by
+                // Theed is used from that floor).
                 const auto ends_at = [](const std::vector<core::Vec3>& path, core::Vec3 at, core::Vec3 feet,
                                         core::Vec3 target, bool has_height, bool used, double spot_reach) {
                     if (path.empty()) return false;
                     const core::Vec3 end = path.back();
                     return std::hypot(end.x - feet.x, end.z - feet.z) <= std::max(spot_reach, 1.5) &&
-                           (!has_height || std::abs(end.y - target.y) <= 2.5) &&
+                           (!has_height || used || std::abs(end.y - target.y) <= 2.5) &&
                            (!has_height || !used || (end.y <= at.y + 3.0 && end.y >= at.y - 10.0));
                 };
                 std::vector<core::Vec3> walked_to;
@@ -2743,10 +2924,52 @@ int main(int argc, char** argv) {
                             return;
                         }
                     }
+                    // Else up to 3 other walkable spots in its reach (half and
+                    // nine tenths of it out, spread round it), on its floor:
+                    // what the grid's cell round one spot holds isn't what a
+                    // player standing in reach of it has (the Emperor's throne
+                    // room's floor, 2.5 m from him).
+                    // With no height, the server asks only how far it is flat,
+                    // so a floor under the top one counts too: up to 2 more spots
+                    // on the floor a man's height over the terrain (the Warren's
+                    // Access Panel, by its door in the hall, under its roof).
+                    std::vector<core::Vec3> also;
+                    const auto low_floor = [&](double x, double z) {
+                        const double terrain = world->terrain().height_at(x, z);
+                        const core::World::Ground g =
+                            world->ground_at(x, z, terrain + 1.8 != 0.0 ? terrain + 1.8 : 1e-3, 0.5);
+                        return core::Vec3{x, g.on_floor ? g.height : terrain, z};
+                    };
+                    size_t low = 0;
+                    for (const double r : {0.0, spot_reach * 0.5, spot_reach * 0.9}) {
+                        if (r > 0.0 && r < 1.0) continue;
+                        for (const int k : {0, 4, 2, 6, 1, 5, 3, 7}) {
+                            if (r == 0.0 && k != 0) break;
+                            const double a = k * std::numbers::pi / 4;
+                            const double x = feet.x + std::cos(a) * r, z = feet.z + std::sin(a) * r;
+                            if (r > 0.0 && also.size() - low < 3) {
+                                const core::Vec3 p = on_ground(*world, {x, has_height ? at.y : 0.0, z});
+                                if ((!has_height || std::abs(p.y - at.y) <= 2.5) && grid.walkable(p) &&
+                                    (has_height || !world->swim_floor_at(p.x, p.z)))
+                                    also.push_back(p);
+                            }
+                            if (!has_height && low < 2) {
+                                const core::Vec3 p = low_floor(x, z);
+                                if (std::abs(p.y - on_ground(*world, {x, 0.0, z}).y) > 1.0 && grid.walkable(p) &&
+                                    !world->swim_floor_at(p.x, p.z)) {
+                                    also.push_back(p);
+                                    ++low;
+                                }
+                            }
+                        }
+                    }
                     // Walked to from round it.
-                    const auto [tried, in] = walk_in(target, [&](const std::vector<core::Vec3>& path) {
-                        return ends_at(path, at, feet, target, has_height, used, spot_reach);
-                    });
+                    const auto [tried, in] = walk_in(
+                        target,
+                        [&](const std::vector<core::Vec3>& path) {
+                            return ends_at(path, at, feet, target, has_height, used, spot_reach);
+                        },
+                        also);
                     if (in) {
                         walked_to.push_back(target);
                         return;
@@ -2755,7 +2978,7 @@ int main(int argc, char** argv) {
                         {std::format("  {} {} at {:.0f} {:.0f}{}",
                                      tried == 0 ? "NO WAY IN (nothing walkable round it)" : "SHUT IN", what, -at.x,
                                      at.z, has_height ? std::format(" (height {:.1f})", at.y) : ""),
-                         at, feet, target, has_height, used, spot_reach});
+                         at, feet, target, has_height, used, spot_reach, also});
                 };
                 // A race (raced on a speeder, which hovers over water): each
                 // checkpoint's ring open to a speeder (race_ring: on walkable
@@ -2821,7 +3044,10 @@ int main(int argc, char** argv) {
                                            step.spots[i], step.spot_heights, std::max(step.radius, 2.0), true);
                             }
                         } else if (step.kind == core::QuestStepKind::go_to && step.where) {
-                            check_spot(where + " (go to)", *step.where, false, std::min(step.radius, 20.0), false);
+                            // (Anywhere within its radius, across, finishes it:
+                            // QuestBook's flat_distance. Blueleaf Temple's
+                            // middle, 100 m, is inside its solid core.)
+                            check_spot(where + " (go to)", *step.where, false, step.radius, false);
                         } else if (step.kind == core::QuestStepKind::race) {
                             check_race(where, step);
                         }
@@ -2896,12 +3122,20 @@ int main(int argc, char** argv) {
                         std::sort(near.begin(), near.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
                         if (near.size() > 8) near.resize(8);
                         bool in = false;
-                        for (const auto& [d, from] : near) {
+                        for (size_t n = 0; n < near.size(); ++n) {
+                            const core::Vec3 from = near[n].second;
                             if (ends_at(grid.find_path(from, it->target), it->at, it->feet, it->target,
                                         it->has_height, it->used, it->spot_reach)) {
                                 in = true;
                                 break;
                             }
+                            // (Its other spots from the nearest three only.)
+                            if (n >= 3) continue;
+                            for (const core::Vec3& other : it->also) {
+                                in = in || ends_at(grid.find_path(from, other), it->at, it->feet, it->target,
+                                                   it->has_height, it->used, it->spot_reach);
+                            }
+                            if (in) break;
                         }
                         if (in) {
                             walked_to.push_back(it->target);
