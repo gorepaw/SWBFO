@@ -444,6 +444,30 @@ void test_trail() {
           near(trail_distance(gentle, 83, -36), 5, 1e-9));
     CHECK(near(trail_bed_half(gentle, 4), 1 + 4 * std::sqrt(2.0), 1e-9));
     CHECK(gentle.flora);
+
+    // Cut = no: a hill laid against higher ground raises the ground and no
+    // more, its bed included (a cave's tunnel out of the ground beside a
+    // ridge: banked both ways, the ridge was cut down to the hill).
+    for (const bool cut : {true, false}) {
+        TerrainGrid ridge = level_grid(201, 0);
+        for (int row = 0; row < 201; ++row) {
+            for (int column = 121; column < 201; ++column) ridge.heights[ridge.index(column, row)] = 40;  // x > 20
+        }
+        TerrainTrail hill;
+        hill.points = {{-20, 0, 10}, {30, 0, 10}};
+        hill.width = 4;
+        hill.cut = cut;
+        TrailLay hill_lay;
+        lay_trails(ridge, {hill}, hill_lay);
+        CHECK(near(ridge.sample_world(0, 0), 10, 0.01));                    // the bed on the low ground
+        CHECK(near(ridge.sample_world(0, 6), 10 - std::tan(35 * 3.14159265358979323846 / 180) * 3, 0.01));  // banked down beside it (the bed to z 3)
+        if (cut) {
+            CHECK(near(ridge.sample_world(28, 0), 10, 0.01) && ridge.sample_world(40, 0) < 40);
+        } else {
+            CHECK(near(ridge.sample_world(28, 0), 40, 0.01) && near(ridge.sample_world(40, 0), 40, 0.01) &&
+                  near(ridge.sample_world(25, 10), 40, 0.01));              // the ridge as it was
+        }
+    }
 }
 
 } // namespace

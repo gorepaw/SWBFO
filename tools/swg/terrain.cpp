@@ -9,6 +9,7 @@
 #include <optional>
 #include <stdexcept>
 #include <thread>
+#include <tuple>
 #include <unordered_map>
 
 #include "swg/iff.h"
@@ -1850,7 +1851,9 @@ void lay_trails(TerrainGrid& grid, const std::vector<TerrainTrail>& trails, Trai
                     const double d = std::hypot(p.x - px, p.z - pz);
                     if (d <= best) best = d, nearest = &p;
                 }
-                if (nearest) {
+                // (Cut = no: only where it's over the ground there; where
+                // the ground's higher, nothing's laid, nor banked from it.)
+                if (nearest && (trail.cut || nearest->h > grid.heights[grid.index(column, row)])) {
                     bed[grid.index(column, row)] = float(nearest->h);
                     laid_by[grid.index(column, row)] = int16_t(which);
                 }
@@ -1865,15 +1868,15 @@ void lay_trails(TerrainGrid& grid, const std::vector<TerrainTrail>& trails, Trai
         any = true;
     }
     if (!any) return;
-    // Banks: beside it no steeper than `bank_degrees` up or down, out to
-    // `reach` (each trail's own, else the lay's; trails banking alike
-    // together); where both can't hold, halfway.
+    // Banks: beside it no steeper than `bank_degrees` up or down (only up
+    // from it if it doesn't cut), out to `reach` (each trail's own, else the
+    // lay's; trails banking alike together); where both can't hold, halfway.
     const auto bank_of = [&](const TerrainTrail& t) {
-        return std::pair{std::isnan(t.bank_degrees) ? lay.bank_degrees : t.bank_degrees,
-                         std::isnan(t.reach) ? lay.reach : t.reach};
+        return std::tuple{std::isnan(t.bank_degrees) ? lay.bank_degrees : t.bank_degrees,
+                          std::isnan(t.reach) ? lay.reach : t.reach, t.cut};
     };
     std::vector<float> lower(size, -unbounded), upper(size, unbounded);
-    std::vector<std::pair<double, double>> done;
+    std::vector<std::tuple<double, double, bool>> done;
     for (const TerrainTrail& trail : trails) {
         const auto banking = bank_of(trail);
         if (std::find(done.begin(), done.end(), banking) != done.end()) continue;
@@ -1886,9 +1889,14 @@ void lay_trails(TerrainGrid& grid, const std::vector<TerrainTrail>& trails, Trai
             some = true;
         }
         if (!some) continue;
-        const double bank = std::tan(banking.first * pi / 180);
-        carry_bounds(n, s, bank, banking.second, true, low);
-        carry_bounds(n, s, bank, banking.second, false, high);
+        const auto [degrees, reach, cuts] = banking;
+        const double bank = std::tan(degrees * pi / 180);
+        carry_bounds(n, s, bank, reach, true, low);
+        if (cuts) {
+            carry_bounds(n, s, bank, reach, false, high);
+        } else {
+            std::fill(high.begin(), high.end(), unbounded);
+        }
         for (size_t i = 0; i < size; ++i) {
             lower[i] = std::max(lower[i], low[i]);
             upper[i] = std::min(upper[i], high[i]);

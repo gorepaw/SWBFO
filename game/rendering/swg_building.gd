@@ -27,6 +27,7 @@ static func load_lit(path: String) -> Node3D:
 	var open_rooms: Array[bool] = []  # and whether each sees its outside (Galaxies' can_see_parent)
 	var exits: Array = []  # and the planes of their doorways out to the street (Array[Plane])
 	var beyond: Array[NodePath] = []  # parts of rooms out past the outside (BEYOND)
+	var room_cells: Array[int] = []  # and the cell each of rooms is
 	for i in cells.size():
 		var cell: Dictionary = cells[i]
 		var mesh := building.find_child(cell["name"] + "_mesh", true, false) as MeshInstance3D
@@ -40,6 +41,7 @@ static func load_lit(path: String) -> Node3D:
 				past.visible = false  # (until the camera's in one of its rooms: update_exteriors)
 				beyond.append(building.get_path_to(past))
 			rooms.append(bounds)
+			room_cells.append(i)
 			floors.append(_floor_of(building, cell["name"]))
 			room_lights.append(cell["lights"])
 			open_rooms.append(bool(cell.get("can_see_parent", false)))
@@ -62,6 +64,8 @@ static func load_lit(path: String) -> Node3D:
 		_keep_portals(building, layout)
 		if not beyond.is_empty():
 			building.set_meta(BEYOND, beyond)
+		if str(layout.get("source", "")).get_file().contains("cave"):
+			_keep_cave_rooms(building, layout, room_cells, exits)
 		var all := rooms[0]
 		for room in rooms:
 			all = all.merge(room)
@@ -85,6 +89,11 @@ const LAYOUT := "swg_layout"      # its sidecar as read (cells, their portals, p
 # the street past their back wall (bug report 228).
 const BEYOND := "swg_beyond"
 const PORTALS := "swg_portals"  # its portals' outlines (PackedVector3Array each, its space)
+# A cave's rooms as they're drawn from outside (_keep_cave_rooms):
+# {"mouths": its rooms with a doorway out, "deep": the rest, "plugs": the
+# panels in the doorways from the first to the second}, NodePaths from it,
+# and "exits": the planes of its doorways out (facing out).
+const CAVE := "swg_cave"
 const CELL_PORTALS := "swg_cell_portals"  # by cell (0: the outside), its portals: [[portal, target cell], ...]
 const PIVOT_REACH := 30.0  # m: a camera farther than this from its pivot isn't walked to (_room_along)
 const DOORWAY_DEPTH := 2.0  # m either side of an inner doorway's portal that its passage reaches
@@ -135,6 +144,75 @@ static func _inner_doorways(layout: Dictionary) -> Array:
 				planes.append(Plane(side, side.dot(a) - DOORWAY_INSET))
 			out.append({"box": box, "planes": planes, "normal": normal})
 	return out
+
+
+# A cave (its sidecar's source a cave's .pob) is drawn from outside as
+# Galaxies draws a building's rooms, only through its doorways out: its rooms
+# with a doorway out (its mouth's) only while the camera's in front of one of
+# those doorways, and the rooms deeper in only while the camera's in one of
+# its rooms (update_exteriors). Caves' rooms run on into their hills, and out
+# of them in places, which Galaxies never drew from outside: a cave's rock
+# hung in the air behind its hill or stood out of its slope (Naboo's Mummer
+# cave 50 m, Lok's south of the volcano 88 m, Dathomir's in the canyon wall
+# north-west of the Nightsister stronghold 76 m; admin reports 376, 377:
+# "all crazy from behind"). Meanwhile a dark panel (its outline, unlit)
+# stands in each doorway from a mouth room to a deeper one, so a camera
+# looking in sees the dark of the tunnel on, not the sky.
+static func _keep_cave_rooms(building: Node3D, layout: Dictionary, room_cells: Array[int], exits: Array) -> void:
+	var cells: Array = layout["cells"]
+	var portals: Array = layout.get("portals", [])
+	var opened := {}  # cells with a doorway out
+	for i in room_cells:
+		for portal: Dictionary in (cells[i] as Dictionary).get("portals", []):
+			if int(portal.get("target_cell", -1)) == 0:
+				opened[i] = true
+	if opened.is_empty():
+		return
+	var mouths: Array[NodePath] = []
+	var deep: Array[NodePath] = []
+	var plugs: Array[NodePath] = []
+	var planes: Array[Plane] = []
+	var dark: StandardMaterial3D = null
+	for r in room_cells.size():
+		var cell: Dictionary = cells[room_cells[r]]
+		var mesh := building.find_child(cell["name"] + "_mesh", true, false) as MeshInstance3D
+		if not opened.has(room_cells[r]):
+			mesh.visible = false  # (until the camera's in one of its rooms)
+			deep.append(building.get_path_to(mesh))
+			continue
+		mouths.append(building.get_path_to(mesh))
+		planes.append_array(exits[r] as Array)
+		for portal: Dictionary in cell.get("portals", []):
+			var target := int(portal.get("target_cell", -1))
+			var index := int(portal.get("portal", -1))
+			if target <= 0 or opened.has(target) or index < 0 or index >= portals.size() \
+					or (portals[index] as Array).size() < 3:
+				continue
+			var outline := PackedVector3Array()
+			for v: Array in portals[index]:
+				outline.append(vec3(v))
+			var fan := PackedVector3Array()
+			for k in range(1, outline.size() - 1):
+				fan.append_array([outline[0], outline[k], outline[k + 1]])
+			var arrays := []
+			arrays.resize(Mesh.ARRAY_MAX)
+			arrays[Mesh.ARRAY_VERTEX] = fan
+			var quad := ArrayMesh.new()
+			quad.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			if dark == null:
+				dark = StandardMaterial3D.new()
+				dark.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+				dark.cull_mode = BaseMaterial3D.CULL_DISABLED
+				dark.albedo_color = Color.BLACK
+			quad.surface_set_material(0, dark)
+			var plug := MeshInstance3D.new()
+			plug.name = "%s_plug_%d" % [cell["name"], index]
+			plug.mesh = quad
+			plug.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			building.add_child(plug)
+			plug.owner = building
+			plugs.append(building.get_path_to(plug))
+	building.set_meta(CAVE, {"mouths": mouths, "deep": deep, "plugs": plugs, "exits": planes})
 
 
 # Keeps the layout's portals (their outlines, the building's space) and which
@@ -451,7 +529,7 @@ static func with_rooms(parent: Node) -> Array[Node3D]:
 # corridor where its front wall and roof were, cut off at a hard edge (bug
 # report 91).
 # What of its rooms reaches out past its outside (BEYOND) is drawn only while
-# the camera's in one of them.
+# the camera's in one of them, and a cave's rooms as _keep_cave_rooms says.
 # A camera in none of a building's rooms (in a wall, over a gap in the
 # floors) while its pivot (`pivot`: the head or the ridden mount it looks out
 # from) is in one is in the room the line out to it reaches (_room_along).
@@ -484,8 +562,39 @@ static func update_exteriors(buildings: Array[Node3D], camera: Vector3, pivot :=
 			var past := building.get_node_or_null(path) as Node3D
 			if past != null and past.visible != inside:
 				past.visible = inside
+		if building.has_meta(CAVE):
+			_show_cave_rooms(building, camera, inside)
 		in_any = in_any or inside
 	return in_any
+
+
+# Caves the camera's too far from to be in (none of those update_exteriors
+# is asked about: game_session's): drawn as from outside (_show_cave_rooms).
+static func update_far_caves(buildings: Array[Node3D], camera: Vector3) -> void:
+	for building in buildings:
+		if is_instance_valid(building) and building.has_meta(CAVE):
+			_show_cave_rooms(building, camera, false)
+
+
+# A cave's rooms (CAVE) for a camera at `camera` (global), `inside` one of
+# them or not.
+static func _show_cave_rooms(building: Node3D, camera: Vector3, inside: bool) -> void:
+	var cave: Dictionary = building.get_meta(CAVE)
+	var front := inside
+	if not front:
+		var local := building.global_transform.affine_inverse() * camera
+		var exits: Array = cave["exits"]
+		front = exits.is_empty()
+		for plane: Plane in exits:
+			if plane.distance_to(local) > 0.0:
+				front = true
+				break
+	for key: String in ["mouths", "deep", "plugs"]:
+		var shown := front if key == "mouths" else (inside if key == "deep" else not inside)
+		for path: NodePath in cave[key]:
+			var node := building.get_node_or_null(path) as Node3D
+			if node != null and node.visible != shown:
+				node.visible = shown
 
 
 const SHELL := "swg_shell"  # its outside's shell, whole (after _split_exterior)

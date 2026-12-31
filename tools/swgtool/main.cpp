@@ -1094,8 +1094,8 @@ std::vector<GroundMark> ground_marks(TreLibrary& library, const std::vector<Snap
 // The [trail]s in hub files (a town's, a Legacy site's): Points = x z[ y],
 // x z[ y], ... (Galaxies x z; y pins its height there), Width, and
 // optionally Bank (degrees) and Reach (meters): how steep and how far out
-// the land beside it is banked (default 35, 60), and Flora = no (nothing
-// grows on its bed: export-flora).
+// the land beside it is banked (default 35, 60), Flora = no (nothing
+// grows on its bed: export-flora) and Cut = no (it only raises the ground).
 std::vector<TerrainTrail> read_trails(const std::vector<std::string>& trail_files) {
     std::vector<TerrainTrail> trails;
     for (const std::string& trails_path : trail_files) {
@@ -1118,6 +1118,7 @@ std::vector<TerrainTrail> read_trails(const std::vector<std::string>& trail_file
             if (const auto bank = section.get("Bank")) trail.bank_degrees = std::stod(*bank);
             if (const auto reach = section.get("Reach")) trail.reach = std::stod(*reach);
             if (const auto flora = section.get("Flora")) trail.flora = *flora != "no";
+            if (const auto cut = section.get("Cut")) trail.cut = *cut != "no";
             if (trail.points.size() < 2) {
                 throw std::runtime_error(trails_path + ": a [trail] needs two Points or more");
             }

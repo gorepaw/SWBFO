@@ -12,6 +12,7 @@ const STARPORT := "res://imported_assets/terrain/tatooine_mos_eisley_city/mun_ta
 const CANTINA := "res://imported_assets/terrain/tatooine_mos_eisley_city/thm_tato_cantina.gltf"
 const DESPOT := "res://imported_assets/terrain/tatooine_mos_eisley_city/thm_tato_lucky_despot.gltf"
 const THEATER := "res://imported_assets/terrain/tatooine_mos_eisley_city/mun_tato_guild_theater_s01.gltf"
+const CAVE := "res://imported_assets/terrain/naboo_city/thm_all_cave_s01_damprock.gltf"  # (the Mummer cave's)
 
 var _failures := 0
 
@@ -270,6 +271,59 @@ func _starport_rider_camera() -> void:
 	building.queue_free()
 
 
+# A cave is drawn from outside only through its mouth, as Galaxies draws
+# rooms: its mouth's room while the camera's in front of the doorway out,
+# the rooms deeper in only from inside, and a dark panel in the doorway from
+# the first to the second meanwhile (admin reports 376, 377: rock out of the
+# hill behind the Mummer cave, "all crazy from behind").
+func _cave_from_outside() -> void:
+	var building := SwgBuilding.load_lit(CAVE)
+	_check(building != null, "the cave loads")
+	if building == null:
+		return
+	root.add_child(building)
+	var cave: Dictionary = building.get_meta(SwgBuilding.CAVE, {})
+	_check((cave.get("mouths", []) as Array).size() == 1 and (cave.get("deep", []) as Array).size() == 10,
+			"one mouth room (r1), ten deeper in")
+	_check((cave.get("plugs", []) as Array).size() == 1 and (cave.get("exits", []) as Array).size() == 1,
+			"one doorway from the mouth on (r1 to r2), one out")
+	if (cave.get("plugs", []) as Array).size() != 1 or (cave.get("exits", []) as Array).size() != 1:
+		return
+	var mouth := building.find_child("r1_mesh", true, false) as Node3D
+	var deep := building.find_child("r4_mesh", true, false) as Node3D
+	var plug := building.get_node(cave["plugs"][0]) as MeshInstance3D
+	_check(mouth.visible and not deep.visible and plug.visible, "loaded: the mouth drawn, r4 not, the panel up")
+	var portals: Array = building.get_meta(SwgBuilding.PORTALS)
+	var door: PackedVector3Array = portals[0]  # r1's doorway out
+	var middle := (door[0] + door[1] + door[2] + door[3]) / 4.0
+	var out: Plane = cave["exits"][0]
+	var list: Array[Node3D] = [building]
+	var front := middle + out.normal * 6.0
+	SwgBuilding.update_exteriors(list, building.global_transform * front)
+	_check(SwgBuilding.room_at(building, building.global_transform * front) < 0 and mouth.visible and not deep.visible
+			and plug.visible, "6 m out in front of the mouth: the mouth drawn, r4 not, the panel up")
+	var behind := middle - out.normal * 60.0 + Vector3(0, 40, 0)
+	SwgBuilding.update_exteriors(list, building.global_transform * behind)
+	_check(SwgBuilding.room_at(building, building.global_transform * behind) < 0 and not mouth.visible
+			and not deep.visible, "behind the hill: none of it drawn")
+	var floors: Array = building.get_meta(SwgBuilding.FLOORS)
+	var f: PackedVector3Array = floors[0]
+	var inside := (f[0] + f[1] + f[2]) / 3.0 + Vector3(0, 1.7, 0)
+	SwgBuilding.update_exteriors(list, building.global_transform * inside)
+	_check(SwgBuilding.room_at(building, building.global_transform * inside) == 0 and mouth.visible and deep.visible
+			and not plug.visible, "in the mouth's room: all of it drawn, the panel down")
+	SwgBuilding.update_exteriors(list, Vector3(1e12, 1e12, 1e12))
+	SwgBuilding.update_far_caves(list, building.global_transform * (middle - out.normal * 900.0))
+	_check(not mouth.visible and not deep.visible and plug.visible, "900 m behind it: none of it drawn")
+	SwgBuilding.update_far_caves(list, building.global_transform * (middle + out.normal * 900.0))
+	_check(mouth.visible and not deep.visible and plug.visible, "900 m out in front: the mouth drawn")
+	var cantina := SwgBuilding.load_lit(CANTINA)
+	_check(cantina != null and not cantina.has_meta(SwgBuilding.CAVE), "a cantina isn't a cave")
+	if cantina != null:
+		cantina.free()
+	building.queue_free()
+
+
 func _process(_delta: float) -> bool:
 	var building := SwgBuilding.load_lit(FILE)
 	root.add_child(building)
@@ -355,5 +409,6 @@ func _process(_delta: float) -> bool:
 	_despot_front_door()
 	_theater_backstage()
 	_starport_rider_camera()
+	_cave_from_outside()
 	quit(1 if _failures > 0 else 0)
 	return true

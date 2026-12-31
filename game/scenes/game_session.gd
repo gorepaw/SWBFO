@@ -5944,6 +5944,13 @@ func _pick_near(at: Vector3) -> void:
 	if not left.is_empty():
 		SwgBuilding.update_exteriors(left, Vector3(1e12, 1e12, 1e12))  # (from nowhere near: outside)
 	_near_rooms = rooms
+	# Caves farther off: their mouths' rooms drawn only from in front of them.
+	var far_caves: Array[Node3D] = []
+	for building in _buildings_with_rooms:
+		if is_instance_valid(building) and building.has_meta(SwgBuilding.CAVE) and not rooms.has(building):
+			far_caves.append(building)
+	if not far_caves.is_empty():
+		SwgBuilding.update_far_caves(far_caves, eye)
 
 
 # Who's drawn that could stand in a room: us and everyone near (RoomLights).

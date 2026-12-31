@@ -412,6 +412,12 @@ struct TerrainTrail {
     // tree or rock (swgtool export-flora --trails): a pad levelled for a
     // ship in a wood (Dathomir's Trade Outpost).
     bool flora = true;
+    // False (Cut = no): it only raises the ground, its bed and its banks,
+    // never lowers it: a hill laid over a cave's tunnel where the tunnel
+    // runs out of the ground beside higher ground (Talus's Selonian Den
+    // under its ridge: banked both ways, it cut the ridge 59 m down;
+    // admin reports 376, 377).
+    bool cut = true;
 };
 // How far (x, z) is from a trail's line, and the half width of its bed (as
 // lay_trails lays it on samples `spacing` apart: half its width and a
