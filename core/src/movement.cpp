@@ -330,8 +330,14 @@ MoveState simulate_move(const MoveState& state, const MoveInput& input, const Wo
         next.velocity.x = next.velocity.z = 0;
     }
     // Over a seam narrower than a body (in Mygeeto's floor), on the floor
-    // both sides of it.
-    World::Ground ground = world.support_at(position.x, position.z, state.position.y, params.step_up);
+    // both sides of it. A lid in the terrain holds it only off the terrain
+    // (MoveState::on_floor), never one standing under the ground (on a
+    // cave's floor, put there: a spawn's state knows nothing of it).
+    const bool lids_hold =
+        !state.on_floor &&
+        !(state.grounded && state.position.y < world.terrain().height_at(state.position.x, state.position.z) - 0.05);
+    constexpr double seam = 0.25;
+    World::Ground ground = world.support_at(position.x, position.z, state.position.y, params.step_up, seam, lids_hold);
 
     // Terrain too steep to walk up: stay put horizontally. (Building floors
     // are walkable by definition; their stairs are ramps.)
@@ -340,7 +346,7 @@ MoveState simulate_move(const MoveState& state, const MoveInput& input, const Wo
     // (fast, or falling onto a hillside): onto it if it's walkable, else
     // stay put horizontally; never under it (bug report 30).
     if (const auto rise = world.terrain_rise(state.position, position.x, position.z,
-                                             state.position.y + params.step_up);
+                                             state.position.y + params.step_up, lids_hold);
         rise && rise->height > ground.height) {
         if (rise->normal.y >= min_normal_y) {
             ground = *rise;
@@ -348,14 +354,14 @@ MoveState simulate_move(const MoveState& state, const MoveInput& input, const Wo
             position.x = state.position.x;
             position.z = state.position.z;
             next.velocity.x = next.velocity.z = 0;
-            ground = world.support_at(position.x, position.z, state.position.y, params.step_up);
+            ground = world.support_at(position.x, position.z, state.position.y, params.step_up, seam, lids_hold);
         }
     }
     if (next.grounded && !ground.on_floor && ground.height > state.position.y && ground.normal.y < min_normal_y) {
         position.x = state.position.x;
         position.z = state.position.z;
         next.velocity.x = next.velocity.z = 0;
-        ground = world.support_at(position.x, position.z, state.position.y, params.step_up);
+        ground = world.support_at(position.x, position.z, state.position.y, params.step_up, seam, lids_hold);
     }
     // Into the void under the terrain (out of a building's cellar sideways,
     // off a cave floor's edge): the earth stops it, as a wall would.
@@ -364,7 +370,7 @@ MoveState simulate_move(const MoveState& state, const MoveInput& input, const Wo
         position.x = state.position.x;
         position.z = state.position.z;
         next.velocity.x = next.velocity.z = 0;
-        ground = world.support_at(position.x, position.z, state.position.y, params.step_up);
+        ground = world.support_at(position.x, position.z, state.position.y, params.step_up, seam, lids_hold);
     }
     // A landed ship's top a step or less over its feet, under its middle:
     // stood on, as a floor (a wing, or a hull jumped onto).
@@ -391,6 +397,7 @@ MoveState simulate_move(const MoveState& state, const MoveInput& input, const Wo
             next.grounded = true;
         }
     }
+    if (next.grounded) next.on_floor = ground.on_floor;
     next.position = position;
     return next;
 }

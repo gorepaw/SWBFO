@@ -1442,7 +1442,10 @@ int audit_caves(const core::World& world, const core::HubConfig& hub, const std:
             if (t.cell <= 0) continue;
             const core::Vec3 m = (t.a + t.b + t.c) * (1.0 / 3);
             const double over = world.terrain().height_at(m.x, m.z) - m.y;
-            if (over < 0.3 || over > 2.2 || world.terrain().cut_at(m.x, m.z)) continue;
+            // (A lid isn't there from under it: TerrainHoles::lid_cell.)
+            if (over < 0.3 || over > 2.2 || world.terrain().cut_at(m.x, m.z) || world.terrain().lid_at(m.x, m.z)) {
+                continue;
+            }
             // (Another floor of it over this one, under the terrain: an upper storey's.)
             bool covered = false;
             for (const double h : floors_at(m.x, m.z, false)) covered = covered || (h > m.y + 0.3 && h < m.y + over);

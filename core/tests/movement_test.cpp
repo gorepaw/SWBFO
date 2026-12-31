@@ -844,6 +844,106 @@ void test_cellar_under_a_hole() {
     CHECK(cut_world.fallen_out({-10, -30, 20}));
 }
 
+// A lid in the terrain (TerrainHoles::lid_cell): the ground a little over a
+// cave's floor carried over its drawn rock (admin report 379). It holds
+// anyone who comes onto it off the terrain, walking or falling from a jump,
+// and from under it, on the cave's floor, it isn't there: nobody there is
+// pushed up onto it, and a body walking off a ledge in the room onto it
+// falls on through to the floor. Shots go up through it, not down.
+void test_terrain_lids() {
+    Heightfield flat = make_ground([](double, double) { return 0.0; });
+    TerrainHoles lids;
+    lids.x0 = -50;
+    lids.z0 = 40;
+    lids.cell = 0.25;
+    lids.width = 56;    // x -50..-36
+    lids.height = 80;   // z 40..60
+    lids.cells.assign(size_t(lids.width * lids.height), 0);
+    for (int row = 0; row < lids.height; ++row) {
+        for (int column = 0; column < lids.width; ++column) lids.lid(column, row);
+    }
+    TerrainHoles mixed = lids;  // a taken-away cell stays taken away; a hidden one becomes a lid
+    mixed.cells.assign(mixed.cells.size(), 0);
+    mixed.set(0, 0);
+    mixed.lid(0, 0);
+    mixed.hide(1, 0);
+    mixed.lid(1, 0);
+    CHECK(mixed.cells[0] == 1 && mixed.cells[1] == TerrainHoles::lid_cell);
+    flat.set_holes(lids);
+    CHECK(flat.lid_at(-45, 50) && !flat.cut_at(-45, 50) && !flat.hole_at(-45, 50) && !flat.lid_at(-30, 50));
+    // The cave's floor 0.4 m under the ground (x -50..-40), and a ledge in
+    // the room a meter over the ground (x -40..-36).
+    MapCollision cave;
+    add_box(cave, {-50, -1.4, 40}, {-40, -0.4, 60});
+    add_box(cave, {-40, 0, 40}, {-36, 1, 60});
+    World world(flat);
+    world.add_map_collision(cave);
+    CHECK(near(world.ground_at(-45, 50, 0, 0.5).height, 0));                 // from above
+    CHECK(near(world.ground_at(-45, 50, -0.4, 0.5).height, 0));              // (no body's past: as the ground)
+    CHECK(near(world.ground_at(-45, 50, -0.4, 0.5, false).height, -0.4));    // off the floor: not there
+    CHECK(near(world.ground_at(-45, 50, 0, 0.5, false).height, -0.4));
+    CHECK(!world.terrain_rise({-45, -0.4, 50}, -45.3, 50, 0.1, false));
+
+    MoveInput west;  // facing -x
+    west.forward = 127;
+    west.yaw = float(std::numbers::pi / 2);
+    // Walked onto from the ground beside it (z 62, no ledge there: past the
+    // lids' and floors' z, onto a strip of lid alone) and across it.
+    TerrainHoles strip = lids;
+    strip.z0 = 60;
+    strip.height = 8;
+    strip.cells.assign(size_t(strip.width * strip.height), TerrainHoles::lid_cell);
+    Heightfield beside = flat;
+    beside.set_hole_patches({lids, strip});
+    MapCollision under_strip = cave;
+    add_box(under_strip, {-50, -1.4, 60}, {-36, -0.4, 62});
+    World over(beside);
+    over.add_map_collision(under_strip);
+    MoveState walker;
+    walker.position = {-30, 0, 61};
+    const MoveState across = run(walker, west, over, 60);
+    CHECK(across.grounded && near(across.position.y, 0, 0.01) && across.position.x < -42 && !across.on_floor);
+    // A jump on it lands on it again.
+    MoveInput jump;
+    jump.buttons = MoveInput::jump;
+    MoveState hop = simulate_move(across, jump, over, MoveParams{}, dt);
+    CHECK(!hop.grounded);
+    hop = run(hop, MoveInput{}, over, 60);
+    CHECK(hop.grounded && near(hop.position.y, 0, 0.01));
+
+    // From under it, on the cave's floor: stays there, pushed up by nothing,
+    // walking under it too.
+    MoveState inside;
+    inside.position = {-45, -0.4, 50};
+    inside.on_floor = true;
+    const MoveState stood = run(inside, MoveInput{}, world, 45);
+    CHECK(stood.grounded && near(stood.position.y, -0.4, 0.01) && stood.on_floor);
+    MoveState put = inside;  // put there (a spawn): its state says nothing of what it stood on
+    put.on_floor = false;
+    CHECK(near(run(put, MoveInput{}, world, 45).position.y, -0.4, 0.01));
+    inside.position = {-41, -0.4, 50};
+    const MoveState walked = run(inside, west, world, 30);
+    CHECK(walked.grounded && near(walked.position.y, -0.4, 0.01) && walked.position.x < -44);
+    // Off the ledge in the room onto it: on through it to the floor.
+    MoveState ledge;
+    ledge.position = {-37, 1, 50};
+    ledge = run(ledge, MoveInput{}, world, 5);
+    CHECK(ledge.grounded && near(ledge.position.y, 1) && ledge.on_floor);
+    double lowest = 1;
+    for (int i = 0; i < 40; ++i) {  // (to x -46: the floor runs to -50)
+        MoveInput step = west;
+        step.sequence = uint32_t(i + 1);
+        ledge = simulate_move(ledge, step, world, MoveParams{}, dt);
+        if (ledge.position.x < -40.5) lowest = std::min(lowest, ledge.position.y);
+    }
+    CHECK(ledge.grounded && near(ledge.position.y, -0.4, 0.01) && lowest < -0.3);
+
+    // Shots: down into it from over it, the ground; up out of it, nothing.
+    CHECK(world.raycast({-45, 5, 50}, {-45, -0.2, 50}));
+    CHECK(!world.raycast({-45, -0.2, 50}, {-45, 5, 50}));
+    CHECK(!world.raycast({-41, -0.2, 50}, {-48, -0.2, 50}));  // across under it, in the room
+}
+
 // Bug report 175: a rocket jump in a sunken room could carry a body over
 // its walls and on past its floor's edge, still deep under the street,
 // where its building's hole reached on with nothing under it: it fell into
@@ -1255,6 +1355,7 @@ int main() {
     test_shots_out_of_the_ground();
     test_terrain_holes();
     test_cellar_under_a_hole();
+    test_terrain_lids();
     test_hole_past_a_floor();
     test_thrown_into_a_thin_wall();
     test_seams();

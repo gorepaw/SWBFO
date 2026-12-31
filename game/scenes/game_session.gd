@@ -357,6 +357,7 @@ var _near_doors: Array[Node3D] = []
 var _near_rooms: Array[Node3D] = []
 var _near_wait := 0.0
 var _indoors := false  # the camera in one of their rooms (no weather in its air)
+var _lids_hidden := false  # the terrain's lids not drawn (swg_terrain.gdshader's lids_hidden): _indoors
 const ROOM_REFRESH := 0.1  # s between looks at who's in which room (RoomLights)
 var _room_lights := RoomLights.new()
 var _floor_plan: FloorPlan  # (made the first time there are rooms near: admin report 374)
@@ -929,6 +930,12 @@ func step_frame(delta: float) -> void:
 	# rain shadow's, clear.)
 	Lighting.update(delta, _indoors or _weather.sheltered())
 	if _terrain_streamer != null:
+		# The terrain's lids (a little over a cave's floor, there from above
+		# only) drawn from outside, not from a room (admin report 379).
+		var ground := _terrain_streamer.get_material() as ShaderMaterial
+		if ground != null and _lids_hidden != _indoors:
+			_lids_hidden = _indoors
+			ground.set_shader_parameter("lids_hidden", _indoors)
 		var focus := _camera.global_position
 		if _client != null and _client.is_spawned():
 			focus = _client.get_presented()["position"]
@@ -6040,6 +6047,7 @@ func _build_world(bake: String) -> bool:
 		_world.queue_free()
 	_sky_dome = null
 	_terrain_streamer = null
+	_lids_hidden = false
 	_flora = null
 	_structures.reset()
 	_villagers.reset()

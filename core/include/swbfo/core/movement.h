@@ -141,6 +141,12 @@ struct MoveState {
     float yaw = 0;
     float pitch = 0;      // the input's aim, for drawing (where the gun points)
     bool grounded = true;
+    // What it last stood on was a floor (a building's, a map's, a landed
+    // ship's), not the terrain: a lid in the terrain (TerrainHoles::lid_cell)
+    // doesn't hold it, as from under the hillside, in a cave, it's open.
+    // Kept while airborne: off the terrain (a jump on the hillside), a lid
+    // still holds it where it lands; off a cave's floor or ledge, it doesn't.
+    bool on_floor = false;
     double energy = 100;  // spent by sprinting
     double force = 0;     // the Force pool (docs/JEDI.md, J4): powers spend it; MoveParams::max_force
     bool sprinting = false;

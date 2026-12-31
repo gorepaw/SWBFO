@@ -888,6 +888,13 @@ def run(steps, log_dir):
 # along their edges stood in the open in front of the rock (admin report
 # 379: "little invisible walls", the sand splitter knaves' cave near Wayfar).
 # The terrain's holes and covers still follow Galaxies' own floors.
+# swgtool export-city 28: the terrain standing up to 2.5 m over a cave's
+# carried floor inside its room (a meter under its ceiling) is a lid in the
+# terrain's holes (core TerrainHoles::lid_cell, 3): there from above only, so
+# it holds anyone who comes onto it off the ground as before, and from the
+# cave's floor it's neither in the way nor drawn (it stood 0.3 to 2.2 m over
+# the floor in five caves: swbfo_hub_audit --caves, TERRAIN IN ROOM). No roof
+# in the open goes over a lid.
 # (No bump) swgtool bake-terrain: a [trail] with Cut = no only raises the
 # ground, its bed and banks (a hill over a raised cave's first tunnel where
 # it ran out of the ground behind the cave's rock: Talus's Selonian Den and
@@ -959,7 +966,7 @@ def run(steps, log_dir):
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 8, "bf2tool export-map": 7, "bf2tool export-vehicle": 17, "bf2tool export-effects": 9,
                    "bf2tool export-loadout": 8, "bf2tool export-character": 8, "bf2tool export-hud": 4,
                    "bf2tool export-loadscreens": 2, "bf2tool export-shell": 1, "bf2tool export-audio": 8, "swgtool": 1,
-                   "swgtool export-city": 27, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
+                   "swgtool export-city": 28, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 7, "swgtool export-decor": 1, "swgtool export-people": 8,
                    "swgtool export-effects": 2, "swgtool export-flora": 5, "swgtool export-ships": 4,
                    # (At the tools' own versions, which they had before: a

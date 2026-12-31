@@ -124,7 +124,8 @@ def audit(prefix, min_area):
     bake = load_bake(prefix)
     found = []
     for x0, z0, cell, w, h, cells in load_holes(prefix + ".holes"):
-        holed = cells > 0
+        # (Not a lid, 3: the ground is drawn there from outside.)
+        holed = (cells == 1) | (cells == 2)
         if not holed.any():
             continue
         cover = Image.new("L", (w, h), 0)

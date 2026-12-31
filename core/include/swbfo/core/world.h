@@ -197,18 +197,24 @@ public:
     // if it's a little above the feet (which then pushes it up, as on a
     // hillside), else (deep under it, or through a hole) a height of -1e9:
     // falling.
-    Ground ground_at(double x, double z, double y, double step_up) const;
+    // A lid in the terrain (TerrainHoles::lid_cell) is the terrain there
+    // with `lids_hold` (a body whose last ground was the terrain, or anyone
+    // asking without a body's past: a route's, a spot's); without, it isn't
+    // there, nor pushes anyone under it up onto it (a body off a cave's
+    // floor: MoveState::on_floor).
+    Ground ground_at(double x, double z, double y, double step_up, bool lids_hold = true) const;
     // What a body stands on there: the ground under its middle, or, over a
     // seam narrower than a body (one in Mygeeto's floor, under a spawn
     // point), the floor on both sides of it, `seam` off either way. Past a
     // ledge's edge, with floor on one side only, the ground under its middle.
-    Ground support_at(double x, double z, double y, double step_up, double seam = 0.25) const;
+    Ground support_at(double x, double z, double y, double step_up, double seam = 0.25,
+                      bool lids_hold = true) const;
     // The terrain at (x, z), if a move there from `from` (feet on or over the
     // terrain) meets a rise of it higher than `reach`, which ground_at doesn't
     // find: a fast mover (a mount over a crest, a fall onto a hillside) would
     // end its step under the ground and fall through it (bug report 30). Not
-    // where the terrain is cut away.
-    std::optional<Ground> terrain_rise(Vec3 from, double x, double z, double reach) const;
+    // where the terrain is cut away, nor at a lid without `lids_hold`.
+    std::optional<Ground> terrain_rise(Vec3 from, double x, double z, double reach, bool lids_hold = true) const;
     // ground_at's height with nothing under a point at all: falling.
     static constexpr double void_height = -1e9;
     // Whether `ground` (ground_at's or support_at's at x, z) is the void

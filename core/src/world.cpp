@@ -890,13 +890,15 @@ double World::view_floor_at(double x, double z, double below) const {
     return floor;
 }
 
-World::Ground World::ground_at(double x, double z, double y, double step_up) const {
+World::Ground World::ground_at(double x, double z, double y, double step_up, bool lids_hold) const {
     const double reach = y + step_up;
     Ground best;
     bool found = false;
     const double terrain = terrain_.height_at(x, z);
     const bool cut = terrain_.cut_at(x, z);
-    if (terrain <= reach && !cut) {
+    // A lid (TerrainHoles::lid_cell): the terrain, from above only.
+    const bool lid = !cut && terrain_.lid_at(x, z);
+    if (terrain <= reach && !cut && (!lid || lids_hold)) {
         best = {terrain, terrain_.normal_at(x, z), false};
         found = true;
     }
@@ -979,16 +981,18 @@ World::Ground World::ground_at(double x, double z, double y, double step_up) con
         // hall, under its raised foyer, where the hole over its rooms is
         // wider than their floors): the ground there still holds, as if
         // uncut. A Battlefront cut (a bunker's door) has a room under it.
+        // A lid is open from below to a body off a floor: it isn't pushed
+        // up onto it. (Asked without a body's past, it's the ground.)
         constexpr double resurface = 2;
-        const bool open_below = cut && !terrain_.hole_at(x, z);
+        const bool open_below = (cut && !terrain_.hole_at(x, z)) || (lid && !lids_hold);
         best = open_below || terrain - y > resurface ? Ground{void_height, {0, 1, 0}, false}
                                                      : Ground{terrain, terrain_.normal_at(x, z), false};
     }
     return best;
 }
 
-World::Ground World::support_at(double x, double z, double y, double step_up, double seam) const {
-    const Ground middle = ground_at(x, z, y, step_up);
+World::Ground World::support_at(double x, double z, double y, double step_up, double seam, bool lids_hold) const {
+    const Ground middle = ground_at(x, z, y, step_up, lids_hold);
     if (middle.height >= y - step_up) {
         return middle;  // standing (or nearly): no seam to look over
     }
@@ -1000,8 +1004,8 @@ World::Ground World::support_at(double x, double z, double y, double step_up, do
     for (int k = 0; k < 4; ++k) {
         const double angle = k * std::numbers::pi / 4;
         const double dx = std::cos(angle) * seam, dz = std::sin(angle) * seam;
-        const Ground one = ground_at(x + dx, z + dz, y + step_up, step_up);
-        const Ground other = ground_at(x - dx, z - dz, y + step_up, step_up);
+        const Ground one = ground_at(x + dx, z + dz, y + step_up, step_up, lids_hold);
+        const Ground other = ground_at(x - dx, z - dz, y + step_up, step_up, lids_hold);
         const Ground& lower = one.height < other.height ? one : other;
         if (lower.height <= y + step_up && lower.height > best.height + step_up) {
             best = lower;
@@ -1024,9 +1028,10 @@ bool World::fallen_out(Vec3 feet, double depth) const {
     return ground_at(feet.x, feet.z, feet.y, 0).height <= void_height;
 }
 
-std::optional<World::Ground> World::terrain_rise(Vec3 from, double x, double z, double reach) const {
+std::optional<World::Ground> World::terrain_rise(Vec3 from, double x, double z, double reach, bool lids_hold) const {
     const double rise = terrain_.height_at(x, z);
-    if (rise <= reach || terrain_.cut_at(x, z) || from.y < terrain_.height_at(from.x, from.z) - 0.05) {
+    if (rise <= reach || terrain_.cut_at(x, z) || from.y < terrain_.height_at(from.x, from.z) - 0.05 ||
+        (!lids_hold && terrain_.lid_at(x, z))) {
         return std::nullopt;
     }
     return Ground{rise, terrain_.normal_at(x, z), false};
@@ -1134,13 +1139,17 @@ std::optional<World::RayHit> World::cast(Vec3 a, Vec3 b, uint8_t blocks, bool fr
     // goes through the ground. Hollow to under goes sideways beneath it, as
     // from a bunker in a cut on into the tunnel past it under the hill:
     // there the building's own walls stop whoever and whatever.
-    enum class Side { over, under, hollow };
+    // Under a lid (TerrainHoles::lid_cell) is `lid`: the ground going down
+    // into it from over it, open any other way (up out of it from a cave's
+    // floor under it, sideways into it from the room round it).
+    enum class Side { over, under, hollow, lid };
     const auto side = [&](double t) {
         const Vec3 p = a + d * t;
         if (p.y >= terrain_.height_at(p.x, p.z)) {
             return Side::over;
         }
-        return terrain_.cut_at(p.x, p.z) ? Side::hollow : Side::under;
+        if (terrain_.cut_at(p.x, p.z)) return Side::hollow;
+        return terrain_.lid_at(p.x, p.z) ? Side::lid : Side::under;
     };
     // A shot or a sight line (not a walk: front_only) also meets the ground
     // going the other way, under to over: up out of it from below, as from a
@@ -1164,13 +1173,14 @@ std::optional<World::RayHit> World::cast(Vec3 a, Vec3 b, uint8_t blocks, bool fr
         for (int i = 1; i <= steps; ++i) {
             const double t = double(i) / steps;
             const Side now = side(t);
-            const bool down = now == Side::under && prev == Side::over;
+            const bool into_lid = now == Side::lid && prev == Side::over;
+            const bool down = (now == Side::under && prev == Side::over) || into_lid;
             const bool up = !front_only && now == Side::over && prev == Side::under;
             if (down || up) {
                 double lo = double(i - 1) / steps, hi = t;
                 for (int k = 0; k < 12; ++k) {
                     const double mid = (lo + hi) / 2;
-                    ((down ? under(mid) : side(mid) == Side::over) ? hi : lo) = mid;
+                    ((into_lid ? side(mid) != Side::over : down ? under(mid) : side(mid) == Side::over) ? hi : lo) = mid;
                 }
                 // Through a hollow between the two (a step over a cut's
                 // edge): sideways in under the ground, not through it.

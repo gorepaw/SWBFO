@@ -40,16 +40,31 @@ struct TerrainHoles {
     // Rows along +z: 0 where the terrain is, 1 where it's taken away (not
     // there to stand on, nor drawn), 2 where it's hidden: drawn away only,
     // still there to stand on (over a room's floor where no one walks: along
-    // its walls' foot, a bar's footprint).
+    // its walls' foot, a bar's footprint), 3 a lid: there from above only.
+    // A lid holds anyone who comes onto it off the terrain (walking, or
+    // falling from a jump off it), as the ground round it does, and is drawn
+    // from outside; from under it (a cave's floor, carried over its drawn
+    // rock, a little under the hillside: admin report 379) it's open, neither
+    // standing in the room nor drawn there (World::ground_at's lids_hold,
+    // MoveState::on_floor, swg_terrain.gdshader's lids_hidden).
     std::vector<uint8_t> cells;
+    static constexpr uint8_t lid_cell = 3;
 
     bool empty() const { return cells.empty(); }
-    // Whether the terrain is taken away there (a hidden cell's is still there).
+    // Whether the terrain is taken away there (a hidden cell's or a lid's is
+    // still there).
     bool at(double x, double z) const;
+    // Whether a lid is there.
+    bool lid_at(double x, double z) const;
     void set(int column, int row) { cells[size_t(row) * size_t(width) + size_t(column)] = 1; }
     void hide(int column, int row) {
         uint8_t& c = cells[size_t(row) * size_t(width) + size_t(column)];
         c = c == 0 ? 2 : c;
+    }
+    // A lid where the terrain is, or is hidden (not where it's taken away).
+    void lid(int column, int row) {
+        uint8_t& c = cells[size_t(row) * size_t(width) + size_t(column)];
+        c = c == 0 || c == 2 ? lid_cell : c;
     }
 };
 
@@ -121,6 +136,8 @@ public:
     bool cut_at(double x, double z) const;
     // Whether a building's hole (TerrainHoles, not a cut) is at a position.
     bool hole_at(double x, double z) const;
+    // Whether a lid (TerrainHoles::lid_cell) is at a position: not cut_at.
+    bool lid_at(double x, double z) const;
     const std::vector<TerrainCut>& cuts() const { return cuts_; }
     void set_cuts(std::vector<TerrainCut> cuts) { cuts_ = std::move(cuts); }
     // The first patch of holes (empty if none).

@@ -105,10 +105,14 @@ struct Model {
     std::vector<std::array<Vec3, 3>> backs;
     std::vector<std::array<Vec3, 3>> rooms;  // a building's rooms' walked floors (every cell but the outside)
     std::vector<std::array<Vec3, 3>> drawn_rooms;  // and their drawn floors
+    // A cave's rooms' floors carried over their drawn rock (extend_cave_floor),
+    // apart from `rooms`: the terrain over them inside their rooms is taken
+    // away (room_terrain_holes' `carried`), and nothing else of theirs.
+    std::vector<std::array<Vec3, 3>> carried;
     // Its rooms' shapes (glTF space), and which of them each of those
     // triangles is in (room_terrain_holes' rooms).
     std::vector<RoomShape> room_shapes;
-    std::vector<int> room_of, drawn_room_of;
+    std::vector<int> room_of, drawn_room_of, carried_of;
     std::vector<std::array<Vec3, 3>> outside;        // its outside's walked floor
     std::vector<std::array<Vec3, 3>> drawn_outside;  // and its drawn one (steps, porches, roofs)
     // A model's (no rooms) drawn floors, which hold its outside floors up
@@ -2381,6 +2385,9 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
     // Their rooms' shapes, game space, and which one each triangle's in (Model::room_shapes).
     std::vector<std::vector<RoomShape>> room_shapes(areas.size());
     std::vector<std::vector<int>> room_of(areas.size()), drawn_room_of(areas.size());
+    // And the floors carried over caves' drawn rock (Model::carried), with theirs.
+    std::vector<std::vector<std::array<Vec3, 3>>> carried(areas.size());
+    std::vector<std::vector<int>> carried_of(areas.size());
     // And their outsides' (walked, drawn).
     std::vector<std::vector<std::array<Vec3, 3>>> outsides(areas.size());
     std::vector<std::vector<std::array<Vec3, 3>>> drawn_outsides(areas.size());
@@ -2510,7 +2517,12 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                                 // from the hillside behind the Darklighter cave a way
                                 // ran in over that terrain inside the rock and down
                                 // the carried rock to the first tunnel (galaxy_test).
-                                if (floor.drawn_from < room.floors.size()) room.floors.resize(floor.drawn_from);
+                                if (floor.drawn_from < room.floors.size()) {
+                                    model.carried.insert(model.carried.end(),
+                                                         room.floors.begin() + ptrdiff_t(floor.drawn_from),
+                                                         room.floors.end());
+                                    room.floors.resize(floor.drawn_from);
+                                }
                                 model.rooms.insert(model.rooms.end(), room.floors.begin(), room.floors.end());
                                 // (Named for it, as "elevator", or within
                                 // a name, as the Emperor's Retreat's
@@ -2536,6 +2548,7 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                             model.room_shapes.push_back(room_shape(drawn));
                             model.room_of.resize(model.rooms.size(), int(model.room_shapes.size()) - 1);
                             model.drawn_room_of.resize(model.drawn_rooms.size(), int(model.room_shapes.size()) - 1);
+                            model.carried_of.resize(model.carried.size(), int(model.room_shapes.size()) - 1);
                         }
                         // A doorway's door, named on either side: once.
                         // Without a hardpoint (the player corvette's), where its
@@ -2583,6 +2596,7 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                             model.room_shapes.push_back(room_shape(cell.mesh));
                             model.room_of.resize(model.rooms.size(), int(model.room_shapes.size()) - 1);
                             model.drawn_room_of.resize(model.drawn_rooms.size(), int(model.room_shapes.size()) - 1);
+                            model.carried_of.resize(model.carried.size(), int(model.room_shapes.size()) - 1);
                         }
                         for (size_t i = 0; i < patch->doors.size(); ++i) {
                             const BuildingPatch::Door& door = patch->doors[i];
@@ -2967,6 +2981,11 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
             drawn_rooms[area].push_back({p.apply(t[0]), p.apply(t[1]), p.apply(t[2])});
             drawn_room_of[area].push_back(first_room + model.drawn_room_of[i]);
         }
+        for (size_t i = 0; i < model.carried.size(); ++i) {
+            const auto& t = model.carried[i];
+            carried[area].push_back({p.apply(t[0]), p.apply(t[1]), p.apply(t[2])});
+            carried_of[area].push_back(first_room + model.carried_of[i]);
+        }
         for (const auto& t : model.outside) {
             outsides[area].push_back({p.apply(t[0]), p.apply(t[1]), p.apply(t[2])});
         }
@@ -3256,7 +3275,7 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
     std::optional<core::Heightfield> ground;
     size_t ceilings = 0, roofs = 0;
     for (size_t i = 0; i < areas.size(); ++i) {
-        if (city.use_nodes || (rooms[i].empty() && drawn_rooms[i].empty())) {
+        if (city.use_nodes || (rooms[i].empty() && drawn_rooms[i].empty() && carried[i].empty())) {
             continue;
         }
         if (!ground) {
@@ -3265,7 +3284,7 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
         patches.push_back(room_terrain_holes(
             rooms[i], drawn_rooms[i], [&](double x, double z) { return ground->height_at(x, z); },
             site_room_depth, outsides[i], drawn_outsides[i], room_shapes[i], room_of[i], drawn_room_of[i],
-            areas[i].open_outside));
+            areas[i].open_outside, carried[i], carried_of[i]));
         holes_text += std::format("; {} {} x {}", areas[i].name, patches.back().width, patches.back().height);
         // A room's ceiling under the ground, or where the terrain's taken
         // away or hidden over it: it stands for the rock, drawn only, and a
@@ -3379,7 +3398,13 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                 // roof and walls stand for them.)
                 const Vec3 n = cross(t[1] - t[0], t[2] - t[0]);
                 const bool level = n.y >= 0.7f * length(n);
-                const bool roof = holed && over_ground && level && !covered(x, y, z);
+                // (Not over a lid: it holds anyone over it already, and a
+                // roof there, a cave's ceiling over the terrain, stood in the
+                // open where nobody had met one before: behind the
+                // Darklighter cave, where galaxy_test walks round it.)
+                const bool lidded =
+                    holed && holes.cells[size_t(row) * size_t(holes.width) + size_t(column)] == core::TerrainHoles::lid_cell;
+                const bool roof = holed && !lidded && over_ground && level && !covered(x, y, z);
                 collision.triangles.push_back(
                     {to_core(t[0]), to_core(t[1]), to_core(t[2]),
                      uint8_t(roof ? core::blocks_characters | core::blocks_shots | core::blocks_vehicles : core::blocks_shots)});
@@ -3811,7 +3836,9 @@ core::TerrainHoles room_terrain_holes(const std::vector<std::array<Vec3, 3>>& wa
                                       const std::vector<RoomShape>& shapes,
                                       const std::vector<int>& walked_room,
                                       const std::vector<int>& drawn_room,
-                                      bool open_outside) {
+                                      bool open_outside,
+                                      const std::vector<std::array<Vec3, 3>>& carried,
+                                      const std::vector<int>& carried_room) {
     core::TerrainHoles holes;
     // Whether an outside floor's triangle is level enough to open the
     // terrain over (outside_floor_slope). The Darklighter cave's rock skirt
@@ -3850,11 +3877,11 @@ core::TerrainHoles room_terrain_holes(const std::vector<std::array<Vec3, 3>>& wa
     };
     const std::vector<std::array<Vec3, 3>> outside_w = buried(outside_walked);
     const std::vector<std::array<Vec3, 3>> outside_d = buried(outside_drawn);
-    if (walked.empty() && drawn.empty() && outside_w.empty() && outside_d.empty()) {
+    if (walked.empty() && drawn.empty() && outside_w.empty() && outside_d.empty() && carried.empty()) {
         return holes;
     }
     double lo_x = 1e30, lo_z = 1e30, hi_x = -1e30, hi_z = -1e30;
-    for (const auto* rooms : {&walked, &drawn, &outside_w, &outside_d}) {
+    for (const auto* rooms : {&walked, &drawn, &outside_w, &outside_d, &carried}) {
         for (const auto& t : *rooms) {
             for (const Vec3& v : t) {
                 lo_x = std::min(lo_x, double(v.x)), hi_x = std::max(hi_x, double(v.x));
@@ -3910,6 +3937,53 @@ core::TerrainHoles room_terrain_holes(const std::vector<std::array<Vec3, 3>>& wa
     };
     mark(walked, walked_room, true);
     mark(drawn, drawn_room, false);
+    // A cave's floor carried over its drawn rock (extend_cave_floor, admin
+    // report 379): the terrain standing up to 2.5 m over it, with a meter of
+    // its room over the terrain there (under the room's ceiling and top), is
+    // a lid (TerrainHoles::lid_cell) by a cell's center: there from above
+    // only. Left whole, it stood 0.3 to 2.2 m over the floor along the
+    // rock's foot, hidden over rock up to 45 degrees and drawn over steeper
+    // rock: a false floor or a ceiling at head height (swbfo_hub_audit
+    // --caves, TERRAIN IN ROOM). Taken away, it dropped anyone walking on it
+    // from the open into the room under it: over the Darklighter cave's
+    // first tunnel the ground runs in from beside the mouth over the top of
+    // the wall at the floor's edge (galaxy_test). A lid holds them as the
+    // ground did, and from the cave's floor under it it isn't there. Never
+    // under the floor, nor where the terrain meets the room's ceiling (there
+    // it closes the room). Nothing else of the carried floor counts here
+    // (the roofs over holes, `low` ceilings).
+    constexpr double carried_over = 2.5, carried_headroom = 1.0;
+    for (size_t k = 0; k < carried.size(); ++k) {
+        const auto& t = carried[k];
+        if (k >= carried_room.size() || carried_room[k] < 0 || size_t(carried_room[k]) >= shapes.size()) {
+            continue;
+        }
+        const RoomShape& room = shapes[size_t(carried_room[k])];
+        const double x_lo = std::min({t[0].x, t[1].x, t[2].x}), x_hi = std::max({t[0].x, t[1].x, t[2].x});
+        const double z_lo = std::min({t[0].z, t[1].z, t[2].z}), z_hi = std::max({t[0].z, t[1].z, t[2].z});
+        for (int row = int((z_lo - holes.z0) / holes.cell); row <= int((z_hi - holes.z0) / holes.cell); ++row) {
+            for (int column = int((x_lo - holes.x0) / holes.cell); column <= int((x_hi - holes.x0) / holes.cell);
+                 ++column) {
+                const double px = holes.x0 + (column + 0.5) * holes.cell;
+                const double pz = holes.z0 + (row + 0.5) * holes.cell;
+                const double a = side(t[0].x, t[0].z, t[1].x, t[1].z, px, pz);
+                const double b = side(t[1].x, t[1].z, t[2].x, t[2].z, px, pz);
+                const double c = side(t[2].x, t[2].z, t[0].x, t[0].z, px, pz);
+                if (!((a >= 0 && b >= 0 && c >= 0) || (a <= 0 && b <= 0 && c <= 0))) {
+                    continue;
+                }
+                const double ground = terrain_height(px, pz), floor = plane_height(t, px, pz);
+                if (ground <= floor + 0.02 || ground > floor + carried_over) {
+                    continue;
+                }
+                if (ground > room.top - carried_headroom ||
+                    ground > room_ceiling_at(room, px, pz, floor) - carried_headroom) {
+                    continue;
+                }
+                holes.lid(column, row);
+            }
+        }
+    }
     // A building's drawn outside floor (a house's front step, a porch, a
     // walkway) the terrain stands just over: hidden by a cell's center only
     // (around them is the street, nothing to hide the terrain down to), and

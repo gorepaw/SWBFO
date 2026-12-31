@@ -254,7 +254,7 @@ void put_state(ByteWriter& out, const MoveState& state) {
     put_vec3(out, state.velocity);
     out.put(state.yaw);
     out.put(state.pitch);
-    out.put(uint8_t(state.grounded));
+    out.put(uint8_t(uint8_t(state.grounded) | (uint8_t(state.on_floor) << 1)));  // (on_floor: a lid's hold)
     out.put(state.energy);
     out.put(state.force);
     out.put(uint8_t(state.sprinting));
@@ -382,7 +382,9 @@ MoveState get_state(ByteReader& in) {
     state.velocity = get_vec3(in);
     state.yaw = in.get<float>();
     state.pitch = in.get<float>();
-    state.grounded = in.get<uint8_t>() != 0;
+    const uint8_t standing = in.get<uint8_t>();
+    state.grounded = (standing & 1) != 0;
+    state.on_floor = (standing & 2) != 0;
     state.energy = in.get<double>();
     state.force = in.get<double>();
     state.sprinting = in.get<uint8_t>() != 0;

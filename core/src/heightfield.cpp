@@ -159,6 +159,15 @@ bool TerrainHoles::at(double x, double z) const {
     return cells[size_t(row) * size_t(width) + size_t(column)] == 1;
 }
 
+bool TerrainHoles::lid_at(double x, double z) const {
+    const double column = std::floor((x - x0) / cell);
+    const double row = std::floor((z - z0) / cell);
+    if (cells.empty() || column < 0 || row < 0 || column >= width || row >= height) {
+        return false;
+    }
+    return cells[size_t(row) * size_t(width) + size_t(column)] == lid_cell;
+}
+
 namespace {
 
 constexpr uint32_t holes_magic = 0x4C4F4848;  // "HHOL"
@@ -246,6 +255,15 @@ void save_terrain_hole_patches(const std::vector<TerrainHoles>& patches, const s
 bool Heightfield::hole_at(double x, double z) const {
     for (const TerrainHoles& patch : holes_) {
         if (patch.at(x, z)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Heightfield::lid_at(double x, double z) const {
+    for (const TerrainHoles& patch : holes_) {
+        if (patch.lid_at(x, z)) {
             return true;
         }
     }

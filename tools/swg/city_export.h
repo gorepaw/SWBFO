@@ -196,7 +196,10 @@ void export_hub_people(TreLibrary& library, const CityExport& city, std::ostream
 // over a drawn ramp's buried foot, where a walked outside floor stands at the
 // ground over it (outside_ramp_slope). `open_outside` (CityArea::open_outside):
 // the outsides' floors however deep under the terrain and up to 55 degrees
-// steep.
+// steep. `carried` (`carried_room`: their rooms): caves' floors carried over
+// their drawn rock (extend_cave_floor): the terrain standing up to 2.5 m over
+// them inside their rooms (a meter under the room's ceiling) is a lid
+// (TerrainHoles::lid_cell), there from above only, never under them.
 core::TerrainHoles room_terrain_holes(const std::vector<std::array<Vec3, 3>>& walked,
                                       const std::vector<std::array<Vec3, 3>>& drawn,
                                       const std::function<double(double, double)>& terrain_height,
@@ -206,7 +209,9 @@ core::TerrainHoles room_terrain_holes(const std::vector<std::array<Vec3, 3>>& wa
                                       const std::vector<RoomShape>& shapes = {},
                                       const std::vector<int>& walked_room = {},
                                       const std::vector<int>& drawn_room = {},
-                                      bool open_outside = false);
+                                      bool open_outside = false,
+                                      const std::vector<std::array<Vec3, 3>>& carried = {},
+                                      const std::vector<int>& carried_room = {});
 
 // The height of a room's ceiling over a game x z: its highest roof triangle
 // there more than 1 m over `floor` (not a counter's top under it), else its

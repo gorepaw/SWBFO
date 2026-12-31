@@ -590,6 +590,32 @@ void test_room_terrain_holes() {
     const auto ground_floor = room_terrain_holes(walked, drawn, flat(5.0), site_room_depth, {}, {},
                                                  {RoomShape{{}, 6.0}}, first, first);
     CHECK(ground_floor.at(1.0, 0.5) && cell(ground_floor, 3.375, 0.375) == 2);
+
+    // A cave's floor carried over its drawn rock (admin report 379): a slope
+    // x 5..7, from 0 to 1 m up, in a room reaching 3 m up. Terrain 0.8 m up
+    // is a lid (there from above only) by cells' centers where it's over the
+    // slope, not where the slope rises over it; terrain under it stays, as
+    // does terrain over the room's top. A lid is no hole: at() is false.
+    const std::vector<std::array<Vec3, 3>> carried{{Vec3{5, 0, 0}, Vec3{7, 1, 0}, Vec3{5, 0, 2}},
+                                                   {Vec3{7, 1, 0}, Vec3{7, 1, 2}, Vec3{5, 0, 2}}};
+    const std::vector<int> carried_room{0, 0};
+    const std::vector<RoomShape> cave{RoomShape{{}, 3.0}};
+    const auto rock = [&](double h) {
+        return room_terrain_holes({}, {}, flat(h), site_room_depth, {}, {}, cave, {}, {}, false, carried, carried_room);
+    };
+    const auto at_foot = rock(0.8);
+    CHECK(!at_foot.empty() && cell(at_foot, 5.375, 0.375) == core::TerrainHoles::lid_cell &&
+          cell(at_foot, 6.125, 1.625) == core::TerrainHoles::lid_cell);
+    CHECK(at_foot.lid_at(5.375, 0.375) && !at_foot.at(5.375, 0.375));
+    CHECK(cell(at_foot, 6.875, 0.375) == 0);  // the slope 0.94 m up, over the terrain
+    CHECK(cell(rock(-1.0), 5.375, 0.375) == 0);
+    CHECK(cell(rock(5.0), 5.375, 0.375) == 0);  // over the room's top
+    // A walked floor's hole stays a hole where the carried floor runs under it.
+    const std::vector<std::array<Vec3, 3>> tunnel{{Vec3{4.5f, 0, 0}, Vec3{5.9f, 0, 0}, Vec3{4.5f, 0, 2}},
+                                                  {Vec3{5.9f, 0, 0}, Vec3{5.9f, 0, 2}, Vec3{4.5f, 0, 2}}};
+    const auto both = room_terrain_holes(tunnel, {}, flat(0.8), site_room_depth, {}, {}, cave, {0, 0}, {}, false,
+                                         carried, carried_room);
+    CHECK(both.at(5.375, 0.375) && cell(both, 6.375, 1.125) == core::TerrainHoles::lid_cell);
 }
 
 // An outside floor over rooms: a 10 x 10 m sheet at y 0, a stairwell's

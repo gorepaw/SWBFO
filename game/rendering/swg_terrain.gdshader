@@ -24,12 +24,16 @@ uniform int map_samples;
 // two reads for any number of towns.
 const int HOLE_TILE = 64;
 uniform sampler2D holes_index : filter_nearest, repeat_disable;  // RG8: atlas tile + 1 (R + 256 G), 0: no holes
-uniform sampler2D holes_atlas : filter_nearest, repeat_disable;  // R > 0: a hole
+uniform sampler2D holes_atlas : filter_nearest, repeat_disable;  // R > 0: a hole (3: a lid)
 uniform bool has_holes = false;
 uniform vec2 holes_origin;        // game (x, z) of the grid's cell (0, 0)'s corner
 uniform float holes_cell = 0.25;  // meters
 uniform ivec2 holes_tiles;        // the grid's size, in tiles (holes_index's size)
 uniform int holes_atlas_columns = 1;
+// A lid (core TerrainHoles::lid_cell: the ground a little over a cave's
+// floor, there from above only) is drawn from outside, not from a room
+// (game_session sets this while the camera's in one).
+uniform bool lids_hidden = false;
 
 varying vec2 swg_xz;
 varying vec2 game_xz;
@@ -76,7 +80,11 @@ float hole_cell(ivec2 at) {
 	if (place.x < 0) {
 		return 0.0;
 	}
-	return texelFetch(holes_atlas, place + at - tile * HOLE_TILE, 0).r > 0.001 ? 1.0 : 0.0;
+	int value = int(texelFetch(holes_atlas, place + at - tile * HOLE_TILE, 0).r * 255.0 + 0.5);
+	if (value == 3) {
+		return lids_hidden ? 1.0 : 0.0;
+	}
+	return value > 0 ? 1.0 : 0.0;
 }
 
 // Within a hole: the four cells round the point, blended by how near their
