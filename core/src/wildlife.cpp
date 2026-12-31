@@ -13,6 +13,7 @@
 #include "swbfo/core/ini.h"
 #include "swbfo/core/nav.h"
 #include "swbfo/core/server.h"
+#include "swbfo/core/specialist.h"
 #include "swbfo/core/world.h"
 
 namespace swbfo::core {
@@ -490,6 +491,11 @@ std::vector<std::string> thin_ranged_packs(WorldSpawns& spawns) {
                                     camp.position.z, was, camp.members.size(), veterans, veterans == 1 ? "" : "s"));
     }
     return notes;
+}
+
+bool big_creature(const CreatureArchetype& c) {
+    // (Living creatures only: a droid's kind stays as it was.)
+    return !c.boss && !mechanical_look(c.template_path) && creature_size(c) >= big_creature_size;
 }
 
 std::vector<std::string> thin_big_packs(WorldSpawns& spawns) {

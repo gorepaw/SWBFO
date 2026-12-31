@@ -2565,13 +2565,21 @@ void test_big_packs_fewer_tougher() {
     rancor.height = 8.0;
     rancor.length = 8.2;
     rancor.boss = true;
-    spawns.creatures = {dragonet, womp, rancor};
+    // A droid as big (the Legacy's binary load lifter, 3.2 m): never.
+    CreatureArchetype lifter;
+    lifter.id = "load_lifter";
+    lifter.name = "Binary Load Lifter";
+    lifter.template_path = "object/mobile/shared_cll8_binary_load_lifter.iff";
+    lifter.height = 3.2;
+    lifter.length = 3.6;
+    spawns.creatures = {dragonet, womp, rancor, lifter};
     spawns.lairs.push_back({"dragonet_runt", {0, 0, 0}, 40.0, 16});
     spawns.lairs.push_back({"dragonet_runt", {0, 0, 2000}, 25.0, 2});
     spawns.lairs.push_back({"womp_rat", {0, 0, 4000}, 25.0, 8});
     spawns.lairs.push_back({"rancor_boss", {0, 0, 6000}, 25.0, 4});
     spawns.lairs.push_back({"dragonet_runt", {0, 0, 8000}, 25.0, 8});
     spawns.lairs.back().height = 0.0;  // (a cave's rooms)
+    spawns.lairs.push_back({"load_lifter", {0, 0, 10000}, 10.0, 4});
 
     // Big: a gronda (3 m) and up, bosses never.
     const auto sized = [](double h, double l) {
@@ -2593,6 +2601,8 @@ void test_big_packs_fewer_tougher() {
     CHECK(spawns.lairs[2].count == 8 && spawns.lairs[2].veterans == 0);
     CHECK(spawns.lairs[3].count == 4 && spawns.lairs[3].veterans == 0);
     CHECK(spawns.lairs[4].count == 5 && lair_worth(spawns.lairs[4]) == 8);
+    CHECK(!big_creature(lifter));
+    CHECK(spawns.lairs[5].count == 4 && spawns.lairs[5].veterans == 0);
     CHECK(thin_big_packs(spawns).empty());  // (once)
 
     // A step of 16 there is met by its 10, its 6 alphas counting as two;

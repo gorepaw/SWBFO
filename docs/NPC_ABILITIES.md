@@ -151,7 +151,7 @@ Admin report 383 (the owner, 2026-12-30, after Tatooine's "Hunt dragonet runts: 
 
 The hub runs it once, after `fit_spawns` and `thin_ranged_packs`, before the world is populated.
 
-- **Big:** a creature kind whose `creature_size` (its `Height`, or half its `Length` if that's more) is at least 3 m (`big_creature_size`), and not a boss.
+- **Big:** a creature kind whose `creature_size` (its `Height`, or half its `Length` if that's more) is at least 3 m (`big_creature_size`), not a boss, and a living creature: droids and other machines (`mechanical_look` of its `Template`, the test that makes a body salvaged rather than harvested: the binary load lifter, the AT-ST) get no alphas.
   - In: gronda (3 m), banthas (3.45 m), dewbacks (3.65 to 4.05 m), eopies, rontos, rancors, fambaas, gorax, kimogilas, krayts and dragonets (14.6 m).
   - Out: kaadu and gualama (2.4 m), arachnes and murra (2 m), squills, rills, womp rats, kreetles and everything smaller.
 - **How many stand:** of a lair's n, `ceil(n x 0.6)` (`big_pack_keep`), never fewer than half, indoors and out. 16 become 10, 8 become 5, 5 become 3, 4 become 3, 3 become 2. 1 and 2 stay as they are.
@@ -165,7 +165,7 @@ The hub runs it once, after `fit_spawns` and `thin_ranged_packs`, before the wor
 - **Its den:** unchanged. Its health, its experience and a lair mission (destroy the den) are as before. A lair mission pays for what the lair stands for.
 - **Quests:** `fit_spawns`, waypoints (`QuestBook::nearest_of`) and `gate_spawns` count a lair by `lair_worth`, so a step of 16 still points at the lair holding 16 and is met by clearing it. `swbfo_hub_audit --kills` thins as the hub does, lists each lair as `THIN`, and counts alphas as two.
 
-On the live data (2026-12-30, `swbfo_hub_audit --kills`): 93 lairs on 9 planets are thinned, 357 bodies to 242 with 115 alphas (Tatooine 32, Dantooine 16, Dathomir 12, Lok 10, Corellia 9, Endor 5, Naboo 4, Talus 4, Rori 1). The dragonet runts near Wayfar, grown to 16 for the Legacy's hunt, are 10 with 6 alphas. Every kill step is still met (0 to look at).
+On the live data (2026-12-30, `swbfo_hub_audit --kills`): 92 lairs on 9 planets are thinned, 353 bodies to 239 with 114 alphas (Tatooine 32, Dantooine 16, Dathomir 12, Lok 10, Corellia 9, Endor 5, Naboo 4, Talus 3, Rori 1). The dragonet runts near Wayfar, grown to 16 for the Legacy's hunt, are 10 with 6 alphas. Every kill step is still met (0 to look at).
 
 All the numbers above are ASSUMPTIONs, to tune in play.
 

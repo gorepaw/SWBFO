@@ -344,7 +344,9 @@ inline double boss_growth(const CreatureArchetype& c) {
 // big creatures should also come in smaller packs of more powerful
 // individuals"), as thin_ranged_packs does outlaws. A big creature is a kind
 // at least big_creature_size (creature_size: its height, or half its length
-// if more), not a boss: a gronda (3 m), a bantha (3.45 m), a dewback, an
+// if more), not a boss and not a droid or other machine (the owner,
+// 2026-12-30: mechanical_look of its Template, as what salvages rather than
+// harvests is told; a binary load lifter, an AT-ST): a gronda (3 m), a bantha (3.45 m), a dewback, an
 // eopie, a ronto, a rancor, a kimogila, a krayt and a dragonet; not a kaadu
 // (2.4 m), an arachne, a squill, a womp rat or a kreetle. Of a lair's
 // n, ceil(n x big_pack_keep) stand (never fewer than half), and as many of
@@ -359,7 +361,7 @@ inline double boss_growth(const CreatureArchetype& c) {
 inline constexpr double big_creature_size = 3.0;  // m
 inline constexpr double big_pack_keep = 0.6;
 inline constexpr double alpha_growth = 1.15;
-inline bool big_creature(const CreatureArchetype& c) { return !c.boss && creature_size(c) >= big_creature_size; }
+bool big_creature(const CreatureArchetype& c);
 // What it thinned, as "lair of <type> at x z: 16 -> 10 (6 alphas)".
 std::vector<std::string> thin_big_packs(WorldSpawns& spawns);
 
