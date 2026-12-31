@@ -72,6 +72,22 @@ func _run() -> void:
 	var ahead_b := Vector3(10, 1.5, -6)
 	_expect(landed.segment_hit(body_a, body_b, 1, 0) >= 0.0, "landed: its body, up on its legs, is hit")
 	_expect(landed.segment_hit(ahead_a, ahead_b, 1, 0) < 0.0, "landed: nothing ahead of its legs")
+	# Admin report 388: the reticle's line from under it, between its legs
+	# (in its landed box), toward its nose: a bolt's step there meets its box
+	# at once, but the reticle (from_outside) doesn't stop at a box it's in.
+	# From outside, ahead of its legs looking back at it, it still does.
+	var under_a := Vector3(0.5, 2.5, 0.0)
+	var under_b := Vector3(0.5, 2.5, -40.0)
+	_expect(landed.segment_hit(under_a, under_b, 1, 0) == 0.0, "under it: a bolt's step is in its box")
+	_expect(landed.segment_hit(under_a, under_b, 1, 0, true) < 0.0, "under it: the reticle's line passes on")
+	var back := landed.segment_hit(under_b, under_a, 1, 0, true)
+	_expect(absf(back - 0.9) < 1e-3, "ahead of it, looking back: its box at %f" % back)
+	# The reticle's point never nearer than RETICLE_NEAREST past the eyes
+	# (our yaw is aimed at it from them, CAMERA_SHOULDER off the line).
+	_expect(GameSession.reticle_distance(3.0, 3.0) == 3.0 + GameSession.RETICLE_NEAREST, "a stop at the eyes: pushed out")
+	_expect(GameSession.reticle_distance(3.0, 40.0) == 40.0, "a stop far off: kept")
+	var swing := atan2(GameSession.CAMERA_SHOULDER, GameSession.reticle_distance(3.0, 3.0) - 3.0)
+	_expect(swing < deg_to_rad(20.0), "our yaw off the camera's by %f degrees at most" % rad_to_deg(swing))
 	state["grounded"] = false
 	_expect(landed.segment_hit(body_a, body_b, 1, 0) < 0.0, "flying: over its flying box, missed")
 	_expect(landed.segment_hit(ahead_a, ahead_b, 1, 0) >= 0.0, "flying: its flying box ahead")

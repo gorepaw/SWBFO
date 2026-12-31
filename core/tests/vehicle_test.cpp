@@ -3268,6 +3268,161 @@ void test_landed_solids() {
     }
 }
 
+// Admin report 388 ("the weird barrier behavior still is there underneath
+// the ship. i tried to walk straight throught the legs and it turned me"):
+// the droid starfighter's own export, landed on its folded wings, its body
+// 5-8 m up. A super battle droid's body (0.4 m round, 1.72 m tall: the
+// widest a body moves) walks in under it from every side and straight on
+// through, nose to tail and side to side, at every yaw, not turned aside;
+// each of its four feet stops it. (The turning was the reticle's: its line
+// stopped in the landed box we stood in, beside the eyes, and our yaw was
+// aimed there; game/tests/drawn_hit_test.gd.)
+void test_walk_under_droid_starfighter() {
+    const auto exported =
+        repo_root() / "game" / "imported_assets" / "vehicles" / "cis_fly_droidfighter_sc" / "cis_fly_droidfighter_sc.ini";
+    if (!std::filesystem::exists(exported)) {
+        std::printf("(the droid starfighter isn't exported here: walking under it unchecked)\n");
+        return;
+    }
+    const VehicleClass vulture = load_vehicle_class(exported);
+    if (vulture.landed_solids.empty()) {
+        std::printf("(the droid starfighter's export has no LandedSolid: walking under it unchecked)\n");
+        return;
+    }
+    const auto [box_lo, box_hi] = vulture.box(true);
+    const double feet = box_lo.y;
+    MoveParams params;
+    params.radius = max_move_radius;
+    params.height = 1.72;
+    // Its ground on a 0.1 m grid round its landed box, open where the body
+    // stands clear of every solid it meets as a wall (blocker_walls: from a
+    // step over its feet to under its head), filled from a corner outside.
+    constexpr double cell = 0.1;
+    const double x0 = box_lo.x - 3, z0 = box_lo.z - 3;
+    const int nx = int((box_hi.x + 3 - x0) / cell) + 1, nz = int((box_hi.z + 3 - z0) / cell) + 1;
+    const auto walls = [&](const std::pair<Vec3, Vec3>& s) {
+        return s.second.y > feet + params.step_up && s.first.y < feet + params.height;
+    };
+    const auto open = [&](int i, int k) {
+        const double x = x0 + i * cell, z = z0 + k * cell;
+        for (const auto& s : vulture.landed_solids) {
+            if (!walls(s)) continue;
+            const auto& [lo, hi] = s;
+            if (x > lo.x - params.radius && x < hi.x + params.radius && z > lo.z - params.radius &&
+                z < hi.z + params.radius) {
+                return false;
+            }
+        }
+        return true;
+    };
+    std::vector<uint8_t> reached(size_t(nx) * size_t(nz), 0);
+    std::vector<std::pair<int, int>> todo{{0, 0}};
+    reached[0] = 1;
+    while (!todo.empty()) {
+        const auto [i, k] = todo.back();
+        todo.pop_back();
+        for (const auto [di, dk] : {std::pair{1, 0}, std::pair{-1, 0}, std::pair{0, 1}, std::pair{0, -1}}) {
+            const int a = i + di, b = k + dk;
+            if (a < 0 || b < 0 || a >= nx || b >= nz || reached[size_t(b) * size_t(nx) + size_t(a)] || !open(a, b)) {
+                continue;
+            }
+            reached[size_t(b) * size_t(nx) + size_t(a)] = 1;
+            todo.push_back({a, b});
+        }
+    }
+    // Every open place under its body (inside its feet's corners, a body's
+    // width in from them) is walked to from outside: no pocket shut in.
+    double lx = 1e9, hx = -1e9, lz = 1e9, hz = -1e9;
+    for (const auto& s : vulture.landed_solids) {
+        if (s.first.y > feet + 0.5) continue;  // (its feet: reaching the ground)
+        lx = std::min(lx, s.second.x), hx = std::max(hx, s.first.x);
+        lz = std::min(lz, s.second.z), hz = std::max(hz, s.first.z);
+    }
+    int under = 0, shut = 0;
+    for (int k = 0; k < nz; ++k) {
+        for (int i = 0; i < nx; ++i) {
+            const double x = x0 + i * cell, z = z0 + k * cell;
+            if (x < lx || x > hx || z < lz || z > hz || !open(i, k)) continue;
+            ++under;
+            if (!reached[size_t(k) * size_t(nx) + size_t(i)]) ++shut;
+        }
+    }
+    std::printf("droid starfighter: %.1f m2 open under its body, %.2f m2 of it shut in\n", under * cell * cell,
+                shut * cell * cell);
+    CHECK(under * cell * cell > 20 && shut == 0);
+    // Its four feet each reach the ground, one at each corner.
+    int corners = 0;
+    for (const int sx : {-1, 1}) {
+        for (const int sz : {-1, 1}) {
+            corners += std::any_of(vulture.landed_solids.begin(), vulture.landed_solids.end(), [&](const auto& s) {
+                const double mx = (s.first.x + s.second.x) / 2, mz = (s.first.z + s.second.z) / 2;
+                return s.first.y < feet + 0.5 && walls(s) && mx * sx > 2.5 && (mz - (box_lo.z + box_hi.z) / 2) * sz > 1;
+            });
+        }
+    }
+    CHECK(corners == 4);
+    // Landed at the origin, at every yaw: walked straight through under it,
+    // nose to tail and side to side, through its middle, the body comes out
+    // the far side on its line (not turned aside), and walking into a foot
+    // stops it there.
+    Heightfield flat{101, 1.0, -50, -50, std::vector<float>(101 * 101, 0.0f)};
+    const World world(flat);
+    const Vec3 middle_local{(lx + hx) / 2, 0, (lz + hz) / 2};
+    for (int deg = 0; deg < 360; deg += 30) {
+        const double yaw = deg * std::numbers::pi / 180;
+        MoveState ship;
+        ship.position = {0, -feet, 0};
+        ship.yaw = float(yaw);
+        const Vec3 mid = vehicle_to_world(ship.position, yaw, middle_local);
+        for (const Vec3 along : {Vec3{0, 0, 1}, Vec3{1, 0, 0}}) {
+            const Vec3 way = vehicle_to_world({}, yaw, along);  // (world, flat)
+            const float heading = float(std::atan2(-way.x, -way.z));
+            MoveState body;
+            body.position = {mid.x - way.x * 10, 0, mid.z - way.z * 10};
+            body.grounded = true;
+            MoveInput in;
+            in.forward = 127;
+            in.yaw = heading;
+            for (double t = 0; t < 20.0 / params.run_speed; t += dt) {
+                std::vector<MoveBlocker> blockers;
+                add_landed_blockers(vulture, ship.position, yaw, body.position, blockers);
+                params.blockers = blockers;
+                body = simulate_move(body, in, world, params, dt);
+                params.blockers = {};
+            }
+            const double ahead = (body.position.x - mid.x) * way.x + (body.position.z - mid.z) * way.z;
+            const double aside = (body.position.x - mid.x) * way.z - (body.position.z - mid.z) * way.x;
+            CHECK(ahead > 9 && std::abs(aside) < 1e-3);
+            if (!(ahead > 9 && std::abs(aside) < 1e-3)) {
+                std::printf("droid starfighter at yaw %d: through it %.2f m on, %.2f m aside\n", deg, ahead, aside);
+            }
+        }
+        // Into its front left foot from outside, along its x: stopped short of it.
+        for (const auto& s : vulture.landed_solids) {
+            const double mx = (s.first.x + s.second.x) / 2, mz = (s.first.z + s.second.z) / 2;
+            if (!(s.first.y < feet + 0.5 && walls(s) && mx < -2.5)) continue;
+            const Vec3 foot = vehicle_to_world(ship.position, yaw, {mx, 0, mz});
+            const Vec3 out = vehicle_to_world({}, yaw, {-1, 0, 0});  // (its left side, outward)
+            MoveState body;
+            body.position = {foot.x + out.x * 4, 0, foot.z + out.z * 4};
+            body.grounded = true;
+            MoveInput in;
+            in.forward = 127;
+            in.yaw = float(std::atan2(out.x, out.z));  // (toward the foot)
+            for (double t = 0; t < 1.5; t += dt) {
+                std::vector<MoveBlocker> blockers;
+                add_landed_blockers(vulture, ship.position, yaw, body.position, blockers);
+                params.blockers = blockers;
+                body = simulate_move(body, in, world, params, dt);
+                params.blockers = {};
+            }
+            const double left = (body.position.x - foot.x) * out.x + (body.position.z - foot.z) * out.z;
+            CHECK(left > (s.second.x - s.first.x) / 2 + params.radius - 1e-6);
+            break;
+        }
+    }
+}
+
 // Ground vehicles are solid to players on foot too, in the shape that's drawn
 // (the owner, 2026-12-30: "lets handle speedersm tanks walkers bots and
 // creatures then", following admin report 375): a tank stops a body at its
@@ -3700,6 +3855,7 @@ int main() {
     test_vehicle_swaps();
     test_exported_wheels();
     test_landed_solids();
+    test_walk_under_droid_starfighter();
     test_ground_vehicle_solids();
     test_vehicle_shove();
     test_vehicles_outside_towns();

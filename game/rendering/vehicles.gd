@@ -1298,7 +1298,13 @@ func riding(entity: int) -> Dictionary:
 # (tilted as a flyer is), or -1: what the reticle and our own drawn bolts
 # stop at, as the server's bolts hit them (bug report 19). Not the vehicle
 # `entity` rides in, nor its side's (shots pass through them).
-func segment_hit(a: Vector3, b: Vector3, entity: int, team: int) -> float:
+# `from_outside` (the reticle's line): not a box `a` is in. Admin report
+# 388: standing under a landed droid starfighter, in its landed box (its
+# body 5-8 m up on its folded wings, the space between its legs inside
+# it), the reticle stopped where its line began, beside the eyes; aimed
+# there, our yaw swung out to that side, and walking straight on between
+# the legs turned us aside, as if into a wall.
+func segment_hit(a: Vector3, b: Vector3, entity: int, team: int, from_outside := false) -> float:
 	var best := -1.0
 	for entry: Dictionary in _nodes.values():
 		var v: Dictionary = entry.get("state", {})
@@ -1317,7 +1323,10 @@ func segment_hit(a: Vector3, b: Vector3, entity: int, team: int) -> float:
 			drawn.basis = Basis((entry["tilt"] as Quaternion).inverse()) * drawn.basis
 		var to_local := drawn.affine_inverse()
 		var box := box_of(cls, v)
-		var t := _box_hit(to_local * a, to_local * b, box[0], box[1])
+		var la := to_local * a
+		if from_outside and _in_box(la, box[0], box[1]):
+			continue
+		var t := _box_hit(la, to_local * b, box[0], box[1])
 		if t >= 0.0 and (best < 0.0 or t < best):
 			best = t
 	return best
@@ -1334,6 +1343,10 @@ static func box_of(c: Dictionary, v: Dictionary) -> Array:
 
 
 # Slab test: where along la..lb (0..1) it enters the box lo..hi, or -1.
+static func _in_box(p: Vector3, lo: Vector3, hi: Vector3) -> bool:
+	return p.x > lo.x and p.x < hi.x and p.y > lo.y and p.y < hi.y and p.z > lo.z and p.z < hi.z
+
+
 static func _box_hit(la: Vector3, lb: Vector3, lo: Vector3, hi: Vector3) -> float:
 	var d := lb - la
 	var t0 := 0.0

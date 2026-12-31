@@ -96,6 +96,7 @@ const CROUCH_CAMERA_RATE := 6.0
 const ZOOM_RATE := 12.0
 const BUG_SHOT_MAX := 512 * 1024  # a bug report's screenshot, at most (core/persistence.h max_bug_shot)
 const AIM_DISTANCE := 40.0
+const RETICLE_NEAREST := 2.0  # m down the camera's line past the eyes: reticle_distance
 const UNARMED_WEAPON := "swg_unarmed"  # core unarmed_weapon_name: fists, in an empty hand slot
 # Battlefront II's lightsaber striking flesh, and turning a bolt (docs/JEDI.md J3c).
 const SABER_HIT := "imp_weap_lightsabre_hit"
@@ -3112,11 +3113,23 @@ func _reticle_point(muzzle: Vector3, own: Dictionary, with_npcs := false) -> Vec
 		var along := (body - from).dot(dir)
 		if along > start and along < best and (from + dir * along).distance_to(body) < RETICLE_BODY_RADIUS:
 			best = along
+	# (Not a vehicle's box we stand in: a landed droid starfighter's, under
+	# its body on its legs. Admin report 388.)
 	var hit := _vehicles.segment_hit(from + dir * start, from + dir * best, _client.get_entity_id(),
-			int(own.get("team", -1)))
+			int(own.get("team", -1)), true)
 	if hit >= 0.0:
 		best = start + (best - start) * hit
-	return from + dir * best
+	return from + dir * reticle_distance(start, best)
+
+
+# How far down the camera's line the reticle's point is: where its line
+# stops (`best`), but never nearer than RETICLE_NEAREST past where it's
+# abreast of the eyes (`start`). Our yaw is aimed from the eyes at that
+# point, and the camera's line runs CAMERA_SHOULDER to their side: a point
+# nearer than that swung the yaw, and the way we walk with it, far out to
+# that side (admin report 388). 2 m off it, at most 19 degrees.
+static func reticle_distance(start: float, best: float) -> float:
+	return maxf(best, start + RETICLE_NEAREST)
 
 
 # Who the reticle's line can stop on: everyone as drawn this frame (the
