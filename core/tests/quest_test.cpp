@@ -193,6 +193,20 @@ void test_targets_and_waiting_givers() {
         const auto floor = down.nearest_of("thug", {0, 0, -590});
         CHECK(floor && floor->z == -600 && floor->y > 0 && floor->y < 0.01);  // (0 reads as none)
         CHECK(down.nearest_of("Syndicate", {600, 0, 10})->y == 0);  // no Height: across only
+        // A step's own place on such a camp takes its floor (floor_near):
+        // within the step's radius and the camp's, the nearest one only.
+        const auto on = down.floor_near("boss", {0, 0, -310}, 15);
+        CHECK(on && std::abs(*on + 29.3) < 1e-9);
+        CHECK(!down.floor_near("boss", {0, 0, -330}, 15));  // 30 m off a 4 m camp: not there
+        const auto zero = down.floor_near("thug", {0, 0, -600}, 15);
+        CHECK(zero && *zero > 0 && *zero < 0.01);  // (0 reads as none)
+        CHECK(!down.floor_near("Syndicate", {600, 0, 0}, 50));  // the camp there stands on the terrain
+        cave.camps.push_back({.name = "Cellar", .position = {640, 0, 0}, .radius = 4, .members = {"thug"},
+                              .height = -8.0});
+        CHECK(!down.floor_near("thug", {610, 0, 0}, 50));  // nearer the camp on the terrain than the cellar
+        const auto cellar = down.floor_near("thug", {636, 0, 0}, 50);
+        CHECK(cellar && *cellar == -8.0);
+        CHECK(!down.floor_near("worrt", {0, 0, -300}, 15));  // not its foes
     }
 
     QuestDef first;
@@ -2642,6 +2656,87 @@ void test_server_quest_prey() {
     run(0.5);
     CHECK(!client.quests().active.empty() && client.quests().active[0].step == 1);
     CHECK(prey().empty());  // (on to Reelo: nothing to fight)
+    client.disconnect();
+    run(0.1);
+}
+
+// A step that names its own place, on a camp in a building's cellar or a
+// cave: its waypoint stands at the camp's floor, as one nearest_of finds does
+// (admin report 378: a Position or Area was only across, and the client put
+// the marker on the ground over the cave). A place on the terrain stays across.
+void test_server_place_on_floor() {
+    const auto root = repo_root();
+    ItemCatalog catalog;
+    catalog.load(root / "game" / "items" / "swg_catalog.ini");
+    Heightfield ground{201, 2.0, -200, -200, std::vector<float>(201 * 201, 0.0f)};
+    World world{ground};
+    WorldSpawns spawns;
+    spawns.bandits.push_back({.id = "raider", .name = "Desert Demon", .gang = "Desert Demons", .tier = 1});
+    spawns.camps.push_back({.name = "Warehouse", .position = {-40, 0, 0}, .radius = 4, .members = {"raider", "raider"},
+                            .height = -6.5});
+    spawns.camps.push_back({.name = "Yard", .position = {60, 0, 0}, .radius = 22, .members = {"raider", "raider"}});
+    QuestBook book;
+    book.set_world(&spawns, {0, 0, 0});
+    const auto quest = [&](const std::string& id, Vec3 where, double radius) {
+        QuestDef def;
+        def.id = id;
+        def.title = id;
+        def.giver = "Janus";
+        QuestStep kill;
+        kill.kind = QuestStepKind::kill;
+        kill.target = "Desert Demons";
+        kill.count = 2;
+        kill.where = where;
+        kill.radius = radius;
+        def.steps = {kill};
+        book.add(def);
+    };
+    quest("cellar", {-42, 0, 1}, 12);   // Area on the warehouse's cellar camp
+    quest("yard", {58, 0, 0}, 15);      // on the camp in the open
+    quest("nowhere", {0, 0, 120}, 15);  // no camp of theirs near
+    net::LoopbackHub links;
+    net::Endpoint server_ep{1, 1}, client_ep{2, 1};
+    net::LoopbackLink srv_link{links, server_ep};
+    net::LoopbackLink cli_link{links, client_ep};
+    ServerConfig config;
+    config.catalog = &catalog;
+    config.pvp_enabled = false;
+    config.spawn = {0, 0, 0};
+    GameServer server(srv_link, world, config, nullptr);
+    const uint32_t janus = server.add_npc("Janus", {3, 0, 0}, 0, 1);
+    server.set_quests(&book, {{janus, "Janus", {3, 0, 0}, true}}, {});
+    GameClient client(cli_link, world, ClientConfig{.server = server_ep, .name = "Raider Hunter"});
+    double now = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = now + seconds; now < end; now += 1.0 / 60.0) {
+            server.update(now);
+            client.update(now);
+        }
+    };
+    run(0.5);
+    client.talk_to(janus);
+    run(0.3);
+    for (const char* id : {"cellar", "yard", "nowhere"}) {
+        client.accept_quest(id);
+        run(0.3);
+    }
+    run(0.3);
+    const auto info = [&](const std::string& id) -> const net::QuestInfo* {
+        for (const net::QuestInfo& q : client.quests().active) {
+            if (q.id == id) return &q;
+        }
+        return nullptr;
+    };
+    const net::QuestInfo* cellar = info("cellar");
+    const net::QuestInfo* yard = info("yard");
+    const net::QuestInfo* nowhere = info("nowhere");
+    CHECK(cellar && yard && nowhere);
+    if (!cellar || !yard || !nowhere) return;
+    // The step's own place, at the cellar camp's floor; the area is the step's.
+    CHECK(cellar->has_waypoint && cellar->waypoint.x == -42 && cellar->waypoint.z == 1);
+    CHECK(std::abs(cellar->waypoint.y + 6.5) < 1e-4 && cellar->area_radius == 12);
+    CHECK(yard->has_waypoint && yard->waypoint.x == 58 && yard->waypoint.y == 0);  // (y 0: on the ground)
+    CHECK(nowhere->has_waypoint && nowhere->waypoint.z == 120 && nowhere->waypoint.y == 0);
     client.disconnect();
     run(0.1);
 }
@@ -5759,6 +5854,7 @@ int main() {
     test_emote_steps();
     test_server_apply();
     test_server_quest_prey();
+    test_server_place_on_floor();
     test_ambush_steps();
     test_death_steps();
     test_guarded_spots();

@@ -1576,6 +1576,32 @@ std::optional<Vec3> QuestBook::nearest_of(std::string_view target, Vec3 from, in
     return enough ? enough : fullest;
 }
 
+std::optional<double> QuestBook::floor_near(std::string_view target, Vec3 at, double radius) const {
+    if (spawns_ == nullptr || target.empty()) return std::nullopt;
+    // The nearest of the target's lairs and camps whose area meets the
+    // step's: the place its foes are. Only that one's Height counts, so a
+    // wide area round a camp on the terrain doesn't take a cave's floor
+    // nearby (as nearest_of: 0 nudged off 0, which the client reads as none).
+    double best = 1e300;
+    std::optional<double> floor;
+    const auto consider = [&](Vec3 place, double reach, const std::optional<double>& height) {
+        const double d = flat_distance(at, place);
+        if (d > radius + reach || d >= best) return;
+        best = d;
+        floor = height ? std::optional<double>(std::abs(*height) < 0.001 ? 0.001 : *height) : std::nullopt;
+    };
+    for (const LairSpawn& lair : spawns_->lairs) {
+        if (target_matches(target, KillTags{lair_target(lair.type_id), "", false, true}) ||
+            target_matches(target, KillTags{lair.type_id, "", false})) {
+            consider(lair.position, lair.radius, lair.height);
+        }
+    }
+    for (const CampSpawn& camp : spawns_->camps) {
+        if (camp_holds(*spawns_, camp, target) > 0) consider(camp.position, camp.radius, camp.height);
+    }
+    return floor;
+}
+
 std::string QuestBook::why_none(std::string_view giver, const std::vector<QuestProgress>& journal,
                                 const QuestStandings* standings, int level) const {
     if (!offered_by(giver, journal, standings, level).empty()) return "";

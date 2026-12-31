@@ -1635,6 +1635,15 @@ net::QuestInfo GameServer::describe_quest(const Client& client, const QuestDef& 
         info.targets = quest_book_->target_names(prey);
         if (step.where) {
             info.area_radius = float(step.radius);
+            // A place of its own on a cave's or a bunker's floor: the
+            // waypoint stands at the floor of the camp or lair there, as
+            // nearest_of's do (a Position or Area is only across: the client
+            // dropped it onto the ground over the cave, admin report 378).
+            if (info.has_waypoint && info.waypoint.x == step.where->x && info.waypoint.z == step.where->z) {
+                if (const auto floor = quest_book_->floor_near(prey, *step.where, step.radius)) {
+                    info.waypoint.y = *floor;
+                }
+            }
         } else if (const auto nearest = quest_book_->nearest_of(
                        prey, client.state.position, std::max(1, QuestBook::clear_need(def, current)))) {
             info.has_waypoint = true;

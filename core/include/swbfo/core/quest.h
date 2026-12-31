@@ -629,6 +629,12 @@ public:
     // `need` of them (a camp with those within quest_camp_reach; else the one
     // holding the most), if the hub's world has one.
     std::optional<Vec3> nearest_of(std::string_view target, Vec3 from, int need = 1) const;
+    // The floor height (a camp's or lair's Height, as nearest_of gives it) of
+    // the lair or camp of a kill target nearest `at` whose own area meets the
+    // `radius` round it, if that one stands on a floor (a cave's, a
+    // bunker's); none if it stands on the terrain or none is near. For a
+    // step that names its own place (admin report 378).
+    std::optional<double> floor_near(std::string_view target, Vec3 at, double radius) const;
     // How many of step `step`'s foes (quest_step_prey) the place it sends
     // players to must hold: its own, and the steps just before it's on the
     // same foes in the same place (killing five for one leaves none for the
