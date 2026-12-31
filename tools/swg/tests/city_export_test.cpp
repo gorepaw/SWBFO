@@ -102,8 +102,8 @@ Bytes object_template(const std::string& base, const std::string* appearance, co
 }
 
 // A shared creature template (SCOT, its own parameters and then a SHOT's),
-// setting its collision radius or not.
-Bytes creature_template(const std::string& base, const float* radius) {
+// setting its collision radius or not, and its gender or not.
+Bytes creature_template(const std::string& base, const float* radius, const int* gender = nullptr) {
     Bytes value = text("collisionRadius");
     value.push_back(radius != nullptr ? 1 : 0);
     value.push_back(' ');
@@ -111,11 +111,17 @@ Bytes creature_template(const std::string& base, const float* radius) {
         const Bytes f = floats({*radius});
         value.insert(value.end(), f.begin(), f.end());
     }
+    Bytes sex = text("gender");
+    sex.push_back(gender != nullptr ? 1 : 0);
+    sex.push_back(' ');
+    for (int i = 0; i < 4; ++i) {
+        sex.push_back(gender != nullptr ? uint8_t(uint32_t(*gender) >> (8 * i)) : 0);
+    }
     std::vector<Bytes> scot;
     if (!base.empty()) {
         scot.push_back(form("DERV", {chunk("XXXX", text(base))}));
     }
-    scot.push_back(form("0013", {chunk("XXXX", value)}));
+    scot.push_back(form("0013", {chunk("XXXX", sex), chunk("XXXX", value)}));
     scot.push_back(form("STOT", {form("0007", {}), form("SHOT", {form("0009", {parameter("objectName", nullptr)})})}));
     return form("SCOT", scot);
 }
@@ -177,6 +183,7 @@ double signed_volume(const std::vector<std::array<Vec3, 3>>& triangles) {
 void test_templates_and_collision() {
     const std::string crate = "appearance/crate.msh", pob = "appearance/house.pob";
     const float person_radius = 0.5f, beast_radius = 1.7f;
+    const int male = 0, female = 1;
     const auto dir = std::filesystem::temp_directory_path() / "swbfo_city_export_test";
     std::filesystem::create_directories(dir);
     write_tre(dir / "test.tre",
@@ -194,7 +201,9 @@ void test_templates_and_collision() {
                   {"appearance/detail.msh",
                    mesh_with(form("DTAL", {form("0000", {form("CPST", {form("0000", {box_extent(-9, 9), box_extent(0, 2)})})})}))},
                   {"appearance/none.msh", mesh_with(form("NULL", {}))},
-                  {"object/creature/shared_base_creature.iff", creature_template("", &person_radius)},
+                  {"object/creature/shared_base_creature.iff", creature_template("", &person_radius, &male)},
+                  // Mara Jade's: a woman, her body her own.
+                  {"object/mobile/shared_woman.iff", creature_template("object/creature/shared_base_creature.iff", nullptr, &female)},
                   {"object/mobile/shared_beast.iff", creature_template("object/creature/shared_base_creature.iff", &beast_radius)},
                   {"object/mobile/shared_person.iff", creature_template("object/creature/shared_base_creature.iff", nullptr)},
                   // A customization list's item markers ("\x01VCCP", no
@@ -219,6 +228,11 @@ void test_templates_and_collision() {
         CHECK(templates.shared("object/mobile/shared_person.iff").collision_radius == person_radius);
         CHECK(templates.shared("object/shared_house.iff").collision_radius == 0);
         CHECK(templates.shared("object/mobile/shared_officer.iff").collision_radius == person_radius);
+        // A creature's gender, its own or its base's; none for a house.
+        CHECK(templates.shared("object/mobile/shared_woman.iff").gender == 1);
+        CHECK(templates.shared("object/mobile/shared_woman.iff").collision_radius == person_radius);
+        CHECK(templates.shared("object/mobile/shared_person.iff").gender == 0);
+        CHECK(templates.shared("object/shared_house.iff").gender == -1);
 
         AppearanceCollisions collisions(library);
         // A 2 m box through the redirect, facing outward: 8 m3.
@@ -1557,7 +1571,25 @@ void test_named_npc_outfit() {
     CHECK(named_npc_outfit("").empty());
 }
 
+// Who walks with the women's walk: a species' body by its file's name, over
+// a mis-tagged template's gender; a body of its own by its gender.
+void test_walks_as_woman() {
+    CHECK(walks_as_woman("appearance/hum_f.sat", 0));          // the cantina girl, tagged male
+    CHECK(walks_as_woman("appearance/marauder_f.sat", 0));     // the Sayormi witch, tagged male
+    CHECK(!walks_as_woman("appearance/bith_m.sat", 1));        // Bith men, tagged female
+    CHECK(!walks_as_woman("appearance/nikto_m.sat", 1));       // the Nikto artisan trainer
+    CHECK(walks_as_woman("appearance/aqualish_f_01.sat", 1));  // the Aqualish women
+    CHECK(walks_as_woman("appearance/twk_f.sat", -1));
+    CHECK(!walks_as_woman("appearance/hum_m.sat", -1));
+    CHECK(walks_as_woman("appearance/mara_jade.sat", 1));      // bodies of their own
+    CHECK(walks_as_woman("appearance/leia.sat", 1));
+    CHECK(walks_as_woman("appearance/mon_mothma.sat", 1));
+    CHECK(!walks_as_woman("appearance/barada.sat", 0));
+    CHECK(!walks_as_woman("appearance/mara_jade.sat", -1));    // no gender: a man's
+}
+
 int main() {
+    test_walks_as_woman();
     test_named_npc_outfit();
     test_off_world_objects();
     test_room_terrain_holes();

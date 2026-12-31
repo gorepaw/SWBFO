@@ -20,6 +20,9 @@ struct SharedObjectTemplate {
     // A creature's (SCOT) body: the radius and height it collides with,
     // meters; 0 if no template in its chain sets one.
     float collision_radius = 0, collision_height = 0;
+    // A creature's sex (SCOT gender: 0 male, 1 female, 2 other); -1 if no
+    // template in its chain sets it.
+    int gender = -1;
     // A structure's (a player building's, an installation's): its footprint
     // (.sfp), the terrain layer that shapes the ground under it (.lay), and
     // how far round it Galaxies cleared flora (meters; 0 if none set).
@@ -64,7 +67,8 @@ private:
         SharedObjectTemplate values;
         bool has_appearance = false, has_portal_layout = false, has_client_data = false, has_radius = false,
              has_height = false, has_footprint = false, has_terrain_layer = false, has_clear_flora = false,
-             has_name = false, has_description = false, has_container_type = false, has_container_volume = false;
+             has_name = false, has_description = false, has_container_type = false, has_container_volume = false,
+             has_gender = false;
         std::string base;
     };
     Read read(const std::string& path);

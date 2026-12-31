@@ -68,10 +68,12 @@ ObjectTemplates::Read ObjectTemplates::read(const std::string& path) {
             }
             continue;
         }
-        if (name == "containerType" || name == "containerVolumeLimit") {
+        if (name == "containerType" || name == "containerVolumeLimit" || name == "gender") {
             if (r.remaining() < 6 || r.u8() == 0 || r.u8() != ' ') continue;
             const int value = r.i32();
-            if (name == "containerType") {
+            if (name == "gender") {
+                out.values.gender = value, out.has_gender = true;
+            } else if (name == "containerType") {
                 out.values.container_type = value, out.has_container_type = true;
             } else {
                 out.values.container_volume = value, out.has_container_volume = true;
@@ -158,6 +160,7 @@ const SharedObjectTemplate& ObjectTemplates::shared(const std::string& path_in) 
         }
         take(r.has_container_type, values.container_type, b.has_container_type, b.values.container_type);
         take(r.has_container_volume, values.container_volume, b.has_container_volume, b.values.container_volume);
+        take(r.has_gender, values.gender, b.has_gender, b.values.gender);
         base = b.base;
     }
     return cache_.emplace(path, values).first->second;

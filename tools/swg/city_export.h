@@ -171,6 +171,17 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
 // other. export_person wears them when the template's client data has none.
 std::vector<std::string> named_npc_outfit(std::string_view look);
 
+// Whether a person with this body (`appearance`, a .sat) and template gender
+// (SharedObjectTemplate::gender: 1 female, -1 unset) walks with Galaxies'
+// women's walk (all_b_loc_walk_female; Galaxies itself walked everyone with
+// the men's but while performing: our choice, the owner's 2026-12-31). A
+// species' body says its sex by a word in its file's name (hum_f.sat,
+// twk_f.sat, aqualish_f_01.sat; bith_m.sat), which wins over the template:
+// Galaxies' mis-tag some (its Bith men and Nikto artisan trainer tagged
+// female, Mos Eisley's cantina girl and the Sayormi witch male). A body of a
+// person's own (mara_jade.sat, leia.sat, mon_mothma.sat) goes by the gender.
+bool walks_as_woman(std::string_view appearance, int gender);
+
 using HubClipProvider = std::function<std::vector<AnimationClip>(const Skeleton&)>;
 void export_hub_people(TreLibrary& library, const CityExport& city, std::ostream& log,
                        const HubClipProvider& bandit_clips = {});

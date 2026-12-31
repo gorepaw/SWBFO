@@ -78,6 +78,20 @@ std::vector<std::string> named_npc_outfit(std::string_view look) {
     return {};
 }
 
+bool walks_as_woman(std::string_view appearance, int gender) {
+    // A species' body's file says its sex: a word "f" or "m" in its name.
+    std::string stem = std::filesystem::path(std::string(appearance)).stem().string();
+    for (size_t start = 0; start <= stem.size();) {
+        const size_t end = std::min(stem.find('_', start), stem.size());
+        const std::string_view word = std::string_view(stem).substr(start, end - start);
+        if (word == "f" || word == "m") {
+            return word == "f";
+        }
+        start = end + 1;
+    }
+    return gender == 1;  // a body of its own: its template's
+}
+
 namespace {
 
 // A model, exported once and placed wherever its objects stand.
@@ -252,9 +266,9 @@ std::string export_person(TreLibrary& library, ObjectTemplates& templates, const
     if (request.meshes.empty()) {
         request.meshes = named_npc_outfit(look);
     }
-    // A woman walks as one (hum_f.sat, twk_f.sat, ...).
-    const std::string body = std::filesystem::path(shared.appearance).stem().string();
-    const bool female = body.ends_with("_f");
+    // A woman walks as one: by her body's file (hum_f.sat, aqualish_f_01.sat),
+    // or by her template's gender where the body is her own (mara_jade.sat).
+    const bool female = walks_as_woman(shared.appearance, shared.gender);
     const Skeleton skeleton = load_appearance_skeleton(library, shared.appearance);
     const SkeletalAppearance appearance = parse_skeletal_appearance(library.read(shared.appearance));
     const std::string kind =
@@ -382,7 +396,8 @@ std::string export_person(TreLibrary& library, ObjectTemplates& templates, const
     const std::string radius = kind != "all_b" && shared.collision_radius > 0
                                    ? std::format(", radius {:.2f} m", shared.collision_radius)
                                    : "";
-    log << std::format("  person {}: {} ({} worn{})\n", request.name, shared.appearance, request.meshes.size(), radius);
+    log << std::format("  person {}: {} ({} worn{}{})\n", request.name, shared.appearance, request.meshes.size(), radius,
+                       female ? ", a woman" : "");
     return request.name;
 }
 
