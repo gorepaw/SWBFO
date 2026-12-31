@@ -951,20 +951,22 @@ function specialsTable(r) {
     `<tr><td>${rec ? rlink(rec) : esc(n)}</td><td>${rec && val(rec, "Delivery") ? esc(nice(val(rec, "Delivery"))) : ""}</td><td>${rec && val(rec, "Damage") ? num(fnum(rec, "Damage")) : ""}</td><td>${rec && val(rec, "Cooldown") ? num(fnum(rec, "Cooldown")) + " s" : ""}</td></tr>`).join("")}</tbody></table>`;
 }
 function pgCreature(r) {
-  let h = card("At a glance", `<p class="badges">${r.x.Boss === "yes" ? badge("Boss", "hot") : ""}${r.x.Content ? badge(r.x.Content) : ""}${val(r, "Gang") ? badge(val(r, "Gang")) : ""}</p>` + kv([
+  const mini = r.x.Miniboss === "yes";
+  let h = card("At a glance", `<p class="badges">${mini ? badge("Miniboss", "hot") : r.x.Boss === "yes" ? badge("Boss", "hot") : ""}${r.x.Content ? badge(r.x.Content) : ""}${val(r, "Gang") ? badge(val(r, "Gang")) : ""}</p>` + kv([
     ["Level", esc(val(r, "Level")) + (r.x.LevelBand ? ` <span class="faint">(band ${esc(r.x.LevelBand)})</span>` : "")], ["Tier", esc(val(r, "Tier"))], ["Health", val(r, "Health") ? num(val(r, "Health")) : null],
-    ["Damage", esc(val(r, "Damage"))], ["Behavior", val(r, "Behavior") || val(r, "Difficulty") ? esc(nice(val(r, "Behavior") || val(r, "Difficulty"))) : null],
+    ["Damage", val(r, "Damage") ? esc(val(r, "Damage")) : mini && r.x.MinibossDamage ? `${num(r.x.MinibossDamage, 2)}× its weapon's` : null],
+    ["Signature attack", r.x.SignatureAttack ? nameLink(r, r.x.SignatureAttack) : null], ["Behavior", val(r, "Behavior") || val(r, "Difficulty") ? esc(nice(val(r, "Behavior") || val(r, "Difficulty"))) : null],
     ["Weapon", val(r, "Weapon") ? linkValue(r, "Weapon", val(r, "Weapon")) : null], ["XP", val(r, "Xp") ? num(val(r, "Xp")) : null],
     ["Aggro range", val(r, "AggroRadius") ? esc(val(r, "AggroRadius")) : null], ["Respawns after", val(r, "RespawnTime") ? `${esc(val(r, "RespawnTime"))} s` : null],
-  ]));
+  ]) + (mini ? `<p class="fine">A miniboss has its name in gold, hits harder than its kind and always drops gear. Its signature attack is marked on the ground first: step off the mark.</p>` : ""));
   const planets = r.x.Planets || [];
   const found = r.found || {};
   const places = [...new Set([...planets, ...Object.keys(found)])].sort();
   if (places.length) h += card("Where to find it", `<table class="wtable"><thead><tr><th>Planet</th><th>Lairs</th><th>Camps</th></tr></thead><tbody>${places.map((pl) => {
     const f = found[pl] || { lairs: 0, camps: [] }, planet = planetRec(pl);
     const camps = Array.isArray(f.camps) ? f.camps : [];
-    return `<tr><td>${planet ? rlink(planet) : esc(pl)}</td><td>${f.lairs || ""}</td><td>${camps.map(esc).join(", ")}</td></tr>`;
-  }).join("")}</tbody></table>`);
+    return `<tr><td>${planet ? rlink(planet) : esc(pl)}</td><td>${esc(f.lairs || "")}</td><td>${camps.map(esc).join(", ")}</td></tr>`;
+  }).join("")}</tbody></table>` + (places.some((pl) => /Alpha|veteran/.test(JSON.stringify(found[pl] || ""))) ? `<p class="fine">Alphas and veterans are among the numbers given. Each has twice the health of its kind, hits harder, counts as two for a quest and pays twice.</p>` : ""));
   h += card("Special attacks", specialsTable(r), (r.x.SpecialAttacks || []).length || "");
   const enc = [...new Map(r.refs.filter((x) => x.r.k === "encounter").map((x) => [x.r.key, x.r])).values()];
   if (enc.length) h += card("Fights in dungeons", chips(enc.map((e) => chip(`${rlink(e)} <span class="faint">${esc(e.x.Dungeon || "")}</span>`))));
@@ -1077,7 +1079,7 @@ function pgSite(r) {
 }
 function creatureTable(list) {
   return sortTable([
-    { label: "Name", get: (c) => c.n, fmt: (c) => rlink(c) },
+    { label: "Name", get: (c) => c.n, fmt: (c) => rlink(c) + (c.x.Miniboss === "yes" ? ` ${badge("Miniboss", "hot")}` : "") },
     { label: "Level", num: true, get: (c) => fnum(c, "Level") || null, fmt: (c) => esc(val(c, "Level") || "") },
     { label: "Tier", num: true, get: (c) => fnum(c, "Tier") || null, fmt: (c) => esc(val(c, "Tier") || "") },
     { label: "Behavior", get: (c) => val(c, "Behavior") || val(c, "Difficulty"), fmt: (c) => esc(nice(val(c, "Behavior") || val(c, "Difficulty") || "")) },

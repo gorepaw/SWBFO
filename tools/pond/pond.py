@@ -265,9 +265,12 @@ class Pond:
         self.planets = []
         self.stats = {}
         self.stats_exe = None
+        self.foes_thread = None
+        self.foes_stale = False
 
-    def load_stats(self):
-        """Weapon stats from swbfo_wiki_export (server/wiki_export.cpp), when a build has one."""
+    def load_stats(self, foes=False):
+        """Weapon stats from swbfo_wiki_export (server/wiki_export.cpp), when a build has one; with `foes`,
+        the hubs' placed foes too (seconds: load_foes runs that aside)."""
         exe = self.stats_exe
         if not exe:
             for cand in (os.path.join(ROOT, "build", "msvc", "server", "Release", "swbfo_wiki_export.exe"),
@@ -278,9 +281,32 @@ class Pond:
         if not exe:
             return
         try:
-            self.stats = derive.load_stats(exe=exe, game=GAME)
+            self.stats = derive.load_stats(exe=exe, game=GAME, spawns=foes)
         except Exception as e:  # a half-saved item file: keep the last stats
             print("weapon stats failed:", type(e).__name__, e, flush=True)
+
+    def load_foes(self):
+        """Foes as they stand in the game, in the background; the page reloads when they're in."""
+        with self.cond:
+            self.foes_stale = True
+            if self.foes_thread:
+                return
+
+            def run():
+                while True:
+                    with self.cond:
+                        if not self.foes_stale:
+                            self.foes_thread = None
+                            return
+                        self.foes_stale = False
+                    self.load_stats(foes=True)
+                    with self.cond:
+                        self.version += 1
+                        self.cache = None
+                        self.cond.notify_all()
+
+            self.foes_thread = threading.Thread(target=run, daemon=True)
+            self.foes_thread.start()
 
     def load_planets(self):
         p = os.path.join(GAME, "hubs", "galaxy.ini")
@@ -330,6 +356,8 @@ class Pond:
             self.load_planets()
         if not self.files or any(rel.startswith(("items/", "imported_assets/items/")) for rel in touched):
             self.load_stats()
+        if not self.files or any(rel.startswith("hubs/") for rel in touched):
+            self.load_foes()
         event = {"t": time.time(), "files": [], "added": [], "removed": [], "changed": []}
         initial = not self.files
         for rel in touched:
@@ -815,6 +843,9 @@ def main():
     pond.stats_exe = args.stats_exe
     if args.dump:
         pond.scan()
+        foes = pond.foes_thread
+        if foes:
+            foes.join()
         with open(args.dump, "wb") as f:
             f.write(pond.payload()[1])
         print("wrote %s: %d records from %d files" % (args.dump, sum(len(f["records"]) for f in pond.files.values()), len(pond.files)))

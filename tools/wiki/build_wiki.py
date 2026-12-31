@@ -125,6 +125,23 @@ def ids_of(value):
     return [g.strip() for g in value.split(",") if g.strip()]
 
 
+def in_game(w, x, kind):
+    """The wiki shows a foe's health, XP and bite as the game has them, in the file's own fields."""
+    def put(key, value):
+        for field in w["v"]:
+            if field[0] == key:
+                field[1] = str(value)
+                return
+        w["v"].append([key, str(value)])
+    for key, computed in (("Health", "GameHealth"), ("Xp", "GameXp")):
+        if computed in x:
+            put(key, x.pop(computed))
+    if kind == "creature_type" and "MinibossDamage" in x:
+        written = next((v for k, v in w["v"] if k == "Damage"), None)
+        if written:
+            put("Damage", "%g" % round(float(written) * x.pop("MinibossDamage"), 1))
+
+
 def build(files, stats=None):
     galaxy = dict(files).get("hubs/galaxy.ini", "")
     planet_recs = [r for r in pond.parse_text("hubs/galaxy.ini", galaxy)[1] if r["k"] == "planet"]
@@ -268,6 +285,7 @@ def build(files, stats=None):
         if r["p"]:
             w["p"] = r["p"]
         x = {k: v for k, v in (r.get("x") or {}).items() if v is not None and v != [] and k not in DROP_KEYS}
+        in_game(w, x, r["k"])
         if x:
             w["x"] = x
         if r.get("ch"):
@@ -285,6 +303,10 @@ def build(files, stats=None):
             if r["p"] in places and sum(1 for x in kind(r["k"]) if x["i"] == r["i"]) > 1:
                 places = {r["p"]: places[r["p"]]}
             w["found"] = places
+        if r.get("game"):  # (its lairs and camps at their sizes in the game: derive.add_game_foes)
+            keep = w.get("found") or {}
+            w["found"] = {**keep, **{p: {"lairs": g["lairs"], "camps": g["camps"]} for p, g in r["game"].items()}}
+            w["found"].pop("?", None)
         out.append(w)
     for w in out:
         if "pk" in w:
@@ -322,7 +344,7 @@ def build(files, stats=None):
     for k, sch in derived["kinds"].items():
         if k not in KINDS:
             continue
-        fields = {f: m for f, m in sch["fields"].items() if f not in DROP_KEYS and m["t"] not in ("path", "coords")}
+        fields = {f: m for f, m in sch["fields"].items() if f not in DROP_KEYS and f not in ("GameHealth", "GameXp") and m["t"] not in ("path", "coords")}
         schema["kinds"][k] = {"fields": fields, "cols": [c for c in sch["cols"] if c in fields],
                               "facets": [c for c in sch["facets"] if c in fields], "presets": sch["presets"]}
         for extra in ("weapon_cols", "armor_cols"):

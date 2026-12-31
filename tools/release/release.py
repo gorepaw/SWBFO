@@ -160,10 +160,22 @@ def deploy_site(commit):
     # data at the commit and the main tree's imported Battlefront II weapons (stage_all has removed the
     # worktree's junction by now); a build from before it existed releases without them.
     export = os.path.join(BUILD, "server", "Release", "swbfo_wiki_export.exe")
+    # The export also loads every hub, as the server does (foes at their health and numbers in the game),
+    # and hubs read imported_assets: the junction again, removed with rmdir only (stage_all).
+    junction = os.path.join(WORKTREE, "game", "imported_assets")
+    made = False
     if os.path.exists(export):
         wiki += ["--export", export, "--game", os.path.join(WORKTREE, "game"),
                  "--bf2-items", os.path.join(ROOT, "game", "imported_assets", "items")]
-    run(wiki)
+        if not os.path.lexists(junction):
+            run(["cmd", "/c", "mklink", "/J", junction, os.path.join(ROOT, "game", "imported_assets")],
+                stdout=subprocess.DEVNULL)
+            made = True
+    try:
+        run(wiki)
+    finally:
+        if made:
+            subprocess.run(["cmd", "/c", "rmdir", junction])
     if git("status", "--porcelain", "--", "web"):
         print("web/ has uncommitted changes: the wiki's data is written, but deploy the site yourself "
               "(npx wrangler deploy, in web/api) once they're settled")

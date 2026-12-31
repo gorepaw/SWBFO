@@ -8,6 +8,8 @@ Shared by the Data Pond (pond.py, its page) and the website's wiki
 show the same facts. derive() sets on every record:
 
   r["p"]  its planet's display name, where it has one ("Yavin 4")
+  r["game"]  (creature and enemy types, from swbfo_wiki_export) {place: {"lairs": words, "camps":
+          [words]}}: its lairs and camps there at their sizes in the game
   r["x"]  computed fields, {Field: value or [values]}: an item's sources and
           crafter, a creature's planets and level band, a quest's content and
           rewards, armor's share of its resistance per damage type, and (from
@@ -26,6 +28,9 @@ The rules restated here are the server's; keep them in step:
   companions     not restated: swbfo_wiki_export's "companions" block asks the core (companion_stats at Mk 0, V and X,
                  companion_mark_cost, egg_grade_odds ...). What an augment or a perk changes is
                  read off its own fields (effects_of), in words.
+  placed foes    not restated: swbfo_wiki_export's "spawns" block loads each hub as the server does (minibosses'
+                 health and XP, camps' veterans, lairs' alphas: wildlife.h make_minibosses, thin_ranged_packs,
+                 thin_big_packs)
   armor numbers  not restated: swbfo_wiki_export asks the core (ItemCatalog::resolve_gear, stats_for,
                  mitigated_damage in core/src/loadout.cpp). The rule it applies: a piece gives its slot's
                  share (armor_slot_share) of its class's budget (armor_budget): general mitigation, typed
@@ -102,6 +107,9 @@ LABELS.update({"Job": "Job", "Handler": "Handler profession", "Tactical": "Can g
                "Pulse": "Healing a pulse", "PulseV": "Healing a pulse at Mk V", "PulseX": "Healing a pulse at Mk X",
                "Fits": "Fits", "Theme": "Theme", "Effects": "Effects", "Automatic": "Acts on its own", "Mk": "Mk",
                "MkName": "Mk"})
+# foes as they stand in the game (swbfo_wiki_export's "spawns"), where that differs from the file
+LABELS.update({"Miniboss": "Miniboss", "GameHealth": "Health in game", "GameXp": "XP in game",
+               "SignatureAttack": "Signature attack", "MinibossDamage": "Miniboss damage ×"})
 # creatures' remains (docs/MATERIALS.md: a resource-tree type each, and how much of it)
 LABELS.update({"Meat": "Meat", "MeatAmount": "Meat harvested", "Hide": "Hide", "HideAmount": "Hide harvested",
                "Bone": "Bone", "BoneAmount": "Bone harvested"})
@@ -133,13 +141,13 @@ KINDS = {
     },
     "creature_type": {
         "cols": ["Level", "Planets", "Tier", "Behavior", "Health", "Damage", "SpecialAttacks"],
-        "facets": ["LevelBand", "Planets", "Tier", "Behavior", "Content", "SpecialAttacks", "Boss", "Level", "Health"],
-        "presets": [["All", ""], ["Bosses", "boss:yes"], ["Aggressive", "behavior:aggressive"], ["Levels 1–20", "level<=20"]],
+        "facets": ["LevelBand", "Planets", "Tier", "Behavior", "Content", "SpecialAttacks", "Boss", "Miniboss", "Level", "Health"],
+        "presets": [["All", ""], ["Bosses", "boss:yes"], ["Minibosses", "miniboss:yes"], ["Aggressive", "behavior:aggressive"], ["Levels 1–20", "level<=20"]],
     },
     "bandit_type": {
         "cols": ["Level", "Gang", "Planets", "Tier", "Difficulty", "Health", "Weapon"],
-        "facets": ["Planets", "LevelBand", "Gang", "Tier", "Difficulty", "Content", "Boss", "Faction", "Level", "Health"],
-        "presets": [["All", ""], ["Bosses", "boss:yes"], ["Dungeons", "content:Dungeon"], ["Legacy", "content:Legacy"],
+        "facets": ["Planets", "LevelBand", "Gang", "Tier", "Difficulty", "Content", "Boss", "Miniboss", "Faction", "Level", "Health"],
+        "presets": [["All", ""], ["Bosses", "boss:yes"], ["Minibosses", "miniboss:yes"], ["Dungeons", "content:Dungeon"], ["Legacy", "content:Legacy"],
                     ["Themeparks", "content:Themepark"]],
     },
     "loot_table": {"cols": ["Users", "CreditsMin", "CreditsMax", "GearChance", "Items"],
@@ -287,6 +295,83 @@ def title(s):
 
 def add(m, k, v):
     m.setdefault(k, []).append(v)
+
+
+# ------------------------------------------------------------------ foes in the game
+def plural(n, word):
+    return "%d %s%s" % (n, word, "" if n == 1 else "s")
+
+
+def game_places(mine):
+    """One type's lairs and camps in each place, in words. `mine`: {place: [the export's entries]}."""
+    out = {}
+    for place, spawns in mine.items():
+        i = spawns["id"]
+        lairs, camps = {}, {}
+        for lair in spawns["lairs"]:
+            if lair["type"] == i:
+                k = (lair["count"], lair["alphas"])
+                lairs[k] = lairs.get(k, 0) + 1
+        for camp in spawns["camps"]:
+            if i in camp["members"]:
+                k = (camp["name"], *camp["members"][i])
+                camps[k] = camps.get(k, 0) + 1
+        out[place] = {
+            "lairs": "; ".join(
+                "%s of %d%s" % (plural(n, "lair"), count,
+                                ", %s%s" % (plural(alphas, "Alpha"), " each" if n > 1 else "") if alphas else "")
+                for (count, alphas), n in sorted(lairs.items(), key=lambda e: (-e[0][0], -e[0][1]))),
+            "camps": ["%s%s: %d%s" % ("%d × " % n if n > 1 else "", name, bodies,
+                                      " (%s)" % plural(veterans, "veteran") if veterans else "")
+                      for (name, bodies, veterans), n in sorted(camps.items())],
+            "n": (sum(lairs.values()), sum(camps.values())),
+        }
+    return out
+
+
+def add_game_foes(foes, special_name, special_users):
+    """Each creature's and enemy's health, XP, miniboss signature and camps as the game stands them up."""
+    if not SPAWNS:
+        return
+    at = {}  # type id -> {place: its spawns}
+    for spawns in SPAWNS:
+        for i in spawns["types"]:
+            at.setdefault(i, {})[spawns["place"]] = {**spawns, "id": i}
+    records = {}
+    for r in foes:
+        records.setdefault(r["i"], []).append(r)
+    for r in foes:
+        mine = dict(at.get(r["i"], {}))
+        same = records[r["i"]]
+        if len(same) > 1:  # one id on two planets: each record keeps its own places
+            if r["p"] in mine:
+                mine = {r["p"]: mine[r["p"]]}
+            else:
+                for other in same:
+                    mine.pop(other["p"], None)
+        x = r["x"]
+        x["Miniboss"] = "no"
+        if not mine:
+            continue
+        stats = [s["types"][r["i"]] for s in mine.values()]
+        for field, key, written in (("GameHealth", "health", "Health"), ("GameXp", "xp", "Xp")):
+            values = sorted({t[key] for t in stats})
+            was = first(r, written)
+            if len(values) > 1:
+                x[field] = "%d–%d" % (values[0], values[-1])
+            elif was is None or not NUM.match(was) or round(float(was)) != values[0]:
+                x[field] = values[0]
+        boss = next((t for t in stats if t["miniboss"]), None)
+        if boss:
+            x["Miniboss"] = x["Boss"] = "yes"
+            x["MinibossDamage"] = boss["damage"]
+            x["SignatureAttack"] = special_name.get(boss["signature"]) or words(boss["signature"])
+            x["SpecialAttacks"] = sorted(set(x.get("SpecialAttacks", [])) | {x["SignatureAttack"]})
+            special_users.setdefault(boss["signature"], set()).add(r["n"])
+        r["game"] = game_places(mine)
+        x["Planets"] = sorted(set(x["Planets"]) | {p for p, s in mine.items() if not s["instance"]})
+        x["Lairs"] = sum(g["n"][0] for g in r["game"].values())
+        x["Camps"] = sum(g["n"][1] for g in r["game"].values())
 
 
 # ------------------------------------------------------------------ the work
@@ -577,6 +662,7 @@ def derive(records, stats=None):
                 special_users.setdefault(s, set()).add(r["n"])
         g["Content"] = content_of(r["f"])
         r["found"] = {p: f for p, f in places.items() if p != "?"}
+    add_game_foes(kind("creature_type") + kind("bandit_type"), special_name, special_users)
     for r in kind("npc_special"):
         r["x"]["Users"] = len(special_users.get(r["i"], ()))
     for t in kind("loot_table"):
@@ -838,14 +924,18 @@ COMPANIONS = {}
 # How combat level works, from the same export ("combat": the rules in words as /help combat says them, from core
 # xp_help.h; the bonus against NPCs by level; the level gap's factor), for the wiki's page on it.
 COMBAT = {}
+# The export's placed foes, a planet or instance at a time (load_stats).
+SPAWNS = []
 
 
-def load_stats(path=None, exe=None, game=".", bf2_items=None):
+def load_stats(path=None, exe=None, game=".", bf2_items=None, spawns=True):
     """Item stats by item id: a JSON file swbfo_wiki_export wrote, or run it on a game folder.
 
-    Weapons and armor in one dict (an item is one or the other; armor's keys are ARMOR_STATS')."""
+    Weapons and armor in one dict (an item is one or the other; armor's keys are ARMOR_STATS').
+    spawns=False leaves out the placed foes (loading every hub takes seconds) and keeps the last ones."""
     if exe:
         cmd = [exe, "--game", game] + (["--bf2-items", bf2_items] if bf2_items else [])
+        cmd += [] if spawns else ["--galaxy", "none"]
         out = subprocess.run(cmd, capture_output=True, check=True)
         doc = json.loads(out.stdout.decode("utf-8"))
     elif path:
@@ -863,6 +953,8 @@ def load_stats(path=None, exe=None, game=".", bf2_items=None):
     COMPANIONS.update(doc.get("companions") or {})
     COMBAT.clear()
     COMBAT.update(doc.get("combat") or {})
+    if spawns:
+        SPAWNS[:] = doc.get("spawns") or []
     return {**doc.get("weapons", {}), **{i: {"armor": 1, **st} for i, st in doc.get("armor", {}).items()}}
 
 

@@ -111,6 +111,45 @@ class CompanionFields(unittest.TestCase):
         self.assertEqual((x["Job"], x["Tactical"]), ("Fights", "yes"))
 
 
+class FoesInTheGame(unittest.TestCase):
+    """The export's "spawns" block on a stand-in: the real numbers come from the core."""
+
+    def setUp(self):
+        derive.SPAWNS[:] = [{
+            "place": "Naboo", "instance": False,
+            "camps": [{"name": "Hideout", "members": {"thug": [5, 3], "chief": [1, 0]}},
+                      {"name": "Hideout", "members": {"thug": [5, 3]}}],
+            "lairs": [{"type": "bantha", "count": 10, "alphas": 6}],
+            "types": {"thug": {"health": 300, "xp": 90, "miniboss": False},
+                      "bantha": {"health": 900, "xp": 50, "miniboss": False},
+                      "chief": {"health": 1600, "xp": 600, "miniboss": True, "damage": 1.25,
+                                "signature": "miniboss_barrage"}},
+        }]
+        self.recs = []
+        for kind, i, health, xp in (("bandit_type", "thug", "300", "90"), ("bandit_type", "chief", "600", "200"),
+                                    ("creature_type", "bantha", "900", "50")):
+            self.recs.append({"k": kind, "i": i, "n": i, "p": "Naboo", "f": "hubs/naboo_spawns.ini", "c": None,
+                              "key": i, "v": [["Id", i], ["Health", health], ["Xp", xp]]})
+        derive.derive(self.recs)
+        self.thug, self.chief, self.bantha = self.recs
+
+    def tearDown(self):
+        derive.SPAWNS[:] = []
+
+    def test_a_miniboss_shows_what_it_has_in_the_game(self):
+        x = self.chief["x"]
+        self.assertEqual((x["Miniboss"], x["Boss"], x["GameHealth"], x["GameXp"]), ("yes", "yes", 1600, 600))
+        self.assertIn(x["SignatureAttack"], x["SpecialAttacks"])
+
+    def test_the_file_figure_stands_where_the_game_agrees(self):
+        self.assertEqual(self.thug["x"]["Miniboss"], "no")
+        self.assertNotIn("GameHealth", self.thug["x"])
+
+    def test_camps_and_lairs_at_their_sizes(self):
+        self.assertEqual(self.thug["game"]["Naboo"]["camps"], ["2 × Hideout: 5 (3 veterans)"])
+        self.assertEqual(self.bantha["game"]["Naboo"]["lairs"], "1 lair of 10, 6 Alphas")
+
+
 class CombatBlock(unittest.TestCase):
     def test_load_stats_keeps_the_combat_block(self):
         doc = {"combat": {"rules": [{"topic": "level", "text": "x"}], "levels": [{"level": 1, "dealt": 1, "taken": 1, "guns": 1}],

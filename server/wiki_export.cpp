@@ -6,20 +6,24 @@
 // curve, u and the level gap), for the wiki's page on it; and how companions
 // progress (specialist.h: each template's stats by Mk, the Mk curve, grades, leans, sockets, the
 // odds of grade and sockets by source, the companion perks and augments), for the wiki's
-// Companions page and the Data Pond.
+// Companions page and the Data Pond; and its placed foes as the game stands them up (load_hub, then the
+// hub's own gating, fitting and thinning: minibosses' health and experience, camps' veterans, lairs' alphas).
 //
 //   swbfo_wiki_export [--game <game dir>] [--catalog items/swg_catalog.ini]
 //                     [--bf2-items imported_assets/items]
 //                     [--professions professions/professions.ini]
-//                     [--specialists professions/specialists.ini] [--out <file>]
+//                     [--specialists professions/specialists.ini] [--galaxy hubs/galaxy.ini] [--out <file>]
 //
 // Paths are relative to the game folder (default: the current directory).
 // A Standard-grade, Mk 0 weapon each: grades move damage by -8% to +16% and
 // marks scale it up to x2 at Mk X (see grade_stat_mult, mark_scale).
+#include "swbfo/core/galaxy.h"
+#include "swbfo/core/hub.h"
 #include "swbfo/core/items.h"
 #include "swbfo/core/loadout.h"
 #include "swbfo/core/profession.h"
 #include "swbfo/core/specialist.h"
+#include "swbfo/core/wildlife.h"
 #include "swbfo/core/xp_help.h"
 
 #include <algorithm>
@@ -29,6 +33,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
+#include <set>
 #include <sstream>
 #include <string>
 
@@ -188,12 +194,100 @@ void write_combat(std::ostringstream& o) {
       << ",\"floor\":" << num(level_damage_floor) << "}";
 }
 
+// One planet's or instance's foes as they stand in the game: the types placed in its camps and lairs
+// (health, experience, a miniboss's damage and signature), and each camp's and lair's size with its
+// veterans or alphas. The numbers are all core's: load_hub (make_minibosses) and then what Hub does to the
+// spawns before it populates them (gate_spawns, fit_spawns, thin_ranged_packs, thin_big_packs; hub.cpp).
+void write_place(std::ostringstream& o, const std::string& name, bool instance, swbfo::core::HubConfig hub) {
+    using namespace swbfo::core;
+    o << "{\"place\":" << json_string(name) << ",\"instance\":" << (instance ? "true" : "false");
+    WorldSpawns spawns = hub.spawns ? *hub.spawns : WorldSpawns{};
+    hub.quests.set_planet(hub.planet);
+    if (!hub.planet.empty()) {
+        if (!hub.instance) hub.quests.gate_spawns(spawns, &hub.sources);
+        hub.quests.fit_spawns(spawns);
+    }
+    thin_ranged_packs(spawns);
+    thin_big_packs(spawns);
+
+    std::set<std::string> placed;
+    o << ",\"camps\":[";
+    bool first = true;
+    for (const CampSpawn& camp : spawns.camps) {
+        std::map<std::string, std::pair<int, int>> members;  // id -> {bodies, veterans among them}
+        for (size_t i = 0; i < camp.members.size(); ++i) {
+            auto& [bodies, veterans] = members[camp.members[i]];
+            ++bodies;
+            if (camp_member_worth(camp, i) > 1) ++veterans;
+            placed.insert(camp.members[i]);
+        }
+        o << (first ? "" : ",") << "{\"name\":" << json_string(camp.name) << ",\"members\":{";
+        first = false;
+        bool first_member = true;
+        for (const auto& [id, n] : members) {
+            o << (first_member ? "" : ",") << json_string(id) << ":[" << n.first << "," << n.second << "]";
+            first_member = false;
+        }
+        o << "}}";
+    }
+    o << "],\"lairs\":[";
+    first = true;
+    for (const LairSpawn& lair : spawns.lairs) {
+        if (lair.count <= 0) continue;
+        placed.insert(lair.type_id);
+        o << (first ? "" : ",") << "{\"type\":" << json_string(lair.type_id) << ",\"count\":" << lair.count
+          << ",\"alphas\":" << lair.veterans << "}";
+        first = false;
+    }
+    o << "],\"types\":{";
+    first = true;
+    const auto type = [&](const std::string& id, double health, int64_t xp, bool miniboss, std::string_view signature) {
+        o << (first ? "" : ",") << json_string(id) << ":{\"health\":" << std::llround(health) << ",\"xp\":" << xp
+          << ",\"miniboss\":" << (miniboss ? "true" : "false");
+        if (miniboss) o << ",\"damage\":" << num(miniboss_damage) << ",\"signature\":" << json_string(signature);
+        o << "}";
+        first = false;
+    };
+    for (const BanditArchetype& b : spawns.bandits) {
+        if (placed.contains(b.id)) type(b.id, b.health, b.xp_reward, b.miniboss, miniboss_signature_gun);
+    }
+    for (const CreatureArchetype& c : spawns.creatures) {
+        if (placed.contains(c.id)) type(c.id, c.health, c.xp_reward, c.miniboss, miniboss_signature_bite);
+    }
+    o << "}}";
+}
+
+// The "spawns" block: every planet of the galaxy file and every instance, loaded as galaxy.cpp loads them.
+void write_spawns(std::ostringstream& o, const std::filesystem::path& galaxy_file) {
+    using namespace swbfo::core;
+    const GalaxyConfig galaxy = load_galaxy(galaxy_file.string());
+    o << ",\"spawns\":[";
+    bool first = true;
+    for (const PlanetConfig& planet : galaxy.planets) {
+        HubConfig hub = load_hub(planet.hub);
+        hub.planet = planet.stem();
+        o << (first ? "" : ",");
+        first = false;
+        write_place(o, planet.name, false, std::move(hub));
+    }
+    for (const InstanceConfig& instance : galaxy.instances) {
+        HubConfig hub = load_hub(instance.hub);
+        hub.planet = instance.stem();
+        hub.quests.set_instance(instance.id);
+        o << (first ? "" : ",");
+        first = false;
+        write_place(o, instance.name, true, std::move(hub));
+    }
+    o << "]";
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     namespace fs = std::filesystem;
     std::string game = ".", catalog_path = "items/swg_catalog.ini", bf2_items = "imported_assets/items", out_path;
     std::string professions_path = "professions/professions.ini", specialists_path = "professions/specialists.ini";
+    std::string galaxy_path = "hubs/galaxy.ini";
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         const bool has = i + 1 < argc;
@@ -202,12 +296,14 @@ int main(int argc, char** argv) {
         else if (arg == "--bf2-items" && has) bf2_items = argv[++i];
         else if (arg == "--professions" && has) professions_path = argv[++i];
         else if (arg == "--specialists" && has) specialists_path = argv[++i];
+        else if (arg == "--galaxy" && has) galaxy_path = argv[++i];
         else if (arg == "--out" && has) out_path = argv[++i];
         else {
             std::cerr << "usage: swbfo_wiki_export [--game <dir>] [--catalog items/swg_catalog.ini]\n"
                          "                         [--bf2-items imported_assets/items]\n"
                          "                         [--professions professions/professions.ini]\n"
-                         "                         [--specialists professions/specialists.ini] [--out <file>]\n";
+                         "                         [--specialists professions/specialists.ini]\n"
+                         "                         [--galaxy hubs/galaxy.ini|none] [--out <file>]\n";
             return 2;
         }
     }
@@ -342,6 +438,12 @@ int main(int argc, char** argv) {
         write_companions(o, specialists);
     }
     write_combat(o);
+    try {
+        if (galaxy_path != "none" && fs::exists(root / galaxy_path)) write_spawns(o, root / galaxy_path);
+    } catch (const std::exception& e) {
+        std::cerr << "swbfo_wiki_export: " << e.what() << "\n";
+        return 1;
+    }
     o << "}\n";
     if (out_path.empty()) {
         std::cout << o.str();
