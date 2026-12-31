@@ -190,8 +190,9 @@ enum class AutoFillMode : uint8_t { best_quality, best_stat, cheapest };
 // crafting it takes. A creature part gives 1 hide, fur, shell, bone or meat
 // (that creature resource); food 1-2 meat; a blaster its power handler,
 // barrel or stock and fasteners; armor its set's segment, plate or padding
-// and fasteners; a shield an Electronics Module. Empty: nothing in it to
-// salvage (paper, drinks, medicine, blueprints, deeds, decor, ammo, Sabacc
+// and fasteners; a shield an Electronics Module; a tactical (grenade, medpack,
+// placed item, gadget) fasteners. Empty: nothing in it to
+// salvage (paper, drinks, one-use medicine, blueprints, deeds, decor, ammo, Sabacc
 // cards, quest items, the rescue beacon).
 // (alloy: Metal Fasteners; circuit: an Electronics Module; power_cell: a
 // Blaster Power Handler, their names from before components.)

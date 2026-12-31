@@ -1551,6 +1551,10 @@ void test_salvage_yields() {
     just("supply_bantha_steak", "meat_wild", 2);
     CHECK(yield("supply_spiced_tea").materials.empty());
     CHECK(yield("doc_antidote").materials.empty());
+    // Medpack tacticals are gear, carried like grenades: fasteners.
+    for (const char* id : {"wp_medpack_stim", "wp_medpack_infusion", "wp_medpack_trauma", "supply_bacta_stim", "supply_medpac_adv"}) {
+        just(id, "metal_fasteners", 1);
+    }
     CHECK(yield("rescue_beacon").materials.empty() && yield("rescue_beacon").xp == 0);
     CHECK(!salvageable(*catalog.find("rescue_beacon")));
     // Gear: the components it's built from (component recovery), at its grade.

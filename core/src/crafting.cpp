@@ -858,10 +858,10 @@ std::vector<SalvagePart> salvage_parts(const ItemDef& def) {
         if (has_word(both, {"aqualung"})) return {{R::alloy, 1}};
         if (has_word(both, {"steak", "stew"})) return {{R::meat, 2}};
         if (has_word(both, {"ration", "pie", "pastry", "cake", "paste", "egg", "meat"})) return {{R::meat, 1}};
-        return {};  // drinks, medicine, sprays: nothing to get back
+        return {};  // drinks, one-use medicine, sprays: nothing to get back
     case ItemKind::weapon:
         switch (def.archetype) {
-        case A::medpack: return {};
+        case A::medpack:  // tactical gear, carried and refilled like grenades
         case A::grenade:
         case A::placed:
         case A::utility:
