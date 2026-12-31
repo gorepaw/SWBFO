@@ -895,6 +895,13 @@ def run(steps, log_dir):
 # cave's floor it's neither in the way nor drawn (it stood 0.3 to 2.2 m over
 # the floor in five caves: swbfo_hub_audit --caves, TERRAIN IN ROOM). No roof
 # in the open goes over a lid.
+# swgtool export-city 29, export-structures 8: a building's outside's extent
+# (its collision box, Galaxies' for characters outside) is left out in its
+# ways in from outside (its cell 0's passable portals: DoorwayIndex). The
+# Rancher's house on Tatooine is two boxes, and the face of one stood 0.3 m
+# out from its front door from 0.3 m over the threshold up, so nobody got in
+# (swbfo_hub_audit --quests: the Rancher's Wife and hot_honor's Intercom
+# SHUT IN).
 # (No bump) swgtool bake-terrain: a [trail] with Cut = no only raises the
 # ground, its bed and banks (a hill over a raised cave's first tunnel where
 # it ran out of the ground behind the cave's rock: Talus's Selonian Den and
@@ -971,8 +978,8 @@ def run(steps, log_dir):
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 8, "bf2tool export-map": 7, "bf2tool export-vehicle": 17, "bf2tool export-effects": 9,
                    "bf2tool export-loadout": 8, "bf2tool export-character": 8, "bf2tool export-hud": 4,
                    "bf2tool export-loadscreens": 2, "bf2tool export-shell": 1, "bf2tool export-audio": 8, "swgtool": 1,
-                   "swgtool export-city": 28, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
-                   "swgtool export-vehicles": 2, "swgtool export-structures": 7, "swgtool export-decor": 1, "swgtool export-people": 9,
+                   "swgtool export-city": 29, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
+                   "swgtool export-vehicles": 2, "swgtool export-structures": 8, "swgtool export-decor": 1, "swgtool export-people": 9,
                    "swgtool export-effects": 2, "swgtool export-flora": 5, "swgtool export-ships": 4,
                    # (At the tools' own versions, which they had before: a
                    # bump to one command's re-runs only its steps.)

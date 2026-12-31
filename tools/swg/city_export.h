@@ -313,6 +313,32 @@ std::vector<std::array<Vec3, 3>> shell_wall_left(const std::array<Vec3, 3>& whol
                                                  const std::vector<std::array<Vec3, 3>>& rooms,
                                                  size_t* dropped = nullptr);
 
+// Buildings' ways in from outside (their cell 0's passable portals, game
+// space), where a building's outside's extent (Galaxies' collision box for
+// its outside, which its players walked in through) is left out: the
+// Rancher's house on Tatooine is two boxes, and the face of one stood 0.3 m
+// out from its front door, from 0.3 m over its threshold up, so nobody got
+// in. left_out_of(t) is what stays of a wall triangle: a piece (split to
+// 0.5 m across and 1 m high near a way in) whose middle is within 0.6 m of a
+// way in's plane, across its width (less 0.15 m at either side, its jambs)
+// and from 0.3 m under its sill to 0.3 m over its top goes. `dropped`, if given, counts the pieces left out.
+class DoorwayIndex {
+public:
+    explicit DoorwayIndex(const std::vector<std::vector<Vec3>>& ways_in);
+    std::vector<std::array<Vec3, 3>> left_out_of(const std::array<Vec3, 3>& whole, size_t* dropped = nullptr) const;
+
+private:
+    struct Way {
+        double px = 0, pz = 0;  // a corner
+        double nx = 0, nz = 0;  // its plane's normal, across
+        double u0 = 0, u1 = 0;  // its width along the plane
+        double y0 = 0, y1 = 0;  // its sill and top
+        double lo_x = 0, hi_x = 0, lo_z = 0, hi_z = 0;  // its box, with the reach
+    };
+    std::vector<Way> ways_;
+    std::unordered_map<int64_t, std::vector<uint32_t>> cells_;
+};
+
 // A model's drawn surfaces as points about 0.25 m apart on a 0.5 m grid,
 // glTF space: what its collision is measured against.
 class DrawnPoints {

@@ -135,6 +135,9 @@ struct Model {
     // A building's outside as drawn, from shell_least up (bug report 175):
     // what stops anyone over its outside floor's edge walls.
     BuildingShell shell;
+    // A building's ways in from outside (its cell 0's passable portals),
+    // glTF space: its outside's extent is left out in them.
+    std::vector<std::vector<Vec3>> ways_in;
     // Its lifts: each elevator cell's floors (one over another).
     std::vector<std::vector<std::array<Vec3, 3>>> lifts;
     // A building's doors: one per doorway that names a door style.
@@ -2558,6 +2561,14 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                         if (c == 0) {
                             model.shell = building_shell(drawn);
                             model.outside_solids = model.collision.solids.size();
+                            for (const PortalLayout::CellPortal& link : cell_layout.portals) {
+                                if (!link.passable || link.portal < 0 || size_t(link.portal) >= layout.portals.size() ||
+                                    layout.portals[size_t(link.portal)].size() < 3) {
+                                    continue;
+                                }
+                                std::vector<Vec3>& way = model.ways_in.emplace_back();
+                                for (const Vec3& v : layout.portals[size_t(link.portal)]) way.push_back(to_gltf(v));
+                            }
                         }
                         if (c > 0) {
                             model.room_shapes.push_back(room_shape(drawn));
@@ -2850,6 +2861,10 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
     constexpr double extent_roof_least = 0.7071;
     size_t extent_in_rooms = 0;
     std::vector<std::array<Vec3, 3>> extent_roofs, extent_walls;
+    // And buildings' ways in from outside (Model::ways_in), placed: their
+    // extents' walls are left out in them (extent_in_doorways).
+    std::vector<std::vector<Vec3>> ways_in;
+    size_t extent_in_doorways = 0;
     const auto buried_shell = [&](const std::array<Vec3, 3>& t) {
         if (city.use_nodes) return false;  // a structure on its own: no terrain
         if (!placed_ground) placed_ground = core::load_bake(city.bake);
@@ -2918,6 +2933,10 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                                p.basis[7], p.basis[8]);
         ++placed_count;
         placed_looks.insert(look_key(node.template_name));
+        for (const std::vector<Vec3>& way : model.ways_in) {
+            std::vector<Vec3>& at = ways_in.emplace_back();
+            for (const Vec3& v : way) at.push_back(p.apply(v));
+        }
         static const std::vector<std::array<Vec3, 3>> none;
         for (const auto* list : {&model.collision.solids, &model.collision.floors, &model.collision.walls,
                                  inside < 0 ? &model.stand_in : &none}) {
@@ -3274,10 +3293,13 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                 collision.triangles.push_back({to_core(piece[0]), to_core(piece[1]), to_core(piece[2])});
             }
         }
+        const DoorwayIndex doorways(ways_in);
         for (const auto& t : extent_walls) {
             gather(t);
-            for (const auto& piece : shell_wall_left(t, near, &extent_in_rooms)) {
-                collision.triangles.push_back({to_core(piece[0]), to_core(piece[1]), to_core(piece[2])});
+            for (const auto& left : shell_wall_left(t, near, &extent_in_rooms)) {
+                for (const auto& piece : doorways.left_out_of(left, &extent_in_doorways)) {
+                    collision.triangles.push_back({to_core(piece[0]), to_core(piece[1]), to_core(piece[2])});
+                }
             }
         }
     }
@@ -3436,13 +3458,13 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
                        "town(s) in {}; {} collision triangles (outside floor left out: {} buried, {} pieces over "
                        "rooms, {} pieces in the air, {} of them models'; buildings' outsides from {} m up: {} roof "
                        "and {} wall triangles, {} buried, {} pieces in rooms left out; their extents' {} roof and {} wall "
-                       "triangles, {} pieces in rooms left out; {} rooms' ceiling triangles under the ground or its holes, for "
+                       "triangles, {} pieces in rooms and {} in doorways left out; {} rooms' ceiling triangles under the ground or its holes, for "
                        "shots, {} of them roofs in the open); {} lifts; terrain holes over the rooms{}\n",
                        placed_count, furniture, doors, models.size(), stood_in, areas.size(), out_dir.string(),
                        collision.triangles.size(), buried_outside, over_rooms, floating_outside, floating_models,
                        shell_least,
                        shell_roofs.size(), shell_walls.size(), shell_buried, shell_in_rooms, extent_roofs.size(),
-                       extent_walls.size(), extent_in_rooms, ceilings, roofs, lifts.size(),
+                       extent_walls.size(), extent_in_rooms, extent_in_doorways, ceilings, roofs, lifts.size(),
                        holes_text.empty() ? std::string(": none") : holes_text);
     for (const auto& [why, count] : skipped) {
         log << std::format("  not placed: {} ({})\n", why, count);
@@ -3738,6 +3760,117 @@ BuildingShell building_shell(const StaticMesh& drawn) {
         }
     }
     return shell;
+}
+
+namespace {
+constexpr double doorway_reach = 0.6;  // m either side of a way in's plane
+constexpr double doorway_cell = 8.0;   // m: DoorwayIndex's grid
+constexpr double doorway_inset = 0.15; // m in from its sides: its jambs stay
+int64_t doorway_key(int64_t cx, int64_t cz) { return (cx << 32) ^ (cz & 0xffffffff); }
+}  // namespace
+
+DoorwayIndex::DoorwayIndex(const std::vector<std::vector<Vec3>>& ways_in) {
+    for (const std::vector<Vec3>& poly : ways_in) {
+        if (poly.size() < 3) continue;
+        const Vec3 n = cross(poly[1] - poly[0], poly[2] - poly[0]);
+        const double across = std::hypot(double(n.x), double(n.z));
+        if (across < 1e-6 || across < 0.5 * double(length(n))) continue;  // (a hatch in a floor)
+        Way w;
+        w.px = poly[0].x;
+        w.pz = poly[0].z;
+        w.nx = n.x / across;
+        w.nz = n.z / across;
+        w.u0 = w.y0 = w.lo_x = w.lo_z = 1e30;
+        w.u1 = w.y1 = w.hi_x = w.hi_z = -1e30;
+        for (const Vec3& v : poly) {
+            const double u = (v.x - w.px) * -w.nz + (v.z - w.pz) * w.nx;
+            w.u0 = std::min(w.u0, u);
+            w.u1 = std::max(w.u1, u);
+            w.y0 = std::min(w.y0, double(v.y));
+            w.y1 = std::max(w.y1, double(v.y));
+            w.lo_x = std::min(w.lo_x, double(v.x) - doorway_reach);
+            w.hi_x = std::max(w.hi_x, double(v.x) + doorway_reach);
+            w.lo_z = std::min(w.lo_z, double(v.z) - doorway_reach);
+            w.hi_z = std::max(w.hi_z, double(v.z) + doorway_reach);
+        }
+        const uint32_t index = uint32_t(ways_.size());
+        ways_.push_back(w);
+        for (int64_t cx = int64_t(std::floor(w.lo_x / doorway_cell)); cx <= int64_t(std::floor(w.hi_x / doorway_cell)); ++cx) {
+            for (int64_t cz = int64_t(std::floor(w.lo_z / doorway_cell)); cz <= int64_t(std::floor(w.hi_z / doorway_cell));
+                 ++cz) {
+                cells_[doorway_key(cx, cz)].push_back(index);
+            }
+        }
+    }
+}
+
+std::vector<std::array<Vec3, 3>> DoorwayIndex::left_out_of(const std::array<Vec3, 3>& whole, size_t* dropped) const {
+    const auto box_meets = [](const Way& w, const std::array<Vec3, 3>& t) {
+        return w.hi_x >= std::min({t[0].x, t[1].x, t[2].x}) && w.lo_x <= std::max({t[0].x, t[1].x, t[2].x}) &&
+               w.hi_z >= std::min({t[0].z, t[1].z, t[2].z}) && w.lo_z <= std::max({t[0].z, t[1].z, t[2].z}) &&
+               w.y1 + 0.3 >= std::min({t[0].y, t[1].y, t[2].y}) && w.y0 - 0.3 <= std::max({t[0].y, t[1].y, t[2].y});
+    };
+    std::vector<uint32_t> near;
+    {
+        const double lo_x = std::min({whole[0].x, whole[1].x, whole[2].x});
+        const double hi_x = std::max({whole[0].x, whole[1].x, whole[2].x});
+        const double lo_z = std::min({whole[0].z, whole[1].z, whole[2].z});
+        const double hi_z = std::max({whole[0].z, whole[1].z, whole[2].z});
+        std::set<uint32_t> seen;
+        for (int64_t cx = int64_t(std::floor(lo_x / doorway_cell)); cx <= int64_t(std::floor(hi_x / doorway_cell)); ++cx) {
+            for (int64_t cz = int64_t(std::floor(lo_z / doorway_cell)); cz <= int64_t(std::floor(hi_z / doorway_cell)); ++cz) {
+                const auto it = cells_.find(doorway_key(cx, cz));
+                if (it == cells_.end()) continue;
+                for (const uint32_t i : it->second) {
+                    if (box_meets(ways_[i], whole) && seen.insert(i).second) near.push_back(i);
+                }
+            }
+        }
+    }
+    std::vector<std::array<Vec3, 3>> kept;
+    if (near.empty()) {
+        kept.push_back(whole);
+        return kept;
+    }
+    const auto in_way = [&](double x, double y, double z) {
+        return std::any_of(near.begin(), near.end(), [&](uint32_t i) {
+            const Way& w = ways_[i];
+            const double d = (x - w.px) * w.nx + (z - w.pz) * w.nz;
+            const double u = (x - w.px) * -w.nz + (z - w.pz) * w.nx;
+            return std::abs(d) <= doorway_reach && u >= w.u0 + doorway_inset && u <= w.u1 - doorway_inset &&
+                   y >= w.y0 - 0.3 && y <= w.y1 + 0.3;
+        });
+    };
+    const auto flat = [](Vec3 a, Vec3 b) { return std::hypot(double(a.x - b.x), double(a.z - b.z)); };
+    size_t left_out = 0;
+    std::function<void(const std::array<Vec3, 3>&, int)> keep = [&](const std::array<Vec3, 3>& t, int depth) {
+        if (std::none_of(near.begin(), near.end(), [&](uint32_t i) { return box_meets(ways_[i], t); })) {
+            kept.push_back(t);
+            return;
+        }
+        const double rise = std::max({t[0].y, t[1].y, t[2].y}) - std::min({t[0].y, t[1].y, t[2].y});
+        if (depth < 16 && (std::max({flat(t[0], t[1]), flat(t[1], t[2]), flat(t[2], t[0])}) > 0.5 || rise > 1.0)) {
+            const Vec3 ab = (t[0] + t[1]) * 0.5f, bc = (t[1] + t[2]) * 0.5f, ca = (t[2] + t[0]) * 0.5f;
+            for (const std::array<Vec3, 3>& part : {std::array<Vec3, 3>{t[0], ab, ca}, std::array<Vec3, 3>{ab, t[1], bc},
+                                                    std::array<Vec3, 3>{ca, bc, t[2]}, std::array<Vec3, 3>{ab, bc, ca}}) {
+                keep(part, depth + 1);
+            }
+            return;
+        }
+        if (in_way((t[0].x + t[1].x + t[2].x) / 3.0, (t[0].y + t[1].y + t[2].y) / 3.0, (t[0].z + t[1].z + t[2].z) / 3.0)) {
+            ++left_out;
+            return;
+        }
+        kept.push_back(t);
+    };
+    keep(whole, 0);
+    if (left_out == 0) {
+        // (None in a way in: the triangle whole, not its pieces.)
+        kept.assign(1, whole);
+    } else if (dropped) {
+        *dropped += left_out;
+    }
+    return kept;
 }
 
 std::vector<std::array<Vec3, 3>> shell_wall_left(const std::array<Vec3, 3>& whole,

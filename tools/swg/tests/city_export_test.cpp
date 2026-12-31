@@ -1458,6 +1458,52 @@ void test_shell_wall_left() {
     CHECK(outside_only && area(half) > 6 - 0.75 && area(half) < 6 + 0.75);
 }
 
+// A building's outside's extent is left out in its ways in from outside
+// (DoorwayIndex: the Rancher's house's box face 0.3 m out from its front
+// door): a wall piece within 0.6 m of a way in's plane, across its width
+// less its jambs and up to 0.3 m over its top, goes; the rest of the wall,
+// a wall 1 m off the door's plane and a wall beside it stay whole.
+void test_doorway_index() {
+    // A door 2 m wide (x 4..6) and 3 m high (y 0..3) in the plane z = 10.
+    const DoorwayIndex doorways({{Vec3{4, 0, 10}, Vec3{6, 0, 10}, Vec3{6, 3, 10}, Vec3{4, 3, 10}}});
+    // An upright wall at z, x0..x1, y0..y1, as two triangles.
+    const auto wall = [](float z, float x0, float x1, float y0, float y1) {
+        return std::vector<std::array<Vec3, 3>>{{Vec3{x0, y0, z}, Vec3{x0, y1, z}, Vec3{x1, y1, z}},
+                                                {Vec3{x0, y0, z}, Vec3{x1, y1, z}, Vec3{x1, y0, z}}};
+    };
+    const auto left = [&](const std::vector<std::array<Vec3, 3>>& triangles, size_t* dropped) {
+        std::vector<std::array<Vec3, 3>> out;
+        for (const auto& t : triangles) {
+            for (const auto& piece : doorways.left_out_of(t, dropped)) out.push_back(piece);
+        }
+        return out;
+    };
+    const auto area = [](const std::vector<std::array<Vec3, 3>>& triangles) {
+        double sum = 0;
+        for (const auto& t : triangles) sum += length(cross(t[1] - t[0], t[2] - t[0])) / 2;
+        return sum;
+    };
+    size_t dropped = 0;
+    // A face 0.3 m out from the door, x 0..10, y 0..6: what's in the door
+    // goes (about 1.7 x 3.3 m), the rest stays; nothing beside it is opened.
+    const auto across = left(wall(10.3f, 0, 10, 0, 6), &dropped);
+    CHECK(dropped > 0);
+    CHECK(area(across) > 60 - 1.7 * 3.3 - 1.0 && area(across) < 60 - 1.7 * 3.3 + 1.0);
+    bool clear = true;
+    for (const auto& t : across) {
+        const float x = (t[0].x + t[1].x + t[2].x) / 3, y = (t[0].y + t[1].y + t[2].y) / 3;
+        clear = clear && !(x > 4.3f && x < 5.7f && y < 3.0f);
+    }
+    CHECK(clear);
+    // 1 m off the door's plane, beside it, or over it: whole.
+    dropped = 0;
+    CHECK(left(wall(11.0f, 0, 10, 0, 6), &dropped).size() == 2 && dropped == 0);
+    CHECK(left(wall(10.0f, 7, 10, 0, 3), &dropped).size() == 2 && dropped == 0);
+    CHECK(left(wall(10.0f, 4, 6, 4, 6), &dropped).size() == 2 && dropped == 0);
+    // No ways in: whole.
+    CHECK(DoorwayIndex({}).left_out_of(wall(10, 0, 10, 0, 6)[0]).size() == 1);
+}
+
 // Galaxies' snapshots place a few objects off any planet (off_world): Mos
 // Entha's wall at 3,093,066 m beside its row's at 3.93 m, a Talus bank
 // terminal 35,000 km out of its cell. export_city leaves them out, so none of
@@ -1598,6 +1644,7 @@ int main() {
     test_building_shell();
     test_model_drawn_floors();
     test_shell_wall_left();
+    test_doorway_index();
     test_particle_effect();
     test_switching_shader();
     test_shader_colors();
