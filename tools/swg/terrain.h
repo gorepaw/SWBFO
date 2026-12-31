@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+#include "swbfo/core/heightfield.h"
+
 namespace swbfo::swg {
 
 // SWG procedural terrain (.trn, PTAT 0014): a tree of layers. Each layer has
@@ -501,5 +503,14 @@ PadMisfit pad_misfit(const GroundPad& pad, Ground&& ground, double step = 2) {
 // For debugging: every layer and affector that touches the point (x, z), in
 // order, with the layer's amount there and the resulting height and texture.
 std::vector<std::string> trace_terrain(const ProceduralTerrain& terrain, double x, double z);
+
+// A bake's samples (`samples` a side, `spacing` m apart, sample (0, 0) at
+// Galaxies origin_x, origin_z; columns along Galaxies x, rows along z) within
+// `reach` m of the middle of a cell of export-city's terrain holes that isn't
+// plain terrain (taken away, hidden or a lid: core::TerrainHoles, in game
+// space, x = -Galaxies x): 1 there, by sample, row by row. export-flora grows
+// nothing there: the ground there is in a room, not out in the open.
+std::vector<uint8_t> samples_near_holes(const std::vector<swbfo::core::TerrainHoles>& patches, int samples,
+                                        double spacing, double origin_x, double origin_z, double reach);
 
 } // namespace swbfo::swg

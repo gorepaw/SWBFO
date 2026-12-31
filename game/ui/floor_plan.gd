@@ -137,12 +137,12 @@ static func plan_of(building: Node3D) -> Dictionary:
 	var floors: Array = building.get_meta(SwgBuilding.FLOORS, [])
 	var out_cells: Array = []
 	var room_cells := PackedInt32Array()
+	var parts := SwgBuilding.cell_parts(building, cells)  # (by order: cells may share a name)
 	for i in cells.size():
 		var entry := {"floor": PackedVector2Array(), "lo": INF, "hi": -INF, "walls": PackedVector2Array()}
 		out_cells.append(entry)
-		var cell_name := str((cells[i] as Dictionary).get("name", ""))
 		# (A room as load_lit counts them: an inside cell with a mesh.)
-		if i == 0 or building.find_child(cell_name + "_mesh", true, false) == null:
+		if i == 0 or parts[i].get("mesh") == null:
 			continue
 		var room := room_cells.size()
 		room_cells.append(i)
@@ -153,7 +153,7 @@ static func plan_of(building: Node3D) -> Dictionary:
 			entry["lo"] = minf(float(entry["lo"]), p.y)
 			entry["hi"] = maxf(float(entry["hi"]), p.y)
 		entry["floor"] = flat_floor
-		entry["walls"] = _walls_of(building, cell_name)
+		entry["walls"] = _walls_of(building, parts[i].get("walls") as MeshInstance3D)
 	var centres: Array[Vector3] = []
 	for portal: Array in portals:
 		var sum := Vector3.ZERO
@@ -188,9 +188,8 @@ static func plan_of(building: Node3D) -> Dictionary:
 # A cell's walls (its <cell>_walls mesh: vertical quads, both ways round, in
 # pieces as high as the floor over them lets them rise) seen from above, each
 # piece MIN_WALL m high or more once.
-static func _walls_of(building: Node3D, cell: String) -> PackedVector2Array:
+static func _walls_of(building: Node3D, node: MeshInstance3D) -> PackedVector2Array:
 	var out := PackedVector2Array()
-	var node := building.find_child(cell + "_walls", true, false) as MeshInstance3D
 	if node == null or node.mesh == null:
 		return out
 	var xf := SwgBuilding._in_building(building, node)

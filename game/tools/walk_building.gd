@@ -217,19 +217,20 @@ func _cells() -> Array:
 
 func _setup_cells() -> void:
 	var cells := _cells()
+	var parts := SwgBuilding.cell_parts(_building, cells)  # (by order: cells may share a name)
 	for i in cells.size():
 		var cell: Dictionary = cells[i]
-		var mesh := _building.find_child(cell["name"] + "_mesh", true, false) as MeshInstance3D
+		var mesh := parts[i].get("mesh") as MeshInstance3D
 		if mesh != null and i > 0:
 			SwgBuilding.apply_cell_lighting(mesh, cell)
-		var past := _building.find_child(cell["name"] + "_beyond", true, false) as MeshInstance3D
+		var past := parts[i].get("beyond") as MeshInstance3D
 		if past != null:
 			SwgBuilding.apply_cell_lighting(past, cell)  # (SwgBuilding.BEYOND: walked from inside, always drawn)
-		var floor_mesh := _building.find_child(cell["name"] + "_floor", true, false) as MeshInstance3D
+		var floor_mesh := parts[i].get("floor") as MeshInstance3D
 		if floor_mesh != null:
 			_add_collision(floor_mesh, SOLID | CELL_FLOOR, i)
 			_add_navigation(floor_mesh)
-		var walls := _building.find_child(cell["name"] + "_walls", true, false) as MeshInstance3D
+		var walls := parts[i].get("walls") as MeshInstance3D
 		if walls != null:
 			_add_collision(walls, SOLID | WALL, i)
 		var ambient := Vector3.ZERO
@@ -600,7 +601,7 @@ func _clear(from: Vector3, to: Vector3) -> bool:
 
 
 func _floor_center(cell: int) -> Vector3:
-	var floor_mesh := _building.find_child(_cells()[cell]["name"] + "_floor", true, false) as MeshInstance3D
+	var floor_mesh := SwgBuilding.cell_parts(_building, _cells())[cell].get("floor") as MeshInstance3D
 	var faces := floor_mesh.mesh.get_faces()
 	var sum := Vector3.ZERO
 	for v in faces:

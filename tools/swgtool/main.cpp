@@ -2562,6 +2562,31 @@ int cmd_export_flora(const std::vector<std::string>& args) {
             }
         }
     }
+    // Nor where the terrain's taken away, hidden or a lid (export-city's
+    // holes: a town's rooms, a bunker's, a cave's), nor near it: the
+    // clearance above is measured from walls, and a big room's middle is
+    // farther than that from any (the Skaak Tipper hideout's domes on
+    // Naboo, 34 m across, where the beach ran through them under its
+    // holes: trees and grass stood in the rooms, bug report 395). The reach
+    // takes in where a sample's ground cover grows (swg_flora.gd): anywhere
+    // in the tiles it's the nearest sample to, 0.45 of a tile from their
+    // middles; trees and rocks, grown below, are looked at where each stands.
+    std::vector<uint8_t> holed;
+    size_t unholed = 0;
+    if (const std::filesystem::path holes = prefix.string() + ".holes"; std::filesystem::exists(holes)) {
+        double tile = 0;
+        for (size_t k = 1; k < 3; ++k) tile = std::max(tile, double(terrain.flora_placement[k].tile_size));
+        const double reach = spacing * std::numbers::sqrt2 * 0.5 + 0.45 * tile + 0.5;
+        holed = samples_near_holes(swbfo::core::load_terrain_hole_patches(holes), samples, spacing, origin_x, origin_z,
+                                   reach);
+        for (size_t i = 0; i < holed.size(); ++i) {
+            if (!holed[i]) continue;
+            uint8_t* at = &out[i * flora_kinds];
+            if (std::any_of(at, at + flora_kinds, [](uint8_t v) { return v != 255; })) ++unholed;
+            std::fill(at, at + flora_kinds, uint8_t(255));
+        }
+        std::cerr << std::format("  {} samples cleared within {:.1f} m of the terrain's holes\n", unholed, reach);
+    }
     // Nor on the bed of a trail with Flora = no (a pad levelled for a ship
     // in a wood: Dathomir's Trade Outpost).
     std::vector<TerrainTrail> bare;
@@ -2825,6 +2850,14 @@ int cmd_export_flora(const std::vector<std::string>& args) {
                 if (world && world->near_structure({-x, 0, z}, flora_clearance)) {
                     ++trees_cleared;
                     continue;
+                }
+                // Nor by the terrain's holes (where it stands: its nearest sample).
+                if (!holed.empty()) {
+                    const long hc = std::lround((x - origin_x) / spacing), hr = std::lround((z - origin_z) / spacing);
+                    if (hc >= 0 && hr >= 0 && hc < samples && hr < samples && holed[size_t(hr) * size_t(samples) + size_t(hc)]) {
+                        ++trees_cleared;
+                        continue;
+                    }
                 }
                 const double scale = pick->min_scale + (pick->max_scale - pick->min_scale) * roll(tx, tz, 4);
                 // Nor one whose trunk reaches onto a bare trail's bed.

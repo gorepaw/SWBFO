@@ -547,7 +547,48 @@ void test_ground_pads() {
     CHECK(areas.size() == 1 && near(areas[0].height, 0) && near(areas[0].boundary.max_x, 24));
 }
 
+// export-flora grows nothing within reach of the terrain's holes (bug report
+// 395: trees and grass in the Skaak Tipper hideout's domes on Naboo, where the
+// beach ran through them under their holes). samples_near_holes marks the
+// samples within reach of a hole's cell (taken away, hidden or a lid), in
+// Galaxies space (a patch's x is game space: mirrored), and no others.
+void test_samples_near_holes() {
+    // A 10 x 10 grid of 4 m samples from Galaxies (100, 200); one patch, in
+    // game space, with 1 m cells from game x -130 (Galaxies 130) to -120, z 210 to 220.
+    swbfo::core::TerrainHoles patch;
+    patch.x0 = -130, patch.z0 = 210, patch.cell = 1, patch.width = 10, patch.height = 10;
+    patch.cells.assign(100, 0);
+    patch.cells[size_t(5) * 10 + 5] = 2;  // hidden: game x -124.5, z 215.5 (Galaxies 124.5)
+    const std::vector<uint8_t> marks = samples_near_holes({patch}, 10, 4, 100, 200, 3);
+    CHECK(marks.size() == 100);
+    const auto mark = [&](double x, double z) { return marks[size_t((z - 200) / 4) * 10 + size_t((x - 100) / 4)]; };
+    CHECK(mark(124, 216) == 1);  // 0.7 m away
+    CHECK(mark(124, 212) == 0);  // 3.5 m away
+    CHECK(mark(128, 216) == 0);  // 3.5 m away
+    CHECK(mark(120, 216) == 0);
+    // Mirrored, it would be at Galaxies -124.5: off this grid, nothing marked there.
+    int marked = 0;
+    for (const uint8_t m : marks) marked += m;
+    CHECK(marked == 1);
+    // A taken-away cell and a lid count; plain terrain doesn't.
+    patch.cells.assign(100, 0);
+    patch.cells[0] = 1;   // game x -129.5, z 210.5 (Galaxies 129.5)
+    patch.cells[9] = 3;   // game x -120.5 (Galaxies 120.5)
+    const auto at = [&](const std::vector<uint8_t>& m, double x, double z) {
+        return m[size_t(std::lround((z - 200) / 4)) * 10 + size_t(std::lround((x - 100) / 4))];
+    };
+    // (128, 212) is 2.1 m from the taken-away cell's middle, (120, 212) 1.6 m from the lid's.
+    const std::vector<uint8_t> narrow = samples_near_holes({patch}, 10, 4, 100, 200, 1.0);
+    CHECK(at(narrow, 128, 212) == 0);
+    CHECK(at(narrow, 120, 212) == 0);
+    const std::vector<uint8_t> wide = samples_near_holes({patch}, 10, 4, 100, 200, 2.2);
+    CHECK(at(wide, 128, 212) == 1);
+    CHECK(at(wide, 120, 212) == 1);
+    CHECK(at(wide, 124, 212) == 0);
+}
+
 int main() {
+    test_samples_near_holes();
     test_ground_pads();
     test_trace_flora();
     test_circle();

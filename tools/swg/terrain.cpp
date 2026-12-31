@@ -2018,4 +2018,33 @@ std::vector<std::string> trace_terrain(const ProceduralTerrain& terrain, double 
     evaluator.run();
     return out;
 }
+
+std::vector<uint8_t> samples_near_holes(const std::vector<swbfo::core::TerrainHoles>& patches, int samples,
+                                        double spacing, double origin_x, double origin_z, double reach) {
+    std::vector<uint8_t> out(size_t(std::max(samples, 0)) * size_t(std::max(samples, 0)), 0);
+    if (samples <= 0 || spacing <= 0) return out;
+    const double r2 = reach * reach;
+    for (const swbfo::core::TerrainHoles& p : patches) {
+        for (int row = 0; row < p.height; ++row) {
+            const uint8_t* line = p.cells.data() + size_t(row) * size_t(p.width);
+            const double z = p.z0 + (row + 0.5) * p.cell;
+            for (int column = 0; column < p.width; ++column) {
+                if (line[column] == 0) continue;
+                const double x = -(p.x0 + (column + 0.5) * p.cell);  // (Galaxies x)
+                const int c0 = std::max(0, int(std::ceil((x - reach - origin_x) / spacing)));
+                const int c1 = std::min(samples - 1, int(std::floor((x + reach - origin_x) / spacing)));
+                const int r0 = std::max(0, int(std::ceil((z - reach - origin_z) / spacing)));
+                const int r1 = std::min(samples - 1, int(std::floor((z + reach - origin_z) / spacing)));
+                for (int r = r0; r <= r1; ++r) {
+                    const double dz = origin_z + r * spacing - z;
+                    for (int c = c0; c <= c1; ++c) {
+                        const double dx = origin_x + c * spacing - x;
+                        if (dx * dx + dz * dz <= r2) out[size_t(r) * size_t(samples) + size_t(c)] = 1;
+                    }
+                }
+            }
+        }
+    }
+    return out;
+}
 } // namespace swbfo::swg

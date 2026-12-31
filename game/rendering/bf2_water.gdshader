@@ -25,6 +25,23 @@ uniform vec3 sun_color : source_color = vec3(1.0);
 uniform vec3 sky_color : source_color = vec3(0.37, 0.44, 0.49);
 uniform float edge_fade = 0.6;         // meters of depth over which the shore fades in
 
+// A Galaxies planet's water (SwgWater.set_ground) stands only where the
+// server's does (core::Heightfield::water_at, World::swim_floor_at): over
+// terrain lower than its surface, not in the terrain's holes (a town's
+// rooms). Its surface is a flat plane over a whole sea, and a room under the
+// ground had only its own walls between the camera and the plane cutting
+// through it (bug report 392: Naboo's sea in a beach bunker's stairway).
+// Battlefront's maps don't set these.
+#include "res://rendering/swg_holes.gdshaderinc"
+uniform bool has_ground = false;
+uniform sampler2D ground_height : filter_linear, repeat_disable;  // a sample a texel: Galaxies x along u, z along v
+uniform vec2 ground_origin;        // Galaxies (x, z) of sample (0, 0)
+uniform float ground_spacing = 4.0;
+uniform float ground_samples = 1.0;
+// m the terrain stands over the surface where the water's left out: the
+// ground's mesh hides it there anyway, so the shore's edge is as before.
+const float GROUND_OVER = 0.25;
+
 varying vec3 world_position;
 
 void vertex() {
@@ -33,6 +50,15 @@ void vertex() {
 
 void fragment() {
 	vec2 xz = world_position.xz;
+	if (has_ground) {
+		vec2 sample_at = (vec2(-xz.x, xz.y) - ground_origin) / ground_spacing + 0.5;
+		if (texture(ground_height, sample_at / ground_samples).r > world_position.y + GROUND_OVER) {
+			discard;
+		}
+	}
+	if (has_holes && in_hole(xz)) {
+		discard;
+	}
 	vec4 murk = texture(main_texture, xz / repeat_meters + velocity * TIME);
 
 	// Ripples: two normal map frames blended, sampled twice at different

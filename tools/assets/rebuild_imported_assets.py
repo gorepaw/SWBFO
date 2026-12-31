@@ -975,12 +975,17 @@ def run(steps, log_dir):
 # of a person's own (mara_jade.sat) goes by its template's gender, and a
 # species' body by the "f" in its file's name anywhere (aqualish_f_01.sat),
 # not only at its end (walks_as_woman; the owner, 2026-12-31).
+# swgtool export-flora 6: nothing grows within reach of the terrain's holes
+# (taken away, hidden or lids: export-city's rooms), where a sample's ground
+# cover or a tree would stand in a room: trees and grass stood in the Skaak
+# Tipper hideout's domes on Naboo, 34 m across, farther than the clearance
+# from any wall (bug report 395; swg::samples_near_holes).
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 8, "bf2tool export-map": 7, "bf2tool export-vehicle": 17, "bf2tool export-effects": 9,
                    "bf2tool export-loadout": 8, "bf2tool export-character": 8, "bf2tool export-hud": 4,
                    "bf2tool export-loadscreens": 2, "bf2tool export-shell": 1, "bf2tool export-audio": 8, "swgtool": 1,
                    "swgtool export-city": 29, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 8, "swgtool export-decor": 1, "swgtool export-people": 9,
-                   "swgtool export-effects": 2, "swgtool export-flora": 5, "swgtool export-ships": 4,
+                   "swgtool export-effects": 2, "swgtool export-flora": 6, "swgtool export-ships": 4,
                    # (At the tools' own versions, which they had before: a
                    # bump to one command's re-runs only its steps.)
                    "bf2tool export-combos": 3, "swgtool export-items": 1, "swgtool export-socials": 1,

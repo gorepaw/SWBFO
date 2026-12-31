@@ -850,6 +850,17 @@ int audit_swim(const core::World& world, const core::HubConfig& hub, const std::
 //     the rooms that are), but for those shut on purpose (locked_room);
 //   TERRAIN IN ROOM: the terrain, not taken away, standing 0.3 to 2.2 m over
 //     a room's floor (a false floor, a ceiling at head height);
+//   ROOF OUT OF THE GROUND: a room's ceiling over the terrain there, with
+//     nothing of the building over it (its outside: a bunker's hut, a cave's
+//     rock): the room shows from outside through the hole the export takes
+//     out of the ground over it, and the ground's flora and the sky show
+//     inside (bug reports 393-395: the Skaak Tipper hideout on Naboo's beach,
+//     its domes 9 m out of the sand). Ground over it, though taken away (a
+//     ramp's or a stair's way in), isn't;
+//   WATER IN ROOM: a room's floor under the surface of water standing there
+//     (core::Heightfield::water_at: over terrain lower than it, not taken
+//     away nor a lid, which a room hides, and its water with it) and its
+//     ceiling over it: the sea drawn through the room;
 //   SHOT THROUGH ROCK: a shot between a room deep under the terrain and
 //     someone on the ground 30 m round it, either way, that nothing stops
 //     though it passes through none of the building's ways in;
@@ -898,7 +909,120 @@ struct CaveModel {
     };
     std::vector<Entrance> entrances;  // cell 0's portals
     std::vector<std::string> cell_names;
+    // Each cell's drawn mesh's triangles (its <cell>_mesh, building space),
+    // by cell: the glTF's root's children, one per cell in order, as
+    // swgtool export-building writes them.
+    std::vector<std::vector<std::array<core::Vec3, 3>>> drawn;
 };
+
+// A building glTF's cells' drawn triangles (CaveModel::drawn), empty if it
+// can't be read. Its cell nodes carry no transform (swgtool writes the
+// meshes in the building's space).
+std::vector<std::vector<std::array<core::Vec3, 3>>> read_cell_meshes(const std::filesystem::path& gltf) {
+    std::vector<std::vector<std::array<core::Vec3, 3>>> out;
+    try {
+        std::ifstream in(gltf);
+        const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        const Json doc = JsonReader(text).read();
+        const Json* nodes = doc.get("nodes");
+        const Json* meshes = doc.get("meshes");
+        const Json* accessors = doc.get("accessors");
+        const Json* views = doc.get("bufferViews");
+        const Json* buffers = doc.get("buffers");
+        const Json* scenes = doc.get("scenes");
+        if (!nodes || !meshes || !accessors || !views || !buffers || buffers->items.empty() || !scenes || scenes->items.empty()) {
+            return out;
+        }
+        const Json* uri = buffers->items[0].get("uri");
+        if (uri == nullptr) return out;
+        std::ifstream bin_in(gltf.parent_path() / uri->text, std::ios::binary);
+        const std::vector<char> bin{std::istreambuf_iterator<char>(bin_in), std::istreambuf_iterator<char>()};
+        const auto number = [](const Json& j, const char* key, double fallback) {
+            const Json* v = j.get(key);
+            return v != nullptr ? v->number : fallback;
+        };
+        // An accessor's values as doubles, `width` a value (VEC3: 3).
+        const auto read = [&](size_t index, size_t width) {
+            std::vector<double> values;
+            if (index >= accessors->items.size()) return values;
+            const Json& a = accessors->items[index];
+            const size_t view_index = size_t(number(a, "bufferView", -1));
+            if (view_index >= views->items.size()) return values;
+            const Json& view = views->items[view_index];
+            const int type = int(number(a, "componentType", 0));
+            const size_t size = type == 5126 || type == 5125 ? 4 : type == 5123 ? 2 : type == 5121 ? 1 : 0;
+            if (size == 0) return values;
+            const size_t count = size_t(number(a, "count", 0));
+            const size_t stride = size_t(number(view, "byteStride", double(size * width)));
+            const size_t start = size_t(number(view, "byteOffset", 0)) + size_t(number(a, "byteOffset", 0));
+            if (start + (count == 0 ? 0 : (count - 1) * stride + size * width) > bin.size()) return values;
+            values.reserve(count * width);
+            for (size_t i = 0; i < count; ++i) {
+                for (size_t k = 0; k < width; ++k) {
+                    const char* p = bin.data() + start + i * stride + k * size;
+                    if (type == 5126) {
+                        float f;
+                        std::memcpy(&f, p, 4);
+                        values.push_back(f);
+                    } else if (type == 5125) {
+                        uint32_t u;
+                        std::memcpy(&u, p, 4);
+                        values.push_back(u);
+                    } else if (type == 5123) {
+                        uint16_t u;
+                        std::memcpy(&u, p, 2);
+                        values.push_back(u);
+                    } else {
+                        values.push_back(uint8_t(*p));
+                    }
+                }
+            }
+            return values;
+        };
+        const Json* roots = scenes->items[0].get("nodes");
+        if (roots == nullptr || roots->items.empty() || size_t(roots->items[0].number) >= nodes->items.size()) return out;
+        const Json* cells = nodes->items[size_t(roots->items[0].number)].get("children");
+        if (cells == nullptr) return out;
+        for (const Json& cell_index : cells->items) {
+            std::vector<std::array<core::Vec3, 3>>& tris = out.emplace_back();
+            if (size_t(cell_index.number) >= nodes->items.size()) continue;
+            const Json* parts = nodes->items[size_t(cell_index.number)].get("children");
+            if (parts == nullptr || parts->items.empty() || size_t(parts->items[0].number) >= nodes->items.size()) continue;
+            const Json& drawn = nodes->items[size_t(parts->items[0].number)];  // (<cell>_mesh, first)
+            const Json* mesh = drawn.get("mesh");
+            if (mesh == nullptr || size_t(mesh->number) >= meshes->items.size()) continue;
+            const Json* primitives = meshes->items[size_t(mesh->number)].get("primitives");
+            for (const Json& p : primitives != nullptr ? primitives->items : std::vector<Json>{}) {
+                const Json* attributes = p.get("attributes");
+                const Json* position = attributes != nullptr ? attributes->get("POSITION") : nullptr;
+                if (position == nullptr) continue;
+                const std::vector<double> v = read(size_t(position->number), 3);
+                std::vector<double> idx;
+                if (const Json* indices = p.get("indices")) {
+                    idx = read(size_t(indices->number), 1);
+                } else {
+                    for (size_t i = 0; i < v.size() / 3; ++i) idx.push_back(double(i));
+                }
+                for (size_t t = 0; t + 2 < idx.size(); t += 3) {
+                    std::array<core::Vec3, 3> tri;
+                    bool ok = true;
+                    for (size_t k = 0; k < 3; ++k) {
+                        const size_t i = size_t(idx[t + k]);
+                        if (i * 3 + 2 >= v.size()) {
+                            ok = false;
+                            break;
+                        }
+                        tri[k] = {v[i * 3], v[i * 3 + 1], v[i * 3 + 2]};
+                    }
+                    if (ok) tris.push_back(tri);
+                }
+            }
+        }
+    } catch (const std::exception&) {
+        out.clear();
+    }
+    return out;
+}
 
 CaveModel read_cave_model(const std::filesystem::path& gltf) {
     CaveModel model;
@@ -935,6 +1059,8 @@ CaveModel read_cave_model(const std::filesystem::path& gltf) {
                 }
             }
         }
+        model.drawn = read_cell_meshes(gltf);
+        if (model.drawn.size() != model.cell_names.size()) model.drawn.clear();
         model.read = true;
     } catch (const std::exception& error) {
         std::cout << std::format("  ({}: {})\n", gltf.filename().string(), error.what());
@@ -1251,6 +1377,7 @@ int audit_caves(const core::World& world, const core::HubConfig& hub, const std:
     std::map<std::string, CaveModel> models;
     int buildings = 0, rooms_checked = 0, spots_checked = 0;
     int blocked = 0, trapped = 0, unwalked = 0, terrain_in = 0, leaks = 0, in_rock = 0, spots_unwalked = 0;
+    int roofs_out = 0, wet = 0;
     for (std::string line; std::getline(listed, line);) {
         if (line.find("\"building\": true") == std::string::npos) continue;
         const auto text_of = [&](const char* key) {
@@ -1600,6 +1727,114 @@ int audit_caves(const core::World& world, const core::HubConfig& hub, const std:
                                           terrain_area, -terrain_at.x, terrain_at.z, terrain_at.y,
                                           world.terrain().height_at(terrain_at.x, terrain_at.z)));
         }
+        // 3b. Its rooms' roofs under the ground (or under its outside), and
+        // no water standing in them. Over each room's spots on its floor:
+        // its ceiling, the lowest of its own drawn mesh over a body's feet;
+        // over that, the terrain (not taken away) or another cell's mesh
+        // (its outside: a bunker's hut, a cave's rock; a room over it). Its
+        // own mesh over its ceiling doesn't count: a dome's outside is its
+        // own (the hideout's domes, drawn on the beach).
+        if (!model.drawn.empty()) {
+            struct Drawn {
+                core::Vec3 a, b, c;
+                double lo_x, hi_x, lo_z, hi_z;
+                size_t cell;
+            };
+            std::vector<Drawn> drawn;
+            double min_x = 1e18, min_z = 1e18, max_x = -1e18, max_z = -1e18;
+            for (size_t c = 0; c < model.drawn.size(); ++c) {
+                for (const auto& t : model.drawn[c]) {
+                    Drawn d{place(t[0]), place(t[1]), place(t[2]), 0, 0, 0, 0, c};
+                    d.lo_x = std::min({d.a.x, d.b.x, d.c.x}), d.hi_x = std::max({d.a.x, d.b.x, d.c.x});
+                    d.lo_z = std::min({d.a.z, d.b.z, d.c.z}), d.hi_z = std::max({d.a.z, d.b.z, d.c.z});
+                    min_x = std::min(min_x, d.lo_x), max_x = std::max(max_x, d.hi_x);
+                    min_z = std::min(min_z, d.lo_z), max_z = std::max(max_z, d.hi_z);
+                    drawn.push_back(d);
+                }
+            }
+            // Bucketed on a 4 m grid (a big cave is a million triangles).
+            constexpr double bucket = 4.0;
+            const int columns = drawn.empty() ? 0 : int((max_x - min_x) / bucket) + 1;
+            const int rows = drawn.empty() ? 0 : int((max_z - min_z) / bucket) + 1;
+            std::vector<std::vector<uint32_t>> buckets(size_t(columns) * size_t(rows));
+            for (size_t i = 0; i < drawn.size(); ++i) {
+                const Drawn& d = drawn[i];
+                for (int z = int((d.lo_z - min_z) / bucket); z <= int((d.hi_z - min_z) / bucket); ++z) {
+                    for (int x = int((d.lo_x - min_x) / bucket); x <= int((d.hi_x - min_x) / bucket); ++x) {
+                        buckets[size_t(z) * size_t(columns) + size_t(x)].push_back(uint32_t(i));
+                    }
+                }
+            }
+            static const std::vector<uint32_t> none;
+            const auto near = [&](double x, double z) -> const std::vector<uint32_t>& {
+                if (x < min_x || z < min_z || x > max_x || z > max_z) return none;
+                return buckets[size_t((z - min_z) / bucket) * size_t(columns) + size_t((x - min_x) / bucket)];
+            };
+            int out_spots = 0, wet_spots = 0, spots_seen = 0;
+            std::set<size_t> out_rooms, wet_rooms;
+            std::string out_example, wet_example;
+            double out_most = -1e9;
+            for (size_t c = 1; c < rooms.size(); ++c) {
+                const Room& r = rooms[c];
+                if (r.area <= 0) continue;
+                const std::string room_name = c < model.cell_names.size() ? model.cell_names[c] : std::to_string(c);
+                for (const auto& [area, spot] : r.spots) {
+                    ++spots_seen;
+                    // Its ceiling: its own mesh's lowest over head-free feet.
+                    std::optional<double> ceiling;
+                    const std::vector<uint32_t>& here = near(spot.x, spot.z);
+                    for (const uint32_t i : here) {
+                        const Drawn& d = drawn[i];
+                        if (d.cell != c || spot.x < d.lo_x || spot.x > d.hi_x || spot.z < d.lo_z || spot.z > d.hi_z) continue;
+                        if (const auto h = height_in(d.a, d.b, d.c, spot.x, spot.z); h && *h > spot.y + 1.0) {
+                            ceiling = ceiling ? std::min(*ceiling, *h) : *h;
+                        }
+                    }
+                    const double top = ceiling.value_or(spot.y + 3.0);
+                    const double terrain = world.terrain().height_at(spot.x, spot.z);
+                    const bool cut = world.terrain().cut_at(spot.x, spot.z);
+                    // (Ground over it, though taken away, is a way in from
+                    // outside over a ramp or a stair, not the room out of it.)
+                    bool covered = terrain >= top - 0.05;
+                    for (const uint32_t i : here) {
+                        const Drawn& d = drawn[i];
+                        if (covered) break;
+                        if (d.cell == c || spot.x < d.lo_x || spot.x > d.hi_x || spot.z < d.lo_z || spot.z > d.hi_z) continue;
+                        if (const auto h = height_in(d.a, d.b, d.c, spot.x, spot.z); h && *h > top - 0.05) covered = true;
+                    }
+                    if (!covered) {
+                        ++out_spots;
+                        out_rooms.insert(c);
+                        const double by = top - terrain;
+                        if (by > out_most) {
+                            out_most = by;
+                            out_example = std::format("{} at {:.0f} {:.0f}: its {} at {:.1f}, the ground at {:.1f}{}", room_name,
+                                                      -spot.x, spot.z, ceiling ? "roof" : "head room (no roof)", top, terrain,
+                                                      cut ? " (taken away)" : "");
+                        }
+                    }
+                    const std::optional<double> surface = world.terrain().water_at(spot.x, spot.z);
+                    // (Over a lid, hidden from a room, so is its water.)
+                    if (surface && !cut && !world.terrain().lid_at(spot.x, spot.z) && *surface > spot.y + 0.1 &&
+                        *surface < top) {
+                        ++wet_spots;
+                        wet_rooms.insert(c);
+                        if (wet_example.empty()) {
+                            wet_example = std::format("{} at {:.0f} {:.0f}: floor {:.1f}, water at {:.1f}", room_name, -spot.x,
+                                                      spot.z, spot.y, *surface);
+                        }
+                    }
+                }
+            }
+            if (out_spots > 0) {
+                fault(roofs_out, std::format("ROOF OUT OF THE GROUND: {} of {} spots in {} rooms, up to {:.1f} m over it, e.g. {}",
+                                             out_spots, spots_seen, out_rooms.size(), out_most, out_example));
+            }
+            if (wet_spots > 0) {
+                fault(wet, std::format("WATER IN ROOM: {} of {} spots in {} rooms, e.g. {}", wet_spots, spots_seen,
+                                       wet_rooms.size(), wet_example));
+            }
+        }
         // 4. Shots between its deep rooms and the ground round them.
         int leak_count = 0;
         std::string leak_example;
@@ -1705,9 +1940,9 @@ int audit_caves(const core::World& world, const core::HubConfig& hub, const std:
     }
     std::cout << std::format("  {} buildings with rooms under the terrain, {} rooms, {} spots in them checked: "
                              "{} entrances blocked, {} with no way out, {} rooms and {} spots not walked to, {} with terrain in their rooms, "
-                             "{} with shots through rock, {} spots in rock\n",
-                             buildings, rooms_checked, spots_checked, blocked, trapped, unwalked, spots_unwalked, terrain_in, leaks,
-                             in_rock);
+                             "{} with roofs out of the ground, {} with water in their rooms, {} with shots through rock, {} spots in rock\n",
+                             buildings, rooms_checked, spots_checked, blocked, trapped, unwalked, spots_unwalked, terrain_in, roofs_out,
+                             wet, leaks, in_rock);
     return problems;
 }
 

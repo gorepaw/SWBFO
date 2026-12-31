@@ -936,6 +936,7 @@ func step_frame(delta: float) -> void:
 		if ground != null and _lids_hidden != _indoors:
 			_lids_hidden = _indoors
 			ground.set_shader_parameter("lids_hidden", _indoors)
+			SwgWater.set_lids_hidden(_world, _indoors)  # (its lakes' too)
 		var focus := _camera.global_position
 		if _client != null and _client.is_spawned():
 			focus = _client.get_presented()["position"]
@@ -6185,7 +6186,10 @@ func _build_world(bake: String) -> bool:
 		# Its haze and, under two suns, the second one's light.
 		Lighting.setup_swg(environment, sun, look, _world, bake.get_file(), sky_mat)
 		# Its lakes, rivers and sea (Naboo's), if its terrain has any.
-		SwgWater.add_water(_world, bake, sun, environment.fog_light_color)
+		# (Only where the server has it: over lower ground, not in a town's
+		# rooms' holes, as the terrain's material has them.)
+		SwgWater.add_water(_world, bake, sun, environment.fog_light_color, null,
+				_terrain_streamer.get_material() if _terrain_streamer != null else null)
 	# The planet's weather (Kamino's storm, Hoth's snow...): looks and sound only.
 	_weather.setup(_world, Weather.planet_of(bake, Bf2Map.is_bf2(meta as Dictionary)), environment, sun, self,
 			DisplayServer.get_name().to_lower().contains("headless"))

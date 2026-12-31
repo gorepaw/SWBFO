@@ -28,13 +28,14 @@ static func load_lit(path: String) -> Node3D:
 	var exits: Array = []  # and the planes of their doorways out to the street (Array[Plane])
 	var beyond: Array[NodePath] = []  # parts of rooms out past the outside (BEYOND)
 	var room_cells: Array[int] = []  # and the cell each of rooms is
+	var parts := cell_parts(building, cells)
 	for i in cells.size():
 		var cell: Dictionary = cells[i]
-		var mesh := building.find_child(cell["name"] + "_mesh", true, false) as MeshInstance3D
+		var mesh := parts[i].get("mesh") as MeshInstance3D
 		if mesh != null and i > 0:  # cell 0 is the outside, lit by the sun
 			apply_cell_lighting(mesh, cell)
 			var bounds := _in_building(building, mesh) * mesh.get_aabb()
-			var past := building.find_child(cell["name"] + "_beyond", true, false) as MeshInstance3D
+			var past := parts[i].get("beyond") as MeshInstance3D
 			if past != null:
 				apply_cell_lighting(past, cell)
 				bounds = bounds.merge(_in_building(building, past) * past.get_aabb())  # (the room's whole)
@@ -42,14 +43,14 @@ static func load_lit(path: String) -> Node3D:
 				beyond.append(building.get_path_to(past))
 			rooms.append(bounds)
 			room_cells.append(i)
-			floors.append(_floor_of(building, cell["name"]))
+			floors.append(_floor_of(building, parts[i].get("floor") as MeshInstance3D))
 			room_lights.append(cell["lights"])
 			open_rooms.append(bool(cell.get("can_see_parent", false)))
 			exits.append(_exits_of(layout, cell, floors.back(), rooms.back()))
 		elif mesh != null:
 			building.set_meta(EXTERIOR, building.get_path_to(mesh))
-		for suffix in ["_floor", "_walls"]:
-			var collision := building.find_child(cell["name"] + suffix, true, false) as Node3D
+		for kind in ["floor", "walls"]:
+			var collision := parts[i].get(kind) as Node3D
 			if collision != null:
 				collision.visible = false
 	draw_additive(building)
@@ -65,12 +66,62 @@ static func load_lit(path: String) -> Node3D:
 		if not beyond.is_empty():
 			building.set_meta(BEYOND, beyond)
 		if str(layout.get("source", "")).get_file().contains("cave"):
-			_keep_cave_rooms(building, layout, room_cells, exits)
+			_keep_cave_rooms(building, layout, room_cells, exits, parts)
 		var all := rooms[0]
 		for room in rooms:
 			all = all.merge(room)
 		building.set_meta(ROOMS_REACH, all.get_center().length() + all.size.length() * 0.5 + 1.0)
 	return building
+
+
+# Each of a building's cells' nodes, in its sidecar's order: {"mesh", "floor",
+# "walls", "beyond"} (its <cell>_mesh, _floor, _walls and _beyond, those it
+# has). Found by the cells' order under the glTF's root, as swgtool writes
+# them, not by their names: cells may share one (the research facility's
+# eight halls, the small outpost's, the crimelord retreat's two elevator02s),
+# and Godot makes a scene's names unique (hall, hall3, hall4...; their
+# hall_mesh2, hall_mesh3...), so every hall found the first hall's mesh: it
+# was lit once per hall, from the second time on with no texture (its
+# material the cell shader by then, no longer the glTF's: bug report 394, the
+# facility's stairway down drawn bare), and the other halls were no rooms
+# (no floor to be in, their own lights never set). By name only for a glTF
+# whose root doesn't hold a node per cell.
+static func cell_parts(building: Node, cells: Array) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var root: Node = null
+	var look: Array[Node] = [building]
+	while not look.is_empty() and root == null:
+		var at: Node = look.pop_front()
+		if cells.size() > 0 and at.get_child_count() == cells.size() and _parts_of(at.get_child(0)).has("mesh"):
+			root = at
+		elif at.get_child_count() <= 2:  # (the scene's root over the glTF's)
+			look.append_array(at.get_children())
+	for i in cells.size():
+		var parts := {}
+		if root != null:
+			parts = _parts_of(root.get_child(i))
+		else:
+			var name := str((cells[i] as Dictionary).get("name", ""))
+			for kind: String in ["mesh", "floor", "walls", "beyond"]:
+				var found := building.find_child(name + "_" + kind, true, false)
+				if found != null:
+					parts[kind] = found
+		out.append(parts)
+	return out
+
+
+# A cell's node's parts by kind (cell_parts), by their names less the number
+# Godot put on the end of a name met before (hall_mesh2: a mesh).
+static func _parts_of(cell: Node) -> Dictionary:
+	var parts := {}
+	for child in cell.get_children():
+		var base := str(child.name)
+		while base != "" and base.right(1) >= "0" and base.right(1) <= "9":
+			base = base.left(base.length() - 1)
+		for kind: String in ["mesh", "floor", "walls", "beyond"]:
+			if base.ends_with("_" + kind) and not parts.has(kind):
+				parts[kind] = child
+	return parts
 
 
 const EXTERIOR := "swg_exterior"  # a building's outside cell's mesh (r0's), a NodePath from it
@@ -158,7 +209,8 @@ static func _inner_doorways(layout: Dictionary) -> Array:
 # "all crazy from behind"). Meanwhile a dark panel (its outline, unlit)
 # stands in each doorway from a mouth room to a deeper one, so a camera
 # looking in sees the dark of the tunnel on, not the sky.
-static func _keep_cave_rooms(building: Node3D, layout: Dictionary, room_cells: Array[int], exits: Array) -> void:
+static func _keep_cave_rooms(building: Node3D, layout: Dictionary, room_cells: Array[int], exits: Array,
+		parts: Array[Dictionary]) -> void:
 	var cells: Array = layout["cells"]
 	var portals: Array = layout.get("portals", [])
 	var opened := {}  # cells with a doorway out
@@ -175,7 +227,7 @@ static func _keep_cave_rooms(building: Node3D, layout: Dictionary, room_cells: A
 	var dark: StandardMaterial3D = null
 	for r in room_cells.size():
 		var cell: Dictionary = cells[room_cells[r]]
-		var mesh := building.find_child(cell["name"] + "_mesh", true, false) as MeshInstance3D
+		var mesh := parts[room_cells[r]].get("mesh") as MeshInstance3D
 		if not opened.has(room_cells[r]):
 			mesh.visible = false  # (until the camera's in one of its rooms)
 			deep.append(building.get_path_to(mesh))
@@ -481,10 +533,9 @@ static func _floor_side(floor: PackedVector3Array, quad: Array, plane: Plane) ->
 
 
 # A cell's floor (its <cell>_floor collision mesh: Galaxies' own, which says
-# which cell you're in) as triangles in the building's space.
-static func _floor_of(building: Node3D, cell: String) -> PackedVector3Array:
+# which cell you're in; cell_parts' "floor") as triangles in the building's space.
+static func _floor_of(building: Node3D, floor: MeshInstance3D) -> PackedVector3Array:
 	var out := PackedVector3Array()
-	var floor := building.find_child(cell + "_floor", true, false) as MeshInstance3D
 	if floor == null or floor.mesh == null:
 		return out
 	var xf := _in_building(building, floor)

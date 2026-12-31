@@ -9,7 +9,13 @@
 #   SwgWater.add_water(world, bake, sun, sky_color)   # -> how many surfaces
 #
 # The server and client keep to the same tables (core::Heightfield::water_at):
-# deep water is swum.
+# deep water is swum. Given the terrain's material (`ground`: its holes), the
+# water's drawn only where the server has it, over terrain lower than its
+# surface and not where a town's rooms take the terrain away
+# (World::swim_floor_at): a table's surface is one flat plane over a whole
+# sea, and a room under the ground has only its own walls between the camera
+# and that plane cutting through it (bug report 392: the sea in the old war
+# bunker's stairway on Naboo's beach, 6 m under the sand).
 extends RefCounted
 
 const WATER_SHADER = preload("res://rendering/bf2_water.gdshader")
@@ -55,12 +61,13 @@ static func load_tables(bake: String) -> Array:
 # `ripples`: _ripples() made once before, to share (each call makes its own
 # without: 16 frames read back and mipmapped).
 static func add_water(parent: Node, bake: String, sun: DirectionalLight3D, sky_color: Color,
-		ripples: Texture2DArray = null) -> int:
+		ripples: Texture2DArray = null, ground: Material = null) -> int:
 	var tables := load_tables(bake)
 	if tables.is_empty():
 		return 0
 	if ripples == null:
 		ripples = _ripples()
+	var heights: Dictionary = ground_heights(bake) if ground != null else {}
 	var materials := {}  # texture -> ShaderMaterial
 	var count := 0
 	for table: Dictionary in tables:
@@ -92,12 +99,60 @@ static func add_water(parent: Node, bake: String, sun: DirectionalLight3D, sky_c
 		var key := str(table["texture"])
 		if not materials.has(key):
 			materials[key] = _material(bake, key, float(table["repeat"]), ripples, sun, sky_color)
+			set_ground(materials[key], heights, ground)
 		mesh.material_override = materials[key]
 		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		parent.add_child(mesh)
 		count += 1
 	print("water: ", count, " tables")
 	return count
+
+
+# The bake's terrain heights for the water's shader (set_ground): {texture
+# (RH: a sample a texel, Galaxies x along u, z along v), origin (Galaxies x z
+# of sample 0), spacing, samples}; empty without them.
+static func ground_heights(bake: String) -> Dictionary:
+	var meta: Variant = JSON.parse_string(FileAccess.get_file_as_string(bake + ".json"))
+	var bytes := FileAccess.get_file_as_bytes(bake + ".r32")
+	if not meta is Dictionary or not (meta as Dictionary).has("samples"):
+		return {}
+	var samples := int(meta["samples"])
+	if samples <= 1 or bytes.size() != samples * samples * 4:
+		return {}
+	var image := Image.create_from_data(samples, samples, false, Image.FORMAT_RF, bytes)
+	image.convert(Image.FORMAT_RH)  # (a half's 0.125 m at 200 m: well inside GROUND_OVER)
+	return {"texture": ImageTexture.create_from_image(image),
+			"origin": Vector2(float(meta["origin_x"]), float(meta["origin_z"])),
+			"spacing": float(meta["spacing"]), "samples": samples}
+
+
+# Has a water material drawn only where the server has water: over the
+# terrain's heights (ground_heights) where they're under its surface, and,
+# from the terrain's material (render_terrain.gd build_material), not in its
+# holes. Either may be missing (empty, null): then not tested.
+static func set_ground(material: ShaderMaterial, heights: Dictionary, ground: Material) -> void:
+	if not heights.is_empty():
+		material.set_shader_parameter("has_ground", true)
+		material.set_shader_parameter("ground_height", heights["texture"])
+		material.set_shader_parameter("ground_origin", heights["origin"])
+		material.set_shader_parameter("ground_spacing", heights["spacing"])
+		material.set_shader_parameter("ground_samples", float(heights["samples"]))
+	var terrain := ground as ShaderMaterial
+	if terrain != null and terrain.get_shader_parameter("has_holes"):
+		for key: String in ["has_holes", "holes_index", "holes_atlas", "holes_origin", "holes_cell", "holes_tiles",
+				"holes_atlas_columns"]:
+			material.set_shader_parameter(key, terrain.get_shader_parameter(key))
+
+
+# The terrain's lids hidden or not (swg_holes.gdshaderinc's lids_hidden), on
+# add_water's tables under parent as on the terrain's material: from a room,
+# a lid's a hole, and water over it isn't drawn either (a room under a lake
+# under a lid: Dantooine's and Corellia's research facilities).
+static func set_lids_hidden(parent: Node, hidden: bool) -> void:
+	for child in parent.get_children():
+		var mesh := child as MeshInstance3D
+		if mesh != null and String(mesh.name).begins_with("Water_") and mesh.material_override is ShaderMaterial:
+			(mesh.material_override as ShaderMaterial).set_shader_parameter("lids_hidden", hidden)
 
 
 static func _material(bake: String, texture: String, repeat: float, ripples: Texture2DArray,
