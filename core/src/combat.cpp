@@ -136,6 +136,10 @@ void reset_loadout(MoveState& state, const Loadout& loadout, const CharacterStat
                 if (def->rounds_per_clip > 0) {
                     w.rounds = int16_t(std::min(def->rounds_per_clip, std::max(0, pool)));
                     pool -= w.rounds;
+                    // (None left: a standard gun comes with a clip of backup power.)
+                    if (w.rounds == 0 && ac == AmmoClass::standard && def->projectile != Projectile::melee) {
+                        w.rounds = int16_t(-def->rounds_per_clip);
+                    }
                 } else {
                     w.rounds = 0;
                 }
@@ -396,14 +400,42 @@ int spend_ammo(CombatState& c, const Loadout& loadout, int charges) {
     return charges - saved;
 }
 
-// Refills a clip from what's carried.
-void refill(WeaponState& w, const WeaponDef& def) {
-    const int wanted = def.rounds_per_clip - w.rounds;
+// Whether a gun out of rounds fires on: a standard gun on a counted stack
+// has endless backup power (80% damage).
+bool has_backup_power(const WeaponDef& def, const Loadout& loadout) {
+    return def.ammo_class == AmmoClass::standard && loadout.unified_ammo(def.ammo_class) >= 0 &&
+           def.projectile != Projectile::melee;
+}
+
+// Refills a clip from what's carried; with nothing carried and nothing in
+// it, a gun with backup power gets a clip of that (WeaponState::rounds).
+void refill(WeaponState& w, const WeaponDef& def, bool backup = false) {
+    if (w.rounds < 0 && w.reserve != 0) w.rounds = 0;
+    if (w.rounds <= 0 && w.reserve == 0) {
+        w.rounds = int16_t(backup ? -def.rounds_per_clip : 0);
+        return;
+    }
+    const int wanted = std::max(0, def.rounds_per_clip - w.rounds);
     const int taken = w.reserve < 0 ? wanted : std::min(wanted, int(w.reserve));
     w.rounds = int16_t(w.rounds + taken);
     if (w.reserve >= 0) {
         w.reserve = int16_t(w.reserve - taken);
     }
+}
+
+// A reload starting: what's left in the clip goes back to what's carried, as
+// in Battlefront II (its clip reads empty till the reload's done).
+void unload(WeaponState& w) {
+    if (w.reserve >= 0) {
+        w.reserve = int16_t(std::min(32000, int(w.reserve) + std::max<int>(0, w.rounds)));
+    }
+    w.rounds = 0;
+}
+
+// A perk's holstered gun reloads itself (Tactical Swap); one whose heat
+// would drain faster there does too, if it has a clip (Cool Holster).
+bool reloads_holstered(const WeaponDef& def) {
+    return def.rounds_per_clip > 0 && (def.holster_reload || def.holster_cooling > 1);
 }
 
 } // namespace
@@ -412,9 +444,29 @@ void reload_now(MoveState& state, const Loadout& loadout, int slot) {
     const WeaponDef* def = weapon_in_slot(loadout, slot);
     if (def == nullptr || def->rounds_per_clip <= 0) return;
     WeaponState& w = state.combat.weapons[size_t(slot)];
-    refill(w, *def);
+    refill(w, *def, has_backup_power(*def, loadout));
     sync_unified_pool(state.combat, loadout, def->ammo_class, w.reserve);
+    w.reload = 0;
     if (state.combat.weapon == slot) state.combat.reload = 0;
+}
+
+void load_rounds(MoveState& state, const Loadout& loadout, int slot, int count) {
+    const WeaponDef* def = weapon_in_slot(loadout, slot);
+    if (def == nullptr || def->rounds_per_clip <= 0 || count <= 0) return;
+    WeaponState& w = state.combat.weapons[size_t(slot)];
+    // (Reloading: its clip comes full with that.)
+    if (w.reload > 0 || (state.combat.weapon == slot && state.combat.reload > 0)) return;
+    if (w.rounds < 0) {
+        w.rounds = int16_t(std::max(-def->rounds_per_clip, w.rounds - count));
+        return;
+    }
+    const int room = std::max(0, def->rounds_per_clip - w.rounds);
+    const int loaded = std::min({count, room, w.reserve < 0 ? room : int(w.reserve)});
+    w.rounds = int16_t(w.rounds + loaded);
+    if (w.reserve >= 0) {
+        w.reserve = int16_t(w.reserve - loaded);
+        sync_unified_pool(state.combat, loadout, def->ammo_class, w.reserve);
+    }
 }
 
 namespace {
@@ -581,25 +633,28 @@ std::optional<Shot> step_weapons(MoveState& state, const MoveInput& pressed, con
         if (i != c.weapon && w.cooldown > 0) {
             w.cooldown = float(std::max(0.0, double(w.cooldown) - dt));
         }
-        if (holstered && w.reload > 0) {
+        if (holstered && w.reload > 0 && reloads_holstered(*def)) {
             w.reload = float(std::max(0.0, double(w.reload) - dt));
             if (w.reload <= 0) {
-                refill(w, *def);
+                refill(w, *def, has_backup_power(*def, loadout));
                 sync_unified_pool(c, loadout, def->ammo_class, w.reserve);
             }
         }
     }
 
-    // Switching between the held weapons (to one the loadout has) cancels a
-    // reload and takes a moment: the weapon brought up's swap time. (One
-    // that reloads itself holstered goes on reloading there, and finishes
-    // in the hand if it's brought back first.)
+    // Switching between the held weapons (to one the loadout has) takes a
+    // moment: the weapon brought up's swap time. A reload under way waits,
+    // its clip empty, and goes on where it was once the gun's back in hand,
+    // as in Battlefront II. (One that reloads itself holstered goes on
+    // there, and starts there if its clip isn't full.)
     const uint8_t wanted = uint8_t(input.weapon);
     if (wanted != c.weapon && wanted < hand_slots && weapon_in_slot(loadout, wanted)) {
-        if (const WeaponDef* old = weapon_in_slot(loadout, c.weapon); old != nullptr && old->holster_reload) {
+        if (const WeaponDef* old = weapon_in_slot(loadout, c.weapon); old != nullptr) {
             WeaponState& was = c.weapons[c.weapon];
-            if (old->rounds_per_clip > 0 && was.rounds < old->rounds_per_clip && was.reserve != 0) {
-                was.reload = float(c.reload > 0 ? c.reload : old->reload_time);
+            if (c.reload > 0) {
+                was.reload = float(c.reload);
+            } else if (reloads_holstered(*old) && was.rounds < old->rounds_per_clip && was.reserve != 0) {
+                was.reload = float(old->reload_time);
             }
         }
         c.weapon = wanted;
@@ -715,44 +770,51 @@ std::optional<Shot> step_weapons(MoveState& state, const MoveInput& pressed, con
         c.reload -= dt;
         if (c.reload <= 0) {
             c.reload = 0;
-            refill(weapon, def);
+            refill(weapon, def, has_backup_power(def, loadout));
             sync_unified_pool(c, loadout, def.ammo_class, weapon.reserve);
         }
     }
     const bool uses_clip = def.rounds_per_clip > 0;
     const bool uses_unified = def.ammo_class != AmmoClass::none && loadout.unified_ammo(def.ammo_class) >= 0;
     // Standard-ammo ranged weapons can always fall back to infinite backup
-    // power (80% damage) when completely out of Standard Tibanna Cells.
-    const bool has_backup_power =
-        def.ammo_class == AmmoClass::standard && uses_unified && def.projectile != Projectile::melee;
-    const bool clip_dry_no_backup = uses_clip && weapon.rounds <= 0 && !(has_backup_power && weapon.reserve <= 0);
-    const bool can_reload = uses_clip && weapon.rounds < def.rounds_per_clip && weapon.reserve != 0;
+    // power (80% damage) when completely out of Standard Tibanna Cells: a
+    // gun with a clip loads clips of it, and reloads them as any other.
+    const bool backup = has_backup_power(def, loadout);
+    if (uses_clip && weapon.rounds < 0 && weapon.reserve != 0) {
+        weapon.rounds = 0;  // (rounds again: it reloads with them)
+    }
+    // Battlefront II's reloads: by itself once the clip's empty and the last
+    // shot's ShotDelay is over (or ammo's picked up with it empty), or on the
+    // reload button with some of it gone. What was left in the clip goes back
+    // to what's carried as the reload starts; the clip's filled at its end.
     // A reload that takes no time (Hoth's dish turret: ReloadTime 0, two
     // rounds a clip) is done at once; counted down from 0 it never was, and
     // the clip stayed empty for good.
-    const auto start_reload = [&] {
-        const double time = def.reload_time * perk.reload;
-        if (time > 0) {
-            c.reload = time;
-        } else {
-            refill(weapon, def);
+    if (uses_clip && c.reload == 0) {
+        const bool empties = weapon.rounds == 0 && (weapon.reserve != 0 || backup) && refire_ready(c.cooldown);
+        const bool asked = input.held(MoveInput::reload) && c.burst == 0 && weapon.rounds != 0 &&
+                           std::abs(weapon.rounds) < def.rounds_per_clip && (weapon.reserve != 0 || weapon.rounds < 0);
+        if (empties || asked) {
+            unload(weapon);
+            // (Asked for with the last shot's ShotDelay still running: after it.)
+            const double time = def.reload_time * perk.reload;
+            c.reload = time > 0 ? time + std::max(0.0, c.cooldown) : 0;
+            if (time <= 0) refill(weapon, def, backup);
             sync_unified_pool(c, loadout, def.ammo_class, weapon.reserve);
         }
-    };
-    if (can_reload && c.reload == 0 && input.held(MoveInput::reload)) {
-        start_reload();
     }
+    const bool dry = uses_clip && weapon.rounds == 0;
 
     // A salvo under way fires on by itself, unless it can't (Battlefront's
     // SalvoCount: the trigger starts it). A charged weapon charges while
     // the trigger's held, ready to fire, and fires when it's let go.
-    if (c.burst > 0 && (c.reload > 0 || weapon.overheated || clip_dry_no_backup)) {
+    if (c.burst > 0 && (c.reload > 0 || weapon.overheated || dry)) {
         c.burst = 0;
     }
     bool trigger = input.held(MoveInput::fire) || c.burst > 0;
     double charge = 0;
     if (def.max_pressed_time > 0 && c.burst == 0) {
-        const bool ready = refire_ready(c.cooldown) && c.reload <= 0 && !weapon.overheated && !clip_dry_no_backup;
+        const bool ready = refire_ready(c.cooldown) && c.reload <= 0 && !weapon.overheated && !dry;
         if (trigger && ready) {
             c.charge = float(std::min(def.max_pressed_time, double(c.charge) + dt));
             return std::nullopt;
@@ -763,22 +825,12 @@ std::optional<Shot> step_weapons(MoveState& state, const MoveInput& pressed, con
         }
         c.charge = 0;
     }
-    if (!trigger || !refire_ready(c.cooldown) || c.reload > 0) {
+    if (!trigger || !refire_ready(c.cooldown) || c.reload > 0 || dry) {
         return std::nullopt;
     }
-    bool backup_shot = false;
-    if (uses_clip && weapon.rounds <= 0) {
-        if (can_reload) {
-            start_reload();  // pulling the trigger on an empty clip reloads
-            return std::nullopt;
-        }
-        if (!has_backup_power) {
-            return std::nullopt;
-        }
-        backup_shot = true;
-    }
+    bool backup_shot = uses_clip && weapon.rounds < 0;
     if (!uses_clip && uses_unified && def.projectile != Projectile::melee && weapon.reserve <= 0) {
-        if (!has_backup_power) {
+        if (!backup) {
             return std::nullopt;
         }
         backup_shot = true;
@@ -821,20 +873,42 @@ std::optional<Shot> step_weapons(MoveState& state, const MoveInput& pressed, con
     const int salvo = def.max_pressed_time > 0 && def.shots_per_salvo > 1
                           ? 1 + int(std::lround((def.shots_per_salvo - 1) * charge))
                           : def.shots_per_salvo;
-    const int pellets = backup_shot ? salvo
-                        : uses_clip
-                            ? std::min<int>(salvo, weapon.rounds)
-                            : (uses_unified ? std::min<int>(salvo, std::max<int>(0, weapon.reserve)) : salvo);
+    const int pellets = uses_clip     ? std::min<int>(salvo, std::abs(weapon.rounds))
+                        : backup_shot ? salvo
+                        : uses_unified ? std::min<int>(salvo, std::max<int>(0, weapon.reserve))
+                                       : salvo;
     // Each pellet a charge; an ammo saving lets some go unspent, where the
     // ammo runs out (a clip refilled from no end saves nothing: a bigger
-    // clip isn't what it's for). Backup power spends no rounds.
-    if (!backup_shot) {
+    // clip isn't what it's for). Backup power spends no rounds but its clip's.
+    if (backup_shot) {
+        if (uses_clip) weapon.rounds = int16_t(weapon.rounds + pellets);
+    } else {
         if (uses_clip) {
             const int spent = uses_unified || weapon.reserve >= 0 ? spend_ammo(c, loadout, pellets) : pellets;
             weapon.rounds = int16_t(weapon.rounds - spent);
         } else if (uses_unified) {
             weapon.reserve = int16_t(std::max<int>(0, weapon.reserve - spend_ammo(c, loadout, pellets)));
             sync_unified_pool(c, loadout, def.ammo_class, weapon.reserve);
+        }
+    }
+    if (uses_clip) {
+        // A stance's or a moment's heat cut (Overwatch's 30%, Dead Man's
+        // Draw's all of it) on a gun with a clip: that share of its shots'
+        // rounds come from what's carried instead, so its clip lasts as much
+        // longer. (Counted on the gun's shots, which client and server share.)
+        if (perk.heat < 1 && (weapon.rounds != 0 || !backup_shot)) {
+            const double share = 1.0 - std::max(0.0, perk.heat);
+            const auto covered = [&](int shots) { return int(std::floor(shots * share + 1e-6)); };
+            load_rounds(state, loadout, c.weapon, covered(weapon.shots + pellets) - covered(weapon.shots));
+        }
+        // Its last round fired triggers what an overheat does (Overclock: it's
+        // reloaded at once).
+        for (size_t i = 0; weapon.rounds == 0 && (weapon.reserve != 0 || backup) && i < loadout.triggered.size(); ++i) {
+            const TriggeredPerk& p = loadout.triggered[i];
+            if (p.trigger == PerkTrigger::overheat && p.cool > 0 &&
+                (p.slots == 0 || (p.slots & (1u << c.weapon)) != 0) && start_perk(loadout, state, i)) {
+                reload_now(state, loadout, c.weapon);
+            }
         }
     }
     if (def.heat_per_shot > 0) {

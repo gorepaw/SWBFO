@@ -168,5 +168,32 @@ func _initialize() -> void:
 		return _fail("a gun with heat should show its heat, not its refire")
 	if BattleUI.refire_or_heat(quick, 0.0, 0.4) != 0.0:
 		return _fail("a quick heatless gun's refire shouldn't flicker on the bar")
+	# The ticks round the reticle: a clip's share left, backup power's (under
+	# 0) alike, from -135 to 135 degrees; and the refire's two arcs of three,
+	# meeting at the bottom.
+	var e11 := {"projectile": "bolt", "rounds_per_clip": 50, "reload_time": 1.5, "shot_delay": 0.166, "ammo_class": "standard"}
+	var sniper := {"projectile": "bolt", "rounds_per_clip": 8, "reload_time": 2.0, "shot_delay": 0.8}
+	if not is_equal_approx(BattleUI.clip_fraction(e11, 25), 0.5) or not is_equal_approx(BattleUI.clip_fraction(e11, -10), 0.2) \
+			or BattleUI.clip_fraction(e11, 0) != 0.0:
+		return _fail("the clip's ticks should show what's left in it")
+	if BattleUI.ammo_readout(e11, -50, 0) != "" or not BattleUI.on_backup_power(e11, -50, 0):
+		return _fail("a clip of backup power reads as the infinity icon")
+	var hud := BattleUI.Bf2Hud
+	if absf(hud.segment_angle(-135.297, 144.796, 30, 0) + 135.297) > 0.01 \
+			or absf(hud.segment_angle(-135.297, 144.796, 30, 29) - 135.46) > 0.01:
+		return _fail("the clip's ticks should run evenly either side of the top")
+	if absf(hud.segment_angle(-180, -140, 3, 0) + 180.0) > 0.01:
+		return _fail("the refire's two arcs should meet at the bottom")
+	# The red dots: a reload's time left; a slow gun's wait between shots; not a quick one's.
+	if not is_equal_approx(BattleUI.refire_dots(e11, 0.75, 0.0), 0.5) or BattleUI.refire_dots(e11, 0.0, 0.1) != 0.0:
+		return _fail("a rifle's dots show its reload, not its refire")
+	if not is_equal_approx(BattleUI.refire_dots(sniper, 0.0, 0.4), 0.5) or BattleUI.refire_dots(sniper, 0.0, 0.0) != 0.0:
+		return _fail("a sniper rifle's dots show its wait between shots")
+	# Untouched 6.03 s, the clip's ring blinks 1.02 s and fades in 0.5 s.
+	if hud.bar_fade(5.0, 6.03, 1.02, 0.5) != 1.0 or hud.bar_fade(6.1, 6.03, 1.02, 0.5) >= 1.0 \
+			or absf(hud.bar_fade(7.3, 6.03, 1.02, 0.5) - 0.5) > 0.01 or hud.bar_fade(8.0, 6.03, 1.02, 0.5) != 0.0:
+		return _fail("the clip's ring should hold, blink, then fade")
+	if hud.bar_fade(100.0, 0.0, 0.0, 0.0) != 1.0:
+		return _fail("a bar with no hold time stays")
 	print("ammo_hud_test: all passed")
 	quit(0)

@@ -85,6 +85,15 @@ void GameServer::perk_act(Client& client, const TriggeredPerk& p, int slot) {
         w.heat = float(std::max(0.0, w.heat - p.cool));
         const WeaponDef* def = weapon_in_slot(lo, weapon);
         if (w.overheated && w.heat <= (def != nullptr ? def->heat_threshold : 0.0)) w.overheated = false;
+        // On a gun with a clip, all its heat is a full clip; less, a shot's
+        // rounds put back in from what's carried.
+        if (def != nullptr && def->rounds_per_clip > 0) {
+            if (p.cool >= 1) {
+                reload_now(state, lo, weapon);
+            } else {
+                load_rounds(state, lo, weapon, std::max(1, def->shots_per_salvo));
+            }
+        }
     }
     if (p.reload) {
         reload_now(state, lo, weapon);

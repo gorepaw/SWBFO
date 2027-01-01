@@ -226,7 +226,7 @@ A crafted weapon, armor piece, Deflector Shield or piece of clothing rolls its g
 | Augment or module | Fits | Tuning | Crafter |
 |---|---|---|---|
 | Precision Barrel | ranged weapons | spread x0.85, rate of fire x0.94 | Weaponsmith |
-| Heat Sink | ranged weapons | net heat a shot x0.8 (25% more shots before it overheats, within the 1.5x cap: WEAPONS.md, Heat), damage x0.935 | Weaponsmith |
+| Heat Sink | ranged weapons | a 25% bigger clip, or on heat net heat a shot x0.8 (25% more shots before it overheats), within the 1.5x cap (WEAPONS.md, Clips and reloads; Heat), damage x0.935 | Weaponsmith |
 | Extended Power Cell | ranged weapons | clip x1.3 (a gun on heat: 30% more shots before it overheats, within the 1.5x cap), reload x1.15 (a gun on heat: an overheat takes 15% longer to clear, WEAPONS.md, Heat), damage x0.98 | Weaponsmith |
 | Tactical Stabilizer | ranged weapons | swap time x0.80, aim speed x1.15, damage x0.98 | Weaponsmith (25) |
 | Targeting Optics | ranged weapons | headshots x1.15, rate of fire x0.96 | Weaponsmith (35, Coronet Honored) |

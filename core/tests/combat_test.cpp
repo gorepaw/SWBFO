@@ -118,7 +118,7 @@ void test_rifle() {
     CHECK(state.combat.weapons[0].rounds == 6);
     // Each counted: which of a vehicle gun's fire points the next leaves (bug report 265).
     CHECK(state.combat.weapons[0].shots == 6);
-    // Emptying the clip, then pulling the trigger again, reloads.
+    // Emptying the clip reloads, once the last shot's delay is over.
     CHECK(hold(state, loadout, MoveInput::fire, 35, sequence) == 6 && state.combat.reload > 0);
     // The reload started 4 ticks ago and takes 1.5 s (45 ticks).
     CHECK(hold(state, loadout, MoveInput::fire, 40, sequence) == 0);
@@ -130,6 +130,209 @@ void test_rifle() {
     CHECK(state.combat.reload > 0);
     hold(state, loadout, 0, 46, sequence);
     CHECK(state.combat.weapons[0].rounds == 12 && state.combat.reload == 0);
+}
+
+// Battlefront II's clips and reloads (the owner, 2026-12-31: "when we brought
+// back ammo we didnt bring back reloading"), as its own code has them: what's
+// left in the clip goes back to what's carried as a reload starts, the clip's
+// filled at its end; it starts by itself once the clip's empty and the last
+// shot's delay is over, or on the button with some gone; put away, it waits,
+// and goes on once the gun's drawn again.
+void test_reloads() {
+    WeaponDef gun;
+    gun.ammo_class = AmmoClass::standard;
+    gun.shot_delay = 0.2;
+    gun.rounds_per_clip = 10;
+    gun.reload_time = 1.0;
+    WeaponDef pistol;
+    pistol.rounds_per_clip = 0;
+    Loadout lo;
+    lo.weapons = {};
+    lo.weapons[primary_slot] = gun;
+    lo.weapons[sidearm_slot] = pistol;
+    lo.unified_standard_ammo = 27;
+    lo.standard_ammo_plain = true;
+    const auto fresh = [&](MoveState& state) { reset_loadout(state, lo, stats_for(lo)); };
+    uint32_t seq = 0;
+    {
+        MoveState state;
+        fresh(state);
+        const WeaponState& w = state.combat.weapons[primary_slot];
+        CHECK(w.rounds == 10 && w.reserve == 17);
+        // By hand, from a partial clip: its 7 go back at once, and it's full
+        // in the reload time.
+        while (w.rounds > 7) hold(state, lo, MoveInput::fire, 1, seq);
+        hold(state, lo, 0, 10, seq);
+        hold(state, lo, MoveInput::reload, 1, seq);
+        CHECK(state.combat.reload > 0 && w.rounds == 0 && w.reserve == 24);
+        CHECK(hold(state, lo, MoveInput::fire, 28, seq) == 0 && state.combat.reload > 0);
+        hold(state, lo, 0, 4, seq);
+        CHECK(state.combat.reload == 0 && w.rounds == 10 && w.reserve == 14);
+        // A full clip isn't reloaded.
+        hold(state, lo, MoveInput::reload, 2, seq);
+        CHECK(state.combat.reload == 0 && w.rounds == 10);
+        // Emptied, with the trigger let go: by itself, its last shot's delay over.
+        while (w.rounds > 0) hold(state, lo, MoveInput::fire, 1, seq);
+        CHECK(state.combat.reload == 0);
+        hold(state, lo, 0, 8, seq);
+        CHECK(state.combat.reload > 0);
+        // Put away, it waits where it was; drawn again, it goes on.
+        const double left = state.combat.reload;
+        hold(state, lo, 0, 60, seq, sidearm_slot);
+        CHECK(state.combat.weapon == sidearm_slot && state.combat.reload == 0 && w.rounds == 0 &&
+              near(w.reload, left, 1e-4));
+        hold(state, lo, 0, 1, seq);
+        CHECK(near(state.combat.reload, left - dt, 1e-4) && w.reload == 0);
+        hold(state, lo, 0, 32, seq);
+        CHECK(w.rounds == 10 && w.reserve == 4);
+        // The last clip is only what's left.
+        while (w.rounds > 0) hold(state, lo, MoveInput::fire, 1, seq);
+        hold(state, lo, 0, 40, seq);
+        CHECK(w.rounds == 4 && w.reserve == 0);
+        // Nothing to reload with: the button does nothing.
+        hold(state, lo, MoveInput::reload, 2, seq);
+        CHECK(state.combat.reload == 0 && w.rounds == 4);
+        // Out altogether: backup power, in clips too, reloaded as any other.
+        while (w.rounds > 0) hold(state, lo, MoveInput::fire, 1, seq);
+        int shots = 0, backup = 0;
+        for (int i = 0; i < 300; ++i) {  // 10 s: 10 shots in 2 s, then 1 s reloading
+            MoveInput in;
+            in.sequence = ++seq;
+            in.buttons = MoveInput::fire;
+            if (const auto shot = simulate_weapons(state, in, lo, dt)) ++shots, backup += shot->backup_ammo;
+        }
+        CHECK(shots == backup && shots >= 30 && shots <= 36);
+        CHECK(remaining_unified_ammo(state.combat, lo, AmmoClass::standard) == 0);
+        // Rounds again (an ammo droid's): it reloads with them at once.
+        CHECK(resupply(state, lo, droid_ammo_step));
+        hold(state, lo, 0, 1, seq);
+        hold(state, lo, 0, 40, seq);
+        CHECK(w.rounds == 10 && w.reserve == 40);
+    }
+    // No end of spare rounds (a bot's, an outlaw's): a clip all the same.
+    {
+        Loadout endless = lo;
+        endless.unified_standard_ammo = -1;
+        endless.weapons[primary_slot]->ammo = 0;
+        MoveState state;
+        reset_loadout(state, endless, stats_for(endless));
+        const int shots = hold(state, endless, MoveInput::fire, 300, seq);
+        CHECK(shots >= 30 && shots <= 36 && state.combat.weapons[primary_slot].reserve == -1);
+    }
+    // What works on heat, on a clip. A stance's 30% less heat (Overwatch):
+    // three of every ten rounds come from the spare ones; no heat at all
+    // (Dead Man's Draw): all of them.
+    for (const double heat : {0.7, 0.0}) {
+        Loadout stance = lo;
+        stance.unified_standard_ammo = 200;
+        TriggeredPerk p;
+        p.id = "test_stance";
+        p.trigger = PerkTrigger::kill;
+        p.duration = 1000;
+        p.slots = 1;
+        p.weapons.push_back({WeaponModifier::heat, heat});
+        stance.triggered.push_back(p);
+        MoveState state;
+        reset_loadout(state, stance, stats_for(stance));
+        state.perk_time[0] = 1000;
+        const WeaponState& w = state.combat.weapons[primary_slot];
+        int shots = 0;
+        while (w.rounds > 0 && shots < 40) shots += hold(state, stance, MoveInput::fire, 1, seq);
+        CHECK(heat == 0 ? shots == 40 && w.rounds == 10 : shots >= 13 && shots <= 15);
+        CHECK(remaining_unified_ammo(state.combat, stance, AmmoClass::standard) == 200 - shots);
+        // With one round in the clip too.
+        if (heat == 0) {
+            state.combat.weapons[primary_slot].rounds = 1;
+            hold(state, stance, 0, 10, seq);
+            CHECK(hold(state, stance, MoveInput::fire, 20, seq) >= 3 && w.rounds == 1 && state.combat.reload == 0);
+        }
+    }
+    // An overheat's perk (Overclock): the clip's last round reloads it at
+    // once, then not again till it's ready.
+    {
+        Loadout over = lo;
+        over.unified_standard_ammo = 200;
+        TriggeredPerk p;
+        p.id = "test_overclock";
+        p.trigger = PerkTrigger::overheat;
+        p.cool = 1;
+        p.cooldown = 20;
+        p.slots = 1;
+        over.triggered.push_back(p);
+        MoveState state;
+        reset_loadout(state, over, stats_for(over));
+        const WeaponState& w = state.combat.weapons[primary_slot];
+        int shots = 0;
+        while (state.combat.reload <= 0 && shots < 60) shots += hold(state, over, MoveInput::fire, 1, seq);
+        CHECK(shots == 20 && w.rounds == 0);
+        CHECK(remaining_unified_ammo(state.combat, over, AmmoClass::standard) == 180);
+    }
+    // A chained hit's round back (Rhythm): out of the spare, never past full
+    // nor into a clip being reloaded.
+    {
+        MoveState state;
+        fresh(state);
+        const WeaponState& w = state.combat.weapons[primary_slot];
+        while (w.rounds > 8) hold(state, lo, MoveInput::fire, 1, seq);
+        load_rounds(state, lo, primary_slot, 1);
+        CHECK(w.rounds == 9 && w.reserve == 16);
+        load_rounds(state, lo, primary_slot, 5);
+        CHECK(w.rounds == 10 && w.reserve == 15);
+        hold(state, lo, MoveInput::fire, 7, seq);
+        hold(state, lo, MoveInput::reload, 1, seq);
+        load_rounds(state, lo, primary_slot, 3);
+        CHECK(state.combat.reload > 0 && w.rounds == 0);
+    }
+}
+
+// The catalog's guns have Battlefront II's clips and reload times: every one
+// whose class has a clip has one and no heat; what cuts heat grows it, in
+// whole shots and never past max_heat_shots_gain times its stock; Mk leaves it.
+void test_catalog_clips() {
+    if (!std::filesystem::exists("game/imported_assets/items")) return;
+    ItemCatalog catalog;
+    catalog.load("game/items/swg_catalog.ini", "game/imported_assets/items");
+    const auto with = [&](const char* id, const std::string& mods, ItemGrade grade = ItemGrade::standard, int mark = 1) {
+        ItemInstance inst{1, 1, id, grade, "", mods.empty() ? "{}" : "{\"mods\":\"" + mods + "\"}", 1, mark};
+        return catalog.resolve_weapon(catalog.tuned(*catalog.find(id), inst), grade, mark);
+    };
+    const auto is = [&](const char* id, int clip, double reload) {
+        const WeaponDef w = with(id, "");
+        if (w.rounds_per_clip != clip || !near(w.reload_time, reload, 1e-6) || w.heat_per_shot != 0) {
+            std::printf("%s: clip %d, reload %.2f s, heat %.3f\n", id, w.rounds_per_clip, w.reload_time, w.heat_per_shot);
+            CHECK(false);
+        }
+    };
+    is("wp_rifle_e11", 50, 1.5);
+    is("wp_bf2_imp_shotgun", 40, 1.75);
+    is("wp_bf2_imp_sniper_rifle", 8, 2.0);
+    CHECK(with("wp_bf2_imp_pistol", "").rounds_per_clip == 0 && with("wp_bf2_imp_pistol", "").heat_per_shot > 0);
+    CHECK(with("wp_rifle_e11", "mod_heat_sink").rounds_per_clip == 63);  // (50 / 0.8)
+    CHECK(with("wp_rifle_e11", "mod_power_cell").rounds_per_clip == 65 &&
+          near(with("wp_rifle_e11", "mod_power_cell").reload_time, 1.5 * 1.15, 1e-6));
+    CHECK(with("wp_rifle_e11", "mod_heat_sink,mod_power_cell", ItemGrade::exceptional).rounds_per_clip == 75);  // (the cap)
+    CHECK(with("wp_bf2_imp_shotgun", "mod_heat_sink,mod_heat_sink").rounds_per_clip == 56);  // (60 is 7 whole shots)
+    CHECK(with("wp_bf2_imp_shotgun", "mod_heat_sink").rounds_per_clip == 48);  // (6 shots of 8)
+    int clipped = 0, wrong = 0;
+    for (const ItemDef& def : catalog.all()) {
+        if (def.kind != ItemKind::weapon || !weapon_has_clip_or_heat(def.archetype)) continue;
+        ItemDef plain = def;
+        plain.heat_mult = plain.clip_mult = 1;
+        const WeaponDef stock = catalog.resolve_weapon(plain);
+        if (stock.rounds_per_clip <= 0) continue;
+        ++clipped;
+        const ItemInstance inst{1, 1, def.id, ItemGrade::exceptional, "", "{\"mods\":\"mod_heat_sink,mod_heat_sink\"}", 1, 10};
+        const WeaponDef most = catalog.resolve_weapon(catalog.tuned(def, inst), ItemGrade::exceptional, 10);
+        const WeaponDef mk0 = catalog.resolve_weapon(def), mkx = catalog.resolve_weapon(def, ItemGrade::standard, 10);
+        const bool ok = stock.heat_per_shot == 0 && stock.reload_time > 0 && most.rounds_per_clip >= mk0.rounds_per_clip &&
+                        most.rounds_per_clip <= stock.rounds_per_clip * max_heat_shots_gain &&
+                        most.rounds_per_clip % std::max(1, most.shots_per_salvo) == 0 &&
+                        mk0.rounds_per_clip == mkx.rounds_per_clip && !stock.reload_sound.empty();
+        if (!ok) std::printf("  clip wrong: %s %d -> %d\n", def.id.c_str(), stock.rounds_per_clip, most.rounds_per_clip);
+        wrong += !ok;
+    }
+    std::printf("catalog clips: %d guns with a clip, %d wrong\n", clipped, wrong);
+    CHECK(clipped > 40 && wrong == 0);
 }
 
 void test_heat() {
@@ -194,7 +397,7 @@ HeatRun run_heat(WeaponDef w, const std::vector<TriggeredPerk>& perks = {}) {
 // fires nothing, however the trigger's held, until it cools to its
 // threshold, and a heat-off perk (Rhythm's 0.03 a hit) doesn't end that.
 void test_overheat_lockout() {
-    WeaponDef gun;  // a converted shotgun's numbers: 5 shots from cold
+    WeaponDef gun;  // a slow gun on heat: 5 shots from cold
     gun.rounds_per_clip = 0;
     gun.shot_delay = 1.0;
     gun.heat_recover_rate = 0.75 / 1.75;
@@ -3266,7 +3469,7 @@ void test_heat_progression() {
     };
     // The owner's table: a few guns, Mk I and Mk X, plain to most cooled.
     std::printf("heat table (shots from cold / shots a second over a minute):\n");
-    for (const char* id : {"wp_rifle_geo_drill", "wp_bf2_imp_shotgun", "wp_rifle_e11", "wp_bf2_imp_sniper_rifle",
+    for (const char* id : {"wp_bf2_cis_commando_pistol", "wp_bf2_hero_han_pistol", "wp_pistol_scatter",
                            "wp_pistol_dl44", "wp_bf2_imp_pistol", "wp_pistol_cdef", "wp_rifle_beam"}) {
         const ItemDef* def = catalog.find(id);
         if (def == nullptr) continue;
@@ -3368,7 +3571,7 @@ void test_heat_progression() {
     }
     std::printf("heat progression: %d builds, %d endless, %d over the shots cap, %d too fast sustained, %d Mk heat changes\n",
                 checked, endless, over_cap, too_fast, mk_moves);
-    CHECK(checked > 1000 && by_archetype.contains("scatter") && by_archetype.contains("pistol") &&
+    CHECK(checked > 1000 && by_archetype.contains("beam") && by_archetype.contains("pistol") &&
           by_archetype.contains("rifle_auto"));
     CHECK(endless == 0 && over_cap == 0 && too_fast == 0 && mk_moves == 0);
 }
@@ -3380,8 +3583,7 @@ void test_heat_progression() {
 // shots from cold, clears an overheat in that much of the time, and keeps
 // up more over a minute, within the heat caps (Last Stand on top while it
 // lasts). A Power Cell's clip (x1.3) gives any gun on heat 30% more shots
-// from cold, a converted one's clip or Battlefront's own heat guns' (a
-// pistol's 9 to 12), within the shots cap.
+// from cold (a pistol's 9 to 12), within the shots cap.
 void test_heat_recovery() {
     if (!std::filesystem::exists("game/items/swg_catalog.ini")) {
         std::printf("heat recovery: run from the repo root\n");
@@ -3417,7 +3619,7 @@ void test_heat_recovery() {
     std::printf("  %-24s %-18s | %-18s | %-18s | %-18s | %s\n", "", "plain", "Quick-Release", "Master Slicer's", "Last Stand",
                 "Power Cell");
     int guns = 0;
-    for (const char* id : {"wp_rifle_geo_drill", "wp_bf2_imp_shotgun", "wp_rifle_e11", "wp_bf2_imp_sniper_rifle",
+    for (const char* id : {"wp_bf2_cis_commando_pistol", "wp_bf2_hero_han_pistol", "wp_pistol_scatter",
                            "wp_pistol_dl44", "wp_bf2_imp_pistol", "wp_pistol_cdef", "wp_rifle_beam"}) {
         const std::optional<WeaponDef> plain = build(id, "");
         if (!plain || plain->heat_per_shot <= 0 || plain->rounds_per_clip > 0) continue;
@@ -3513,6 +3715,8 @@ int main() {
     test_hit_effects();
     test_loadout_files();
     test_rifle();
+    test_reloads();
+    test_catalog_clips();
     test_heat();
     test_switch_and_spread();
     test_shotgun();

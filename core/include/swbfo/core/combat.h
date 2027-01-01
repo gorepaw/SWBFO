@@ -117,6 +117,9 @@ PerkHandling perk_handling(const Loadout& loadout, const MoveState& state, int s
 // A weapon's clip refilled from what's carried at once, as a reload finishing
 // does (a perk's: Bombardment).
 void reload_now(MoveState& state, const Loadout& loadout, int slot);
+// Up to `count` rounds into a weapon's clip from what's carried, without a
+// reload (Rhythm's chained hit); nothing while it reloads.
+void load_rounds(MoveState& state, const Loadout& loadout, int slot, int count);
 
 // A fresh character's weapons and energy: full clips and carried ammo, cold,
 // rested, holding its primary (or its sidearm, without one).

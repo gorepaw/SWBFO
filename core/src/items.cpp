@@ -1052,7 +1052,11 @@ const std::array knobs{
     // A cut to what each shot adds beyond what cooling takes off between
     // shots (loadout.h, scaled_heat_per_shot), within its heat_shots_cap.
     Knob{"HeatMult", "Heat per shot", &ItemDef::heat_mult, Combine::multiply, 1, -0.3, false,
-         [](WeaponDef& w, double v) { w.heat_per_shot = scaled_heat_per_shot(w, v, true); }},
+         [](WeaponDef& w, double v) {
+             w.heat_per_shot = scaled_heat_per_shot(w, v, true);
+             // A gun with a clip: as many more shots before it must stop.
+             if (w.clip_cap > 0) scale_clip(w, 1.0 / std::max(0.01, v));
+         }},
     Knob{"SpreadMult", "Spread", &ItemDef::spread_mult, Combine::multiply, 1, -0.35, false,
          [](WeaponDef& w, double v) {
              w.yaw_spread *= v;
@@ -1076,13 +1080,12 @@ const std::array knobs{
              if (w.projectile == Projectile::melee) w.melee_range *= v;
              w.damage_transition_delay *= v;
          }},
-    // Its clip; on a gun on heat in Battlefront II too (a pistol, a beam), as
-    // many times its shots from cold, as a converted gun's clip gives it
-    // (within its heat_shots_cap).
+    // Its clip (within its clip_cap); on a gun on heat (a pistol, a beam), as
+    // many times its shots from cold (within its heat_shots_cap).
     Knob{"ClipMult", "Clip", &ItemDef::clip_mult, Combine::multiply, 1, 0.15, true,
          [](WeaponDef& w, double v) {
              if (w.rounds_per_clip > 0) {
-                 w.rounds_per_clip = std::max(1, int(std::lround(w.rounds_per_clip * v)));
+                 scale_clip(w, v);
              } else if (const double shots = w.heat_per_shot > 0 ? heat_shots_exact(w) : 0; shots > 0) {
                  const double more = std::max(1.0, std::round(shots * v));
                  w.heat_per_shot = heat_for_shots(w, w.heat_shots_cap > 0 ? std::min(more, w.heat_shots_cap) : more);
@@ -1090,8 +1093,7 @@ const std::array knobs{
              }
          }},
     // Its reload time; on a gun on heat, how fast it cools (loadout.h,
-    // apply_heat_recovery). A gun converted to heat is still on its clip
-    // here, and resolve_weapon makes its reload time its cooling.
+    // apply_heat_recovery).
     Knob{"ReloadMult", "Reload time", &ItemDef::reload_mult, Combine::multiply, 1, -0.15, false,
          [](WeaponDef& w, double v) {
              w.reload_time *= v;
@@ -2651,32 +2653,33 @@ WeaponDef ItemCatalog::resolve_weapon(const ItemDef& def, ItemGrade grade, int m
     w.archetype = weapon_archetype_info(def.archetype).id;
     w.saber_color = def.blade_color;
 
-    // Rifles, carbines, snipers and shotguns run on heat as Battlefront II's
-    // pistols do, not clips (below); a gun on heat fires at most
-    // max_heat_shots_gain times its stock shots from cold before it
-    // overheats, however it's cooled (its stock: a clip's shots, or its own
-    // heat's at its own fire rate), and keeps up at most as many times its
-    // stock's shots a second on heat (a faster reload cools it faster).
-    const auto clip_shots = [](const WeaponDef& x) {
-        return std::max(1.0, double(x.rounds_per_clip) / std::max(1, x.shots_per_salvo));
-    };
-    const bool converts = weapon_runs_on_heat(def.archetype) && w.rounds_per_clip > 0;
+    // Rifles, carbines, snipers, shotguns and the award pistols have a clip
+    // and reload, other pistols and beams run on heat, as in Battlefront II
+    // (the owner, 2026-12-31; on heat too from 2026-12-03 till then, while
+    // ammo was endless). Its rounds come from the Std Ammo slot's stack, or
+    // no end of them (ammo 0). However its clip's grown it's at most
+    // max_heat_shots_gain times its stock one; a gun on heat fires at most
+    // as many times its stock shots from cold before it overheats, however
+    // it's cooled (its own heat's at its own fire rate), and keeps up at most
+    // as many times its stock's shots a second (a faster reload cools it
+    // faster).
+    const bool clipped = weapon_has_clip_or_heat(def.archetype) && w.rounds_per_clip > 0;
+    if (clipped) {
+        w.clip_cap = w.rounds_per_clip * max_heat_shots_gain;
+        w.heat_per_shot = 0;  // (the Geonosian sonics' files have some, less than they cool between shots)
+        w.ammo = 0;
+    }
     WeaponDef paced = w;
     apply_weapon_knob(paced, "RateMult", def.rate_mult);
-    const double stock_shots = converts ? clip_shots(w) : heat_shots_exact(paced);
+    const double stock_shots = heat_shots_exact(paced);
     w.heat_shots_cap = stock_shots > 0 ? stock_shots * max_heat_shots_gain : 0;
-    if (stock_shots > 0 && converts) {
-        paced.heat_threshold = heat_converted_threshold;
-        paced.heat_recover_rate = (1.0 - paced.heat_threshold) / std::max(0.25, paced.reload_time);
-        paced.heat_per_shot = heat_for_shots(paced, stock_shots);
-    }
     if (stock_shots > 0 && paced.heat_recover_rate > 0 && paced.heat_per_shot > 0) {
         w.heat_rate_cap = max_heat_shots_gain * paced.heat_recover_rate / paced.heat_per_shot;
     }
 
     apply_knobs(w, def);
     // Its grade moves damage by -8% to +16% within its level (and cools it a
-    // little: half its step off the heat a shot adds); its mark scales damage
+    // little: half its step off the heat a shot adds, or on a clip); its mark scales damage
     // along the level curve (x1 at Mk 0 to x2 at Mk X), and nothing else.
     // (Its filled augment sockets add to what the grade scales, but not to
     // its cooling: docs/AUGMENTS.md.)
@@ -2684,23 +2687,7 @@ WeaponDef ItemCatalog::resolve_weapon(const ItemDef& def, ItemGrade grade, int m
     const double grade_heat = 1.0 / (1.0 + (grade_only - 1.0) * 0.5);
     const double g_mult = grade_only * (1.0 + std::max(0.0, def.socket_bonus));
     scale_damage(w, g_mult * mark_scale(mark));
-    w.heat_per_shot = scaled_heat_per_shot(w, grade_heat, true);
-    // A converted gun: a cold one fires its clip's worth of shots non-stop
-    // before it overheats (fewer with HeatMult over 1, more under, up to its
-    // cap), and cools from overheated to firing again in its reload time
-    // (heat drains while firing too, so short bursts last longer). Its clip
-    // and reload modifiers still count.
-    if (converts) {
-        w.heat_threshold = heat_converted_threshold;
-        w.heat_recover_rate = (1.0 - w.heat_threshold) / std::max(0.25, w.reload_time);
-        const double heat = std::max(0.01, def.heat_mult * grade_heat);
-        w.heat_per_shot = heat_for_shots(w, std::min(clip_shots(w) / heat, w.heat_shots_cap));
-        enforce_heat_cap(w);  // (a quicker reload: cooled faster, it keeps up more)
-        w.rounds_per_clip = 0;
-        w.ammo = 0;
-        if (w.overheat_sound.empty()) w.overheat_sound = "com_weap_energy_depleted";
-        if (w.overheat_stop_sound.empty()) w.overheat_stop_sound = "com_weap_energy_refilled";
-    }
+    apply_weapon_knob(w, "HeatMult", grade_heat);
     if (def.trap_shots > 0 && w.trigger_radius > 0) {
         // A trap: it covers more ground than a mine (some 8 m), firing a
         // bolt every 0.3 s instead of exploding.

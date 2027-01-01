@@ -630,6 +630,8 @@ void GameServer::sync_client_ammo(Client& client, bool flush_now) {
                                           : "Out of special ammo: standard rounds equipped");
             }
             reset_loadout(client.state, loadout_of(client), client.stats);
+            // (Run dry mid-fight: its clip of backup power takes a reload.)
+            for (WeaponState& w : client.state.combat.weapons) w.rounds = std::max<int16_t>(0, w.rounds);
         }
         ++client.inventory_rev;
     }

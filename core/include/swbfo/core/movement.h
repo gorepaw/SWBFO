@@ -72,11 +72,15 @@ int8_t quantize_axis(double value);
 MoveInput held_still(MoveInput input);
 
 struct WeaponState {
-    int16_t rounds = 0;    // left in the clip
+    // Left in the clip. Under 0: a clip of backup power, that many left (a
+    // standard gun with no rounds left at all: combat.cpp, refill).
+    int16_t rounds = 0;
     int16_t reserve = -1;  // rounds carried beyond the clip; -1: unlimited
     float heat = 0;        // 0..1
     bool overheated = false;
-    float reload = 0;      // holstered: seconds of reloading itself left (a perk's: WeaponDef::holster_reload)
+    // Holstered: seconds left of a reload it was put away in, waiting to be
+    // drawn again (or going on there, a perk's: WeaponDef::holster_reload).
+    float reload = 0;
     // A vehicle's weapon not in hand: seconds till it can fire again. Each
     // of a vehicle's weapons keeps its own refire timer, as Battlefront II's
     // do (the one in hand runs in CombatState::cooldown), so firing one

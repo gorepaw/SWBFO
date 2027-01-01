@@ -69,9 +69,8 @@ const MESSAGE_LIST := "d53e50d7"
 const SEGMENT_BAR := "4b4bf31a"
 const BAR_BITMAP := "BarBitmap"
 # Properties without recovered names.
-const ANGLE_START := "04507e24"
-const ANGLE_END := "7197bcbd"
-const SEGMENT_COUNT := "40fbdebd"
+const SEGMENT_COUNT := "40fbdebd"  # NumSegments
+const FADE_HOLD := "8e3e2923"     # FadeHoldTime
 const TEXTURE_RECT := "1ffad2e0"   # u0, v0, u1, v1 of a bitmap's texture
 # The health and stamina bars' own dark backs (uneven in size): not drawn;
 # one shaded panel goes behind the shield, health and stamina bars instead.
@@ -794,30 +793,94 @@ func _ammo_disc_center(key: String, parent: Transform2D, panel: Rect2, screen: V
 
 
 # Battlefront's arcs of segments around the reticle (clip, heat, refire):
-# `count` segments evenly from AngleStart to AngleEnd (degrees clockwise from
-# up) on an ellipse the size of Rect; the first value x count show.
+# `count` segments on an ellipse the size of Rect, each its share of the way
+# from AngleStart to AngleEnd (degrees clockwise from up) past the last, the
+# first at AngleStart: so the clip's run from -135.3 to 135.5, and the refire's
+# two arcs of three meet on one at the bottom, the manual's "five dots". The
+# first value x count show, each fading in and out (its FadeInTime and
+# FadeOutTime). A bar with a FadeHoldTime (the clip's 6 s) is put away when
+# nothing's changed that long: it blinks for its ReminderFlashingTotal (1 s),
+# then fades over its FadeOutTime, and the next change brings it back. (The
+# order's Battlefront II's own, its fades' phases; ASSUMPTION: the blink's
+# rate.)
+const REMINDER_BLINK := 0.17  # s on, then off
+var _segment_bars := {}  # a bar's name -> {value, since, drawn, lit: each segment's 0..1}
+
+
+# How much of a bar shows `idle` s after its last change.
+static func bar_fade(idle: float, hold: float, reminder: float, fade_out: float) -> float:
+	if hold <= 0.0 or idle < hold:
+		return 1.0
+	if idle < hold + reminder:
+		return 1.0 if int((idle - hold) / REMINDER_BLINK) % 2 == 1 else 0.25
+	return clampf(1.0 - (idle - hold - reminder) / maxf(0.01, fade_out), 0.0, 1.0)
+
+
+# The angle of segment `i` of a bar (degrees clockwise from up).
+static func segment_angle(start: float, end: float, count: int, i: int) -> float:
+	return start + (end - start) * i / maxi(1, count)
+
+
 func _segment_bar(node: Dictionary, xf: Transform2D, color: Color, z: float, screen: Vector2) -> void:
 	var count := int(_value(node, SEGMENT_COUNT, 0, 10))
-	var start := float(_value(node, ANGLE_START, 0, 0))
-	var end := float(_value(node, ANGLE_END, 0, 360))
+	var start := float(_value(node, "AngleStart", 0, 0))
+	var end := float(_value(node, "AngleEnd", 0, 360))
 	var fraction := clampf(_number_event(node, "EventValue", _value(node, "Value", 0, 1.0)), 0.0, 1.0)
 	var lit := ceili(fraction * count - 0.001)
 	var ring := _rect(node, "Rect", screen).size * 0.5
 	var segment := _child(node, "Segment")
-	if segment.is_empty() or lit <= 0:
+	if segment.is_empty() or count <= 0:
 		return
+	var bar_name := str(node.get("text", ""))
+	var now := Time.get_ticks_msec() / 1000.0
+	var bar: Dictionary = _segment_bars.get(bar_name, {})
+	var shown: Array = [fraction, bindings.get(bar_name.left(bar_name.find("weapon") + 7) + ".name")]
+	if bar.is_empty() or now - float(bar["drawn"]) > 0.25 or (bar["lit"] as PackedFloat32Array).size() != count:
+		# (Not on the screen till now: as it stands, at once.)
+		var fresh := PackedFloat32Array()
+		fresh.resize(count)
+		for i in count:
+			fresh[i] = 1.0 if i < lit else 0.0
+		bar = {"value": shown, "since": now, "drawn": now, "lit": fresh}
+		_segment_bars[bar_name] = bar
+	if bar["value"] != shown:
+		bar["value"] = shown
+		bar["since"] = now
+	var step := now - float(bar["drawn"])
+	bar["drawn"] = now
+	var fade_in := maxf(0.001, float(_value(segment, "FadeInTime", 0, 0.0)))
+	var fade_out := maxf(0.001, float(_value(segment, "FadeOutTime", 0, 0.0)))
+	var levels: PackedFloat32Array = bar["lit"]
+	var any := false
+	for i in count:
+		levels[i] = minf(1.0, levels[i] + step / fade_in) if i < lit else maxf(0.0, levels[i] - step / fade_out)
+		any = any or levels[i] > 0.0
+	bar["lit"] = levels
+	var whole := bar_fade(now - float(bar["since"]), float(_value(node, FADE_HOLD, 0, 0.0)),
+			float(_value(node, "ReminderFlashingTotal", 0, 0.0)), float(_value(node, "FadeOutTime", 0, 0.0)))
+	if not any or whole <= 0.0:
+		return
+	# Turned half round its upright (Rotation 0 180 0, the refire's right half):
+	# mirrored, about its left edge, which its Position allows for.
+	var turn := _prop(node, "Rotation")
+	var mirrored: bool = not turn.is_empty() and turn["values"].size() >= 2 and absf(float(turn["values"][1])) == 180.0
 	var texture := _texture(str(_prop(segment, "Bitmap").get("text", "white")))
 	var piece := _rect(segment, "BitmapRect", screen).size
 	var piece_color := color * _color(segment)
 	if texture == null:
 		return
-	for i in lit:
-		var angle := deg_to_rad(lerpf(start, end, (i + 0.5) / count))
-		var at := Vector2(sin(angle) * ring.x, -cos(angle) * ring.y)
+	for i in count:
+		if levels[i] <= 0.0:
+			continue
+		var angle := deg_to_rad(segment_angle(start, end, count, i))
+		if mirrored:
+			angle = -angle
+		var at := Vector2(sin(angle) * ring.x - (ring.x * 2.0 if mirrored else 0.0), -cos(angle) * ring.y)
 		var placed := xf * Transform2D(angle, at)
+		var drawn := Color(piece_color, piece_color.a * levels[i] * whole)
 		_add(z, func() -> void:
 			draw_set_transform_matrix(placed)
-			draw_texture_rect(texture, Rect2(-piece * 0.5, piece), false, piece_color))
+			draw_texture_rect(texture, Rect2(-piece * 0.5, piece), false, drawn))
 
 
 func _message_list(node: Dictionary, xf: Transform2D, color: Color, z: float, screen: Vector2) -> void:

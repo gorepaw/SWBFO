@@ -3255,7 +3255,11 @@ void test_world_vehicle_keeps_the_stack() {
     run(5, {});
     CHECK(server.alive(me) && qty() == left);
     const MoveState* s = server.state_of(me);
-    CHECK(s != nullptr && s->vehicle < 0 && s->combat.weapons[primary_slot].reserve == left);
+    CHECK(s != nullptr && s->vehicle < 0);
+    if (s != nullptr) {  // (clip and spare)
+        const WeaponState& gun = s->combat.weapons[primary_slot];
+        CHECK(gun.rounds + gun.reserve == left);
+    }
     pilot.disconnect();
     run(0.2, {});
     CHECK(qty() == left);

@@ -70,6 +70,7 @@ godot::Dictionary to_dictionary(const core::MoveState& state) {
     out["heat"] = double(c.weapons[c.weapon].heat);
     out["overheated"] = c.weapons[c.weapon].overheated;
     out["reloading"] = c.reload > 0;
+    out["reload"] = c.reload;  // seconds of it left
     // Every slot's (a vehicle's two weapons both on the HUD at once), with
     // its own refire left (each of a vehicle's weapons has its own timer: the
     // held one's in the combat state, the other's in its slot).
@@ -4195,6 +4196,7 @@ godot::Array SwbfoClient::get_weapons() const {
         entry["held_model"] = godot::String::utf8(w.model.c_str());  // what's held: imported_assets/-relative (not "model": the ordnance's)
         entry["anim_set"] = godot::String::utf8(w.anim_set.c_str());  // rifle, pistol or bazooka
         entry["rounds_per_clip"] = int64_t(w.rounds_per_clip);
+        entry["reload_time"] = w.reload_time;  // s
         // What it fires (none, standard, heavy): the HUD's ammo readout and
         // the Swap Ammo key's (bug report 189).
         entry["ammo_class"] = godot::String::utf8(std::string(core::ammo_class_name(w.ammo_class)).c_str());

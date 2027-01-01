@@ -97,7 +97,7 @@ The items are in `game/items/ships.ini` (one a part: `ship_weapon_cannon`, `ship
 
 **Grade** scales a part's bonus over stock, after its Mk: Flawed ×0.5, Standard ×1, Fine ×1.25, Exceptional ×1.5, Legendary ×1.75. Only the improvements scale; a variant's trade-off stays as it is. A Laser Cannon at Mk 0 is stock at any grade, so the basic loadout matches a bot's weapons. The new pilot's edge is the shield.
 
-**Heat** works on a ship's guns as on a converted hand-held gun's ([Weapons](WEAPONS.md), Heat; `tune_ship_gun`, bug report 213). A Weapon or Turret part's heat divides the stock gun's shots from cold, whatever the part's fire rate: heat 1.15 fires 87% as many, 0.8 a quarter more. However far it's cooled, a gun fires at most 1.5x its stock shots from cold before it overheats (`max_heat_shots_gain`). The stock Laser Cannon leaves the guns as Battlefront II has them.
+**Heat** works on a ship's guns as on a hand-held gun on heat ([Weapons](WEAPONS.md), Heat; `tune_ship_gun`, bug report 213). A Weapon or Turret part's heat divides the stock gun's shots from cold, whatever the part's fire rate: heat 1.15 fires 87% as many, 0.8 a quarter more. However far it's cooled, a gun fires at most 1.5x its stock shots from cold before it overheats (`max_heat_shots_gain`). The stock Laser Cannon leaves the guns as Battlefront II has them.
 
 - **Heavy Laser Cannon** (heat 1.15): 87 to 88% of stock's shots from cold on every ship, and fewer a second over a minute. Its 15% harder hits make its damage over a minute about stock's (94 to 101%).
 - **Rapid Laser Cannon** (heat 1.2): 83 to 84% of stock's shots from cold.

@@ -38,11 +38,11 @@ Tags:
 
 | Level | A | B |
 |---|---|---|
-| 5 | **Quick Draw**: swap to and from pistols 40% faster | **Cool Holster**: pistol heat drains twice as fast while holstered (N) |
+| 5 | **Quick Draw**: swap to and from pistols 40% faster | **Cool Holster**: pistol heat drains twice as fast while holstered, and a pistol with a clip reloads itself there (N) |
 | 25 | **Snap Shot**: the first shot after a 1 s pause is perfectly accurate (T) | **Stun Rounds**: 15% chance on a hit to slow the target 20% for 1.5 s (T: `Chance`) |
-| 45 | **Fan the Hammer**: after a roll, pistols fire 30% faster for 3 s (T) | **Dead Man's Draw**: when your shield breaks, for 2.5 s the swap to your pistol is instant and it builds no heat (T) |
+| 45 | **Fan the Hammer**: after a roll, pistols fire 30% faster for 3 s (T) | **Dead Man's Draw**: when your shield breaks, for 2.5 s the swap to your pistol is instant and it builds no heat, or uses none of its clip (T) |
 | 65 | **Roll Shot**: pistols fire while you roll (N) | **Execution**: pistol hits on a target under 25% health always crit (T) |
-| 85 | **Deadeye**: a pistol headshot kill clears its heat and gives back a roll's stamina (T) | **Ricochet**: pistol bolts bounce once off walls (N) |
+| 85 | **Deadeye**: a pistol headshot kill clears its heat (or fills its clip) and gives back a roll's stamina (T) | **Ricochet**: pistol bolts bounce once off walls (N) |
 
 ### Carbines (`carbine_burst`, `scatter`)
 
@@ -52,7 +52,7 @@ Tags:
 | 25 | **Combat Reload**: sprinting doesn't hold up a reload (N; without it, sprinting pauses one) | **Adrenaline**: a kill gives back 40 stamina (T) |
 | 45 | **Breacher**: 30% more damage to Deflector Shields (`shield`) | **Suppressing Burst**: hits slow the target's sprint 20% for 1 s (T) |
 | 65 | **Close Quarters**: a hit within 12 m makes spread settle 40% faster for 1.5 s (T) | **Flanker**: 15% more damage on hits from behind (N) |
-| 85 | **Overclock**: once every 20 s, an overheat vents at once (T) | **Chain Breach**: each kill within 5 s of the last restores 15% shield (T) |
+| 85 | **Overclock**: once every 20 s, an emptied clip is reloaded at once; on heat, an overheat vents (T) | **Chain Breach**: each kill within 5 s of the last restores 15% shield (T) |
 
 ### Rifles (`rifle_auto`, `sniper`, `beam`)
 
@@ -60,9 +60,9 @@ Tags:
 |---|---|---|
 | 5 | **Long Barrel**: full damage carries 20% further (`range`) | **High Velocity**: bolts fly 40% faster, as far (`velocity`) |
 | 25 | **Braced**: crouching's accuracy bonus 1.8× instead of 1.4× (T) | **Suppression**: automatic-rifle hits stop the target's stamina coming back for 1.5 s (T) |
-| 45 | **Spotter**: hits while zoomed mark the target for your side for 4 s (T: `Aimed`, `Mark`) | **Rhythm**: each hit on the same target within 1.5 s of the last takes heat off (T; an overheated gun still cools to its threshold before it fires again) |
-| 65 | **Headhunter**: headshots ×1.25, body shots ×0.9 (N) | **Overwatch**: after 2 s crouched and still, 30% less heat and no bloom (T) |
-| 85 | **One Shot**: a sniper kill cools the rifle completely (T) | **Piercing Round**: sniper bolts go through the first body (N) |
+| 45 | **Spotter**: hits while zoomed mark the target for your side for 4 s (T: `Aimed`, `Mark`) | **Rhythm**: each hit on the same target within 1.5 s of the last puts a shot back in the clip from the spare rounds; a beam loses heat (T; an overheated gun still cools to its threshold before it fires again) |
+| 65 | **Headhunter**: headshots ×1.25, body shots ×0.9 (N) | **Overwatch**: after 2 s crouched and still, 3 of every 10 shots come from the spare rounds, not the clip (a beam: 30% less heat), and no bloom (T) |
+| 85 | **One Shot**: a sniper kill reloads the rifle at once (T) | **Piercing Round**: sniper bolts go through the first body (N) |
 
 ### Heavy Weapons (`heavy_launcher`, `beam_cannon`, `flamer`)
 
@@ -421,7 +421,7 @@ Most of the perks that matter are conditional, so one general system builds them
 | `planted` (`After`) | after `After` s without moving, crouched or not | simulation |
 | `rolling` | while rolling | simulation |
 | `roll` | when a roll begins | simulation |
-| `overheat` | when the weapon overheats | simulation |
+| `overheat` | when the weapon overheats, or fires its clip's last round | simulation |
 | `kill`, `headshot_kill` (`Chain`) | a kill with the perk's weapons (an armor perk: any); `Chain`: only within that many s of the last kill | server |
 | `hit` (`Within`, `Chain`, `Headshot`, `Hits`) | a hit with the perk's weapons; `Within` m at most; `Chain`: only on the same target within that many s of the last hit; `Headshot`: only one to the head; `Hits`: only that many in one burst on the same target | server |
 | `draw` | the first shot after the weapon is drawn (`Crit`) | server |
@@ -436,7 +436,7 @@ Most of the perks that matter are conditional, so one general system builds them
 
 While active: `Modifier`, `Weapon` (in the simulation: spread, bloom, heat, reload, recovery, speed, swap; on a gun on heat, reload is how soon an overheat clears, [Weapons](WEAPONS.md), Heat), `DamageTaken` (damage taken times this), `Resist`. A stance is active while it holds; anything else for `Duration` s from its trigger, or, for `unhit` and `low_health`, while the condition holds. `OneHit` ends it with the next hit taken; `OncePerLife` lets it fire once a life. `Cooldown` (without `Duration`) is the least time between two triggers.
 
-At once: `Stamina` (given back), `Shield` (a share of capacity), `Cool` (heat off the weapon; 1 is all), `Reload`, `Recharge` (the shield starts recharging), `Cloak` (s), `Crit` (with `target_low_health`), `TargetModifier` + `TargetDuration` (a debuff on what's hit; a creature only feels slows), `Fuel` (a share of the jetpack's tank), `AllyModifier` + `AllyDuration` within `AllyRadius` m (you and your allies; out of a match, your group).
+At once: `Stamina` (given back), `Shield` (a share of capacity), `Cool` (heat off the weapon; 1 is all; on a gun with a clip 1 fills it, less puts a shot back), `Reload`, `Recharge` (the shield starts recharging), `Cloak` (s), `Crit` (with `target_low_health`), `TargetModifier` + `TargetDuration` (a debuff on what's hit; a creature only feels slows), `Fuel` (a share of the jetpack's tank), `AllyModifier` + `AllyDuration` within `AllyRadius` m (you and your allies; out of a match, your group).
 
 A weapon's **signature** ([Weapons](WEAPONS.md), Signatures) is one of these too, on the weapon and not trained: `apply_profession_perks` leaves it be.
 

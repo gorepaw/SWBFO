@@ -1163,13 +1163,16 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 			# than 9,999 in the Std Ammo slot's stack, bug report 189).
 			var readout := ammo_readout(weapon, int(own["rounds"]), int(own.get("reserve", -1)))
 			if int(weapon.get("rounds_per_clip", 0)) > 0:
-				b["player1.weapon1.totalClipFraction"] = float(own["rounds"]) / float(weapon["rounds_per_clip"])
+				b["player1.weapon1.totalClipFraction"] = clip_fraction(weapon, int(own["rounds"]))
 			elif not driving.is_empty():
 				var own_slots: Array = own.get("slots", [])
 				var held: Dictionary = own_slots[slot] if slot < own_slots.size() else {}
 				b["player1.weapon1.heat"] = refire_or_heat(weapon, float(own["heat"]), float(held.get("cooldown", 0.0)))
 			elif str(weapon.get("projectile", "")) != "melee":
 				b["player1.weapon1.heat"] = clampf(float(own["heat"]), 0.0, 1.0)
+			if driving.is_empty():
+				b["player1.weapon1.refire"] = refire_dots(weapon, float(own.get("reload", 0.0)),
+						float((own.get("slots", [{}]) as Array)[slot].get("cooldown", 0.0)) if slot < (own.get("slots", []) as Array).size() else 0.0)
 			if str(readout) == "":
 				b["player1.weapon1.ammoInfinite"] = true  # (a blade's: no "MELEE" over it, the icon says it)
 			else:
@@ -2358,6 +2361,27 @@ static func on_backup_power(weapon: Dictionary, rounds: int, reserve: int) -> bo
 	return int(weapon.get("rounds_per_clip", 0)) <= 0 or rounds <= 0
 
 
+# How full a gun's clip is (the ticks round the reticle). Under 0 rounds is a
+# clip of backup power, that many left.
+static func clip_fraction(weapon: Dictionary, rounds: int) -> float:
+	return clampf(absf(rounds) / maxf(1.0, float(weapon.get("rounds_per_clip", 1))), 0.0, 1.0)
+
+
+# Battlefront's red dots at the bottom of the reticle ("Reload/Recharge time",
+# its manual): how much of a reload is left, or of the wait between a slow
+# gun's shots (a sniper rifle's, a shotgun's); none once it's ready.
+const REFIRE_DOTS_DELAY := 0.5
+
+
+static func refire_dots(weapon: Dictionary, reload: float, cooldown: float) -> float:
+	if reload > 0.0:
+		return clampf(reload / maxf(0.01, float(weapon.get("reload_time", 1.5))), 0.0, 1.0)
+	var delay := float(weapon.get("shot_delay", 0.0))
+	if delay < REFIRE_DOTS_DELAY or str(weapon.get("projectile", "")) == "melee":
+		return 0.0
+	return clampf(cooldown / delay, 0.0, 1.0)
+
+
 # A vehicle weapon's bar with no clip: its heat, or, with no heat and a
 # refire of a second or more (the spider droid's beam, the fighter tanks'
 # missiles, the space maps' ship turrets), how much of its own wait is left
@@ -2387,7 +2411,7 @@ func _vehicle_weapon_bindings(b: Dictionary, prefix: String, weapon: Dictionary,
 	if int(weapon.get("rounds_per_clip", 0)) > 0:
 		var rounds := int(state.get("rounds", 0))
 		var reserve := int(state.get("reserve", -1))
-		b[prefix + ".totalClipFraction"] = float(rounds) / float(weapon["rounds_per_clip"])
+		b[prefix + ".totalClipFraction"] = clip_fraction(weapon, rounds)
 		b[prefix + ".totalAmmoBullets"] = str(rounds) if reserve < 0 else "%d/%d" % [rounds, reserve]
 	else:
 		b[prefix + ".heat"] = refire_or_heat(weapon, float(state.get("heat", 0.0)), float(state.get("cooldown", 0.0)))

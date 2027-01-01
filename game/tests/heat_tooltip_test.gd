@@ -1,12 +1,10 @@
 # Checks the item tooltip's heat line (bug report 213): a gun on heat shows
 # its shots from cold before it overheats and how long an overheat takes to
-# clear ("Overheats after: N shots  (Recovers S s)"), from the store's
+# clear, and a gun with a clip its clip and reload ("Clip: N  (Reload S s)") ("Overheats after: N shots  (Recovers S s)"), from the store's
 # resolve_item_stats (core::heat_shots_from_cold, core::heat_recovery_time),
-# not its heat per shot: the Geonosian Drill (a shotgun) 5 as Battlefront
-# II's clip, 6 Exceptional (grade cools it), 7 with a Heat Sink; the E-11 50;
-# Mk never moves it. A converted gun recovers in its reload time, and a Power
-# Cell's slower reload (ReloadMult 1.15) slows it as much; a Power Cell's clip
-# gives Battlefront's own heat pistol 30% more shots from cold. A ship part's
+# not its heat per shot. The Geonosian Drill (a shotgun) has Battlefront II's
+# 40 pellets, 5 shots, and 7 shots Exceptional with a Heat Sink; the E-11 50; Mk never moves it. A Power Cell's clip (x1.3) and slower
+# reload (x1.15) move both kinds of gun alike. A ship part's
 # heat shows as its guns' shots before overheating, the same in its tooltip and
 # the inventory's ship view (the Heavy Laser Cannon's heat 1.15: -13%). Needs
 # the built GDExtension.
@@ -28,7 +26,7 @@ func _check(ok: bool, what: String) -> void:
 func _heat_line(lines: Array) -> String:
 	for line: Dictionary in lines:
 		var text := str(line.get("text", ""))
-		if text.begins_with("Overheats after") or text.begins_with("Heat / shot"):
+		if text.begins_with("Overheats after") or text.begins_with("Heat / shot") or text.begins_with("Clip: "):
 			return text
 	return ""
 
@@ -47,10 +45,8 @@ func _initialize() -> void:
 		defs[str(def.get("id", ""))] = def
 
 	# grade: 1 Standard, 3 Exceptional.
-	for case: Array in [["wp_rifle_geo_drill", 1, 1, "{}", 5], ["wp_rifle_geo_drill", 1, 10, "{}", 5],
-			["wp_rifle_geo_drill", 3, 1, "{}", 6], ["wp_rifle_geo_drill", 3, 1, "{\"mods\":\"mod_heat_sink\"}", 7],
-			["wp_rifle_geo_drill", 3, 1, "{\"mods\":\"mod_heat_sink,mod_heat_sink\"}", 8],
-			["wp_rifle_e11", 1, 1, "{}", 50], ["wp_bf2_imp_pistol", 1, 1, "{}", 9]]:
+	for case: Array in [["wp_bf2_imp_pistol", 1, 1, "{}", 9], ["wp_bf2_imp_pistol", 1, 10, "{}", 9],
+			["wp_bf2_imp_pistol", 1, 1, "{\"mods\":\"mod_heat_sink\"}", 11]]:
 		var id: String = case[0]
 		var stats: Dictionary = store.resolve_item_stats(id, case[1], case[2], case[3])
 		var recovery := float(stats.get("heat_recovery", 0.0))
@@ -66,17 +62,22 @@ func _initialize() -> void:
 		_check(line == "Overheats after: %d shots  (Recovers %.1f s)" % [case[4], recovery],
 				"%s's tooltip says \"%s\"" % [id, line])
 
-	# A converted gun (the drill, the E-11) clears an overheat in its reload
-	# time; a Power Cell's slower reload slows that by its 15%.
-	for id: String in ["wp_rifle_geo_drill", "wp_rifle_e11"]:
-		var plain: Dictionary = store.resolve_item_stats(id, 1, 1, "{}")
-		var cell: Dictionary = store.resolve_item_stats(id, 1, 1, "{\"mods\":\"mod_power_cell\"}")
-		var reload := float(plain.get("reload_time", 0.0))
-		var recovery := float(plain.get("heat_recovery", 0.0))
-		_check(reload > 0 and absf(recovery - reload) < 0.01,
-				"%s recovers in its reload time (%.2f s; reload %.2f s)" % [id, recovery, reload])
-		var slower := float(cell.get("heat_recovery", 0.0)) / maxf(0.001, recovery)
-		_check(absf(slower - 1.15) < 0.01, "%s with a Power Cell recovers x%.3f as long (x1.15)" % [id, slower])
+	# A gun with a clip: its rounds and its reload, and no heat.
+	for case: Array in [["wp_rifle_geo_drill", 1, 1, "{}", 40, 1.0], ["wp_rifle_geo_drill", 1, 10, "{}", 40, 1.0],
+			["wp_rifle_geo_drill", 3, 1, "{}", 40, 1.0], ["wp_rifle_geo_drill", 3, 1, "{\"mods\":\"mod_heat_sink\"}", 56, 1.0],
+			["wp_rifle_e11", 1, 1, "{}", 50, 1.0], ["wp_rifle_e11", 1, 1, "{\"mods\":\"mod_heat_sink\"}", 63, 1.0],
+			["wp_rifle_e11", 1, 1, "{\"mods\":\"mod_power_cell\"}", 65, 1.15]]:
+		var id: String = case[0]
+		var stats: Dictionary = store.resolve_item_stats(id, case[1], case[2], case[3])
+		var base := float(store.resolve_item_stats(id, 1, 1, "{}").get("reload_time", 0.0))
+		var reload := float(stats.get("reload_time", 0.0))
+		_check(int(stats.get("rounds_per_clip", -1)) == int(case[4]) and int(stats.get("heat_shots", -1)) == 0,
+				"%s grade %d Mk %d %s: a clip of %d (got %d)" % [id, case[1], case[2], case[3], case[4],
+				int(stats.get("rounds_per_clip", -1))])
+		_check(base > 0 and absf(reload / base - float(case[5])) < 0.01, "%s reloads in %.2f s" % [id, reload])
+		var line := _heat_line(ItemTooltip.build_lines(defs[id], {"grade": case[1], "mark": case[2],
+				"color_json": case[3]}, store))
+		_check(line == "Clip: %d  (Reload %.1f s)" % [case[4], reload], "%s's tooltip says \"%s\"" % [id, line])
 
 	# Battlefront II's own heat pistol: a Power Cell's clip gives it 30% more
 	# shots from cold too (9 to 12), and its slower reload 15% longer to clear.

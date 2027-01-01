@@ -402,6 +402,19 @@ void apply_heat_recovery(WeaponDef& w, double mult) {
     enforce_heat_cap(w);
 }
 
+void scale_clip(WeaponDef& w, double mult) {
+    if (w.rounds_per_clip <= 0 || mult == 1) return;
+    const int shot = std::max(1, std::min(w.shots_per_salvo, w.rounds_per_clip));
+    const auto whole = [&](double rounds) { return std::max(1, int(std::lround(rounds / shot))) * shot; };
+    // (Set some other way since: from what it holds now.)
+    if (w.clip_exact <= 0 || whole(w.clip_exact) != w.rounds_per_clip) w.clip_exact = w.rounds_per_clip;
+    w.clip_exact *= std::max(0.0, mult);
+    if (w.clip_cap > 0) {  // (whole shots under it: a shotgun's 60 is 7 of 8 pellets)
+        w.clip_exact = std::min(w.clip_exact, std::max(1.0, std::floor(w.clip_cap / shot)) * shot);
+    }
+    w.rounds_per_clip = whole(w.clip_exact);
+}
+
 double heat_recovery_time(const WeaponDef& w) {
     if (w.heat_per_shot <= 0 || w.heat_recover_rate <= 0) return 0;
     return std::max(0.0, 1.0 - w.heat_threshold) / w.heat_recover_rate;

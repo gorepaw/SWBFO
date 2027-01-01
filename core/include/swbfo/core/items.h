@@ -195,24 +195,23 @@ WeaponDef default_archetype_weapon(WeaponArchetype a);
 // than a knuckler; nothing in the hands (model "none").
 WeaponDef unarmed_weapon();
 
-// An item weapon of these runs on heat, its clip turned into heat
-// (resolve_weapon): every gun but the heavy weapons and tactical items
-// (pistols and beams always did); melee has neither.
-inline constexpr bool weapon_runs_on_heat(WeaponArchetype a) {
+// An item weapon of these has a clip or runs on heat, whichever its
+// Battlefront II class does (resolve_weapon): every gun but the heavy weapons
+// and tactical items. On one with a clip, what cuts heat grows the clip.
+inline constexpr bool weapon_has_clip_or_heat(WeaponArchetype a) {
     return a == WeaponArchetype::rifle_auto || a == WeaponArchetype::carbine_burst || a == WeaponArchetype::sniper ||
            a == WeaponArchetype::scatter || a == WeaponArchetype::pistol || a == WeaponArchetype::scatter_pistol ||
            a == WeaponArchetype::beam;
 }
-// After overheating, a converted gun fires again at this heat (Battlefront
-// II's pistol's 0.25).
-inline constexpr double heat_converted_threshold = 0.25;
 // However far an item's gun is cooled (its grade, HeatMult on it, its
-// modules and ammo, ClipMult on a gun run on heat, a slice, a trainer
+// modules and ammo, ClipMult on a gun on heat, a slice, a trainer
 // perk's lasting heat cut), it fires at most this many times its stock shots
 // from cold before it overheats (WeaponDef::heat_shots_cap; bug report 213:
 // stacked cuts gave some guns endless fire), and keeps up at most this many
 // times its stock shots a second on heat (WeaponDef::heat_rate_cap: a
-// quicker reload cools it faster). A stance's or a moment's perk (Overwatch,
+// quicker reload cools it faster). A gun with a clip has its clip, grown by
+// the same things, held to as many times its stock one (WeaponDef::clip_cap).
+// A stance's or a moment's perk (Overwatch,
 // Dead Man's Draw, Last Stand) works on top, while it lasts. ASSUMPTION: the
 // owner may move it.
 inline constexpr double max_heat_shots_gain = 1.5;

@@ -5195,7 +5195,10 @@ func _update_zoom(delta: float) -> bool:
 	if _zoom_weapon != _weapon or not bool(own.get("alive", false)) or bool(own.get("sprinting", false)) \
 			or float(own.get("roll", 0.0)) > 0.0 or _zoom_step > steps.size():
 		_zoom_step = 0
-	var target := steps[_zoom_step - 1] if _zoom_step > 0 else 1.0
+	# While the gun reloads the view's unzoomed, as in Battlefront II, and back
+	# in once it's done.
+	var step := 0 if bool(own.get("reloading", false)) else _zoom_step
+	var target := steps[step - 1] if step > 0 else 1.0
 	var weapon_now: Dictionary = _weapons[_weapon] if _weapon < _weapons.size() else {}
 	var rate := ZOOM_RATE * float(weapon_now.get("aim_speed", 1.0))  # (its aim-down-sights speed)
 	_zoom = lerpf(_zoom, target, minf(1.0, rate * delta))
@@ -5205,7 +5208,7 @@ func _update_zoom(delta: float) -> bool:
 	_camera.fov = rad_to_deg(2.0 * atan(tan(base / 2.0) / _zoom))
 	_camera.set_meta(&"unzoomed_fov", _settings.field_of_view)  # (TeamTags.UNZOOMED_FOV: icons keep their screen size)
 	var weapon: Dictionary = _weapons[_weapon] if _weapon < _weapons.size() else {}
-	var scoped := _zoom_step > 0 and bool(weapon.get("zoom_first_person", false))
+	var scoped := step > 0 and bool(weapon.get("zoom_first_person", false))
 	# Scoped: the range to what's under the crosshair (within the gun's reach).
 	var range_m := -1.0
 	if scoped and bool(own.get("alive", false)):
@@ -5276,7 +5279,8 @@ func _update_own_audio(own: Dictionary, _game: Dictionary) -> void:
 						and node.global_position.distance_squared_to(own_pos) <= 25.0:
 					_audio.play_2d("health_recharge")
 					break
-		if (_prev_reserve >= 0 and reserve > _prev_reserve) or (_prev_grenades >= 0 and grenades > _prev_grenades):
+		# (Clip and spare together: a reload puts what's left in the clip back.)
+		if (slot == _prev_weapon and _prev_reserve >= 0 and reserve >= 0 and maxi(0, rounds) + reserve > _prev_reserve) or (_prev_grenades >= 0 and grenades > _prev_grenades):
 			for node: Node3D in get_tree().get_nodes_in_group(Bf2Map.POWERUPS):
 				if node.visible and str((node.get_meta("powerup") as Dictionary).get("kind", "")) == "ammo" \
 						and node.global_position.distance_squared_to(own_pos) <= 25.0:
@@ -5286,7 +5290,7 @@ func _update_own_audio(own: Dictionary, _game: Dictionary) -> void:
 	_prev_overheated = overheated and alive
 	_prev_weapon = slot if alive else -1
 	_prev_health = health if alive else -1.0
-	_prev_reserve = reserve if alive else -1
+	_prev_reserve = (maxi(0, rounds) + reserve if reserve >= 0 else -1) if alive else -1
 	_prev_grenades = grenades if alive else -1
 
 	var cur_pickups := {}

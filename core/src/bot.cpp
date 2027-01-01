@@ -1607,7 +1607,10 @@ MoveInput CombatBrain::step_combat(const MoveState& me, double health_frac, cons
             input.buttons |= MoveInput::crouch;
         }
     }
-    if (weapon.rounds_per_clip > 0 && clip.rounds < weapon.rounds_per_clip / 3) {
+    // (Firing, it empties its clip: the reload comes by itself. Backup power's
+    // rounds are under 0.)
+    if (weapon.rounds_per_clip > 0 && (input.buttons & MoveInput::fire) == 0 &&
+        std::abs(clip.rounds) < weapon.rounds_per_clip / 3) {
         input.buttons |= MoveInput::reload;
     }
     return input;
@@ -2369,7 +2372,7 @@ void Bot::update(GameClient& client, const World& world, double now) {
         }
         controls.sprint = to_go > (carrying_flag_ ? 5 : escorting_ ? 4 : 25) && pace_ >= 1;
         const WeaponState& clip = me.combat.weapons[me.combat.weapon];
-        controls.reload = weapon.rounds_per_clip > 0 && clip.rounds < weapon.rounds_per_clip / 2;
+        controls.reload = weapon.rounds_per_clip > 0 && std::abs(clip.rounds) < weapon.rounds_per_clip / 2;
     }
 
     // Not over a deadly edge: not with a sidestep in a fight (off the Death

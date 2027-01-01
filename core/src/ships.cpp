@@ -56,7 +56,7 @@ void combine(ShipMods& into, const ShipMods& part) {
 
 // A ship gun's fire rate and heat from its parts (bug report 213): a part's
 // heat divides the stock gun's shots from cold, whatever its fire rate, as an
-// item's HeatMult divides a converted gun's clip (heat 1.15: 87% as many),
+// item's HeatMult divides a gun's clip (heat 1.15: 87% as many),
 // and however cooled it fires at most max_heat_shots_gain times the stock
 // gun's shots from cold before it overheats. (Scaling the net heat, as
 // 0d1449d did, a slower part cooled more between shots and fired more from

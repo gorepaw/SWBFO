@@ -1647,7 +1647,7 @@ void test_standard_ammo() {
         }
 
         // Bug report 227: the client knows what its guns fire (the wire
-        // doesn't say), and its E-11 on heat, with rounds, is seen firing.
+        // doesn't say), and its E-11, with rounds in its clip, is seen firing.
         const auto fired_for = [&](double seconds) {
             client.take_shots();
             client.set_input({.fire = true});
@@ -1666,7 +1666,7 @@ void test_standard_ammo() {
             const std::optional<WeaponDef>& gun = client.custom_loadouts().empty()
                                                       ? std::optional<WeaponDef>{}
                                                       : client.custom_loadouts()[0].weapons[primary_slot];
-            CHECK(gun && gun->rounds_per_clip == 0 && gun->heat_per_shot > 0 && gun->ammo_class == AmmoClass::standard);
+            CHECK(gun && gun->rounds_per_clip == 50 && gun->heat_per_shot == 0 && gun->ammo_class == AmmoClass::standard);
         }
         CHECK(fired_for(0.5) > 0);
 

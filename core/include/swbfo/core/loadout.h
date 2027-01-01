@@ -262,6 +262,11 @@ struct WeaponDef {
     // heat_shots_floor; 0: no cap). Set and kept as heat_shots_cap is; a
     // faster reload's faster cooling counts toward it (apply_heat_recovery).
     double heat_rate_cap = 0;
+    // The most rounds its clip may grow to (scale_clip; 0: no cap), set by
+    // resolve_weapon on an item's gun with a clip, and its clip before it's
+    // rounded to whole shots, so small changes add up. Not sent either.
+    double clip_cap = 0;
+    double clip_exact = 0;
     double yaw_spread = 0.225;       // YawSpread, degrees
     double pitch_spread = 0.225;     // PitchSpread, degrees
     double spread_per_shot = 0.75;   // SpreadPerShot, degrees of bloom per shot (ASSUMPTION: added to both)
@@ -445,7 +450,8 @@ struct WeaponDef {
     // Trainer perks' (docs/PERKS.md). A hit anywhere but the head does
     // `body_multiplier` times the damage, and from behind its target
     // `flank_multiplier` times. Holstered, its heat drains `holster_cooling`
-    // times as fast, and with `holster_reload` its clip reloads itself (over
+    // times as fast (one with a clip reloads itself, where that's over 1),
+    // and with `holster_reload` its clip reloads itself (over
     // its reload time). `reload_sprinting`: a reload carries on while
     // sprinting (else it waits). `fire_rolling`: it fires (or swings) while
     // rolling. Its bolts bounce off `ricochets` walls and go through `pierces`
@@ -628,6 +634,10 @@ void enforce_heat_cap(WeaponDef& weapon);
 // reload cools it only as much faster as the cap leaves room for (it never
 // costs shots from cold). A gun with a clip, or without heat, is left alone.
 void apply_heat_recovery(WeaponDef& weapon, double mult);
+// A clip `mult` times as big (ClipMult, and on an item's gun with a clip
+// HeatMult, whose 0.8 is 1/0.8 as many), in whole shots (a shotgun's 8
+// pellets a shot), at least one and within its clip_cap.
+void scale_clip(WeaponDef& weapon, double mult);
 // Seconds from overheated to firing again (0: no heat, or it never cools).
 double heat_recovery_time(const WeaponDef& weapon);
 
