@@ -197,6 +197,26 @@ void test_crafting_book() {
     CHECK(craft_material_amount(4, 0, 0) == 4 && craft_material_amount(4, 0, 100) == 40);
     CHECK(craft_material_amount(4, 2, 50) == 33);  // 6 at Mk II, x5.5
     CHECK(std::abs(focus_material_mult(150) - 10.0) < 1e-9);
+    // ...and its experience grows with the materials it takes, after rounding
+    // (the owner, 2027-01-01: "you shouldnt get less exp for using your mats
+    // on experimentation instead of spamming"): 3 at Mk II is 5 plain, 28 at
+    // 50% (27.5 rounded up), so 5.6x a plain craft's, not the 5.5 it was.
+    CHECK(craft_material_amount(3, 2, 0) == 5 && craft_material_amount(3, 2, 50) == 28);
+    CHECK(std::abs(craft_xp_material_mult(28, 5) - 5.6) < 1e-9);
+    CHECK(craft_xp_material_mult(5, 5) == 1.0 && craft_xp_material_mult(4, 0) == 1.0);
+    // Experience per material, at every focus, Mk and slot size, is a plain
+    // craft's: N times the materials is N times the experience.
+    for (int amount = 1; amount <= 12; ++amount) {
+        for (int mark = 0; mark <= max_mark; ++mark) {
+            const int plain = craft_material_amount(amount, mark, 0);
+            const double per_plain = double(mark_craft_xp(264, mark)) / double(plain);
+            for (int focus = 10; focus <= 100; focus += 10) {
+                const int used = craft_material_amount(amount, mark, focus);
+                const double xp = double(mark_craft_xp(264, mark)) * craft_xp_material_mult(used, plain);
+                CHECK(std::abs(xp / double(used) - per_plain) < 1e-9);
+            }
+        }
+    }
 
     ItemCatalog catalog;
     catalog.load(root / "game" / "items" / "swg_catalog.ini");
@@ -1261,9 +1281,17 @@ void test_marks_modules_and_dyes() {
         // modules at the workbench (docs/AUGMENTS.md): the barrel and plating
         // offered stay in the inventory, and nothing is crafted in. It
         // carries its crafter (docs/XP_BALANCE.md).
+        // (Everything in the vault, for what a craft spends.)
+        const auto vault_total = [&]() {
+            int64_t total = 0;
+            for (const MaterialStack& st : client.crafting().materials) total += st.amount;
+            return total;
+        };
         const int64_t xp0 = profession_xp(client.professions().professions, "weaponsmith");
+        const int64_t vault0 = vault_total();
         client.craft_item(sch->id, rids, {plating.id, barrel.id}, 0, 1, 2);
         run(0.4);
+        const int64_t plain_used = vault0 - vault_total();
         const auto pistols = owned("wp_pistol_dh17");
         CHECK(pistols.size() == 1 && pistols[0].mark == 2);
         CHECK(item_modules(pistols[0]).empty() && item_json_field(pistols[0].color_json, "crafter") == std::to_string(smith.id));
@@ -1300,14 +1328,23 @@ void test_marks_modules_and_dyes() {
         CHECK((item_modules(socketed_now()) == std::vector<std::string>{"mod_power_cell", "mod_heat_sink"}));
         CHECK(owned("mod_power_cell").empty() && owned("mod_precision_barrel").empty());
         CHECK(client.player_status().notice.find("destroyed") != std::string::npos);
-        // Focus's experience: times what it cost in materials (5.5x at 50%),
-        // the same per material (docs/AUGMENTS.md).
+        // Focus's experience: times what it took in materials (5x here at
+        // 50%: Thrifty's rounding up makes plain ones dearer, and the 5.5x it
+        // paid before out-earned them), so one focused craft of N times
+        // the materials pays N times a plain craft's experience (the owner,
+        // 2027-01-01: "you shouldnt get less exp for using your mats on
+        // experimentation instead of spamming").
         const int64_t xp1 = profession_xp(client.professions().professions, "weaponsmith");
+        const int64_t vault1 = vault_total();
         client.craft_item(sch->id, rids, {}, 50, 1, 2);
         run(0.4);
+        const int64_t focus_used = vault1 - vault_total();
         const int64_t focus_xp = profession_xp(client.professions().professions, "weaponsmith") - xp1;
-        std::printf("craft xp: %lld plain, %lld at 50%% focus\n", (long long)plain_xp, (long long)focus_xp);
-        CHECK(std::abs(double(focus_xp) - 5.5 * double(plain_xp)) <= 5.5);
+        const double n = double(focus_used) / double(plain_used);
+        std::printf("craft xp: %lld plain (%lld materials), %lld at 50%% focus (%lld materials, x%.3f)\n",
+                    (long long)plain_xp, (long long)plain_used, (long long)focus_xp, (long long)focus_used, n);
+        CHECK(plain_used > 0 && n >= 4.5 && n <= 6.5);
+        CHECK(std::abs(double(focus_xp) - n * double(plain_xp)) <= 1.0);
         // By default, the highest it may make: Mk II at level 20.
         client.craft_item(sch->id, rids, {}, 0, 1);
         run(0.4);

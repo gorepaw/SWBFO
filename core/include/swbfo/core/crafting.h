@@ -117,6 +117,11 @@ double focus_material_mult(int focus_pct, double scale = 1.0);  // 1 + 9 x focus
 int craft_material_amount(int amount, int mark, int focus_pct, double per_mark = mark_material_step,
                           double focus_scale = 1.0);
 int64_t mark_craft_xp(int64_t base_xp, int mark);  // x (1 + 0.25 a mark)
+// A craft's experience x this: the materials it takes (`used`, all slots,
+// after rounding) over what the same craft takes at no focus (`plain`), so
+// experience per material is the same at any focus (docs/XP_BALANCE.md,
+// Crafting). 1 when nothing extra is spent.
+double craft_xp_material_mult(int64_t used, int64_t plain);
 
 // Dyes (docs/CRAFTING.md): an owned piece's colors, its model's customization
 // values as a query string, "index_color_1=5&index_color_2=12": at most

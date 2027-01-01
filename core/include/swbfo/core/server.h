@@ -2550,10 +2550,10 @@ private:
         // Socket Craft perk's chance of one more.
         bool sockets = false;
         double socket_extra = 0;
-        // Its experience x this: the materials multiplier its focus costs
-        // (focus_material_mult, after Focused Experimentation's discount), so
-        // experience per material is the same at any focus (docs/AUGMENTS.md,
-        // agreed with docs/XP_BALANCE.md's crafting rules).
+        // Its experience x this: the materials it takes over the same craft
+        // at no focus, after rounding and Focused Experimentation's discount
+        // (craft_xp_material_mult), so experience per material is the same at
+        // any focus (docs/AUGMENTS.md, docs/XP_BALANCE.md's crafting rules).
         double focus_xp_mult = 1;
         // Who made it: every item it makes carries "crafter" (the character
         // id) for docs/XP_BALANCE.md's own-crafts rules.

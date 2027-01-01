@@ -92,6 +92,11 @@ std::vector<XpHelpLine> experience_help(const ProfessionBook* book) {
                                       use_most_allies, percent(use_self_buff_share), use_enemy_units, use_most_enemies, use_found_units,
                                       use_escape_units, use_repeat_seconds, percent(use_force_share))});
     out.push_back({"samples", "Each creature gives one DNA sample."});
+    out.push_back({"craft", std::format("Crafting teaches its schematic's experience, {} more a Mk. Experimentation "
+                                        "Focus multiplies it by the materials the craft takes over a plain one (10 "
+                                        "times the materials at full focus, 10 times the experience), so experience "
+                                        "per material is the same at any focus.",
+                                        percent(double(mark_craft_xp(100, 1) - 100) / 100.0))});
     out.push_back({"dye", std::format("Dyeing teaches only when it changes a piece's colours, each piece once in {:g} "
                                       "minutes: {} experience, or {} for a Master Dyer, whose dyes cost nothing.",
                                       dye_xp_every / 60, grouped(dye_xp), grouped(dye_master_xp))});

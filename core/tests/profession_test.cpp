@@ -181,13 +181,15 @@ void test_roster() {
     CHECK(std::abs(gap.floor - 0.1) < 1e-9 && gap.floor_from == 14);
     CHECK(repeat_share() == 0.1);
     const std::vector<XpHelpLine> help = experience_help(&book);
-    CHECK(help.size() == 10 && help.front().topic == "levels");
+    CHECK(help.size() == 11 && help.front().topic == "levels");
     CHECK(help.front().text.find("13,140,597") != std::string::npos);
-    CHECK(experience_help(nullptr).size() == 9);
+    CHECK(experience_help(nullptr).size() == 10);
     for (const XpHelpLine& line : help) {
         CHECK(!line.text.empty() && line.text.find('{') == std::string::npos);
         if (line.topic == "gap") CHECK(line.text.find("up to 5 levels below it, then 10% less") != std::string::npos);
         if (line.topic == "armor") CHECK(line.text.find("6 experience a point") != std::string::npos);
+        // (Experimentation Focus pays by the materials: the owner, 2027-01-01.)
+        if (line.topic == "craft") CHECK(line.text.find("25% more a Mk") != std::string::npos);
     }
 
 }

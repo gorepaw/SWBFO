@@ -86,7 +86,7 @@ Everything else keeps today's curve and its craft-time modules: clothing and gar
 
 - **Cost:** as today (x10 at 100%, x5.5 with Focused Experimentation).
 - **What it buys:** Exceptional x√m (x3.2 at 100%: fewer purples per material than plain crafts), and the socket odds above (more 3-socket items per material).
-- **Experience:** craft experience x the materials multiplier the craft actually used (after Focused Experimentation's discount), so experience per material is the same at any focus. The XP balance session agreed (2026-12-22): it's that work's own "experience per material" rule, and the 150-hour crafting target is counted per material gathered. It goes into `craft_xp` as its own factor.
+- **Experience:** craft experience x the materials multiplier the craft actually used (after Focused Experimentation's discount), so experience per material is the same at any focus. The XP balance session agreed (2026-12-22): it's that work's own "experience per material" rule, and the 150-hour crafting target is counted per material gathered. It goes into `craft_xp` as its own factor. Since 2027-01-01 the factor is the materials the craft takes over the same craft at no focus, counted after rounding (`craft_xp_material_mult`), so it's exact: see [XP balance](XP_BALANCE.md), Crafting.
 
 **What a chase costs** (a master on the best materials with Masterwork, average crafts and units):
 

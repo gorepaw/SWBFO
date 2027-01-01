@@ -390,6 +390,10 @@ int craft_material_amount(int amount, int mark, int focus_pct, double per_mark, 
                          1e-9));
 }
 
+double craft_xp_material_mult(int64_t used, int64_t plain) {
+    return plain > 0 && used > plain ? double(used) / double(plain) : 1.0;
+}
+
 int64_t mark_craft_xp(int64_t base_xp, int mark) {
     // (0.25 a Mk, the materials' own step, so experience per material holds
     // level with Mk: docs/XP_BALANCE.md, Crafting; 0.15 until 2026-12-22.)

@@ -252,11 +252,30 @@ func _bonus(prof: String, key: String) -> float:
 	return float(store.perk_bonus(perks.get(prof, PackedStringArray()), key)) if store != null else 0.0
 
 
-# What a slot takes with its mark, focus and the crafter's perks.
-func _slot_need(sch: Dictionary, amount: int, mark: int) -> int:
+# What a slot takes with its mark, focus (-1: the one chosen) and the
+# crafter's perks.
+func _slot_need(sch: Dictionary, amount: int, mark: int, focus: int = -1) -> int:
 	var prof := str(sch.get("profession", ""))
-	return maxi(1, ceili(_craft_amount(amount, mark, _focus(sch), maxf(0.0, 0.25 - _bonus(prof, "mark_cost")),
-			clampf(1.0 - _bonus(prof, "focus_cost"), 0.0, 1.0)) * _material_mult(prof) - 0.000001))
+	return maxi(1, ceili(_craft_amount(amount, mark, _focus(sch) if focus < 0 else focus,
+			maxf(0.0, 0.25 - _bonus(prof, "mark_cost")), clampf(1.0 - _bonus(prof, "focus_cost"), 0.0, 1.0))
+			* _material_mult(prof) - 0.000001))
+
+
+# A craft's experience, as the server pays it before the level gap: BaseXP x
+# (1 + 0.25 a Mk), x the materials it takes over the same craft at no focus
+# (core mark_craft_xp, craft_xp_material_mult), so Experimentation Focus pays
+# the same experience per material as plain crafts.
+func _craft_xp(sch: Dictionary, mark: int) -> int:
+	var xp := roundf(int(sch.get("base_xp", 264)) * (1.0 + 0.25 * clampi(mark, 0, NUMERALS.size() - 1)))
+	if _focus(sch) <= 0:
+		return int(xp)
+	var used := 0
+	var plain := 0
+	for sl in sch.get("slots", []):
+		var amount := int((sl as Dictionary).get("amount", 1))
+		used += _slot_need(sch, amount, mark)
+		plain += _slot_need(sch, amount, mark, 0)
+	return roundi(xp * used / plain) if plain > 0 and used > plain else int(xp)
 
 
 # The level a schematic takes (a Lining Specialist's Armor-Weave Lining: 25).
@@ -740,13 +759,13 @@ func _paint_workbench(rect: Rect2) -> void:
 	var prof := str(sch.get("profession", ""))
 	var req := _req_level(sch)
 	var lv := _prof_level(prof)
-	text("gamefont_tiny", "%s (Lv %d / Req %d)   +%d XP" % [prof.capitalize(), lv, req, int(sch.get("base_xp", 480))],
+	var mark := _current_mark(sch)
+	text("gamefont_tiny", "%s (Lv %d / Req %d)   +%d XP" % [prof.capitalize(), lv, req, _craft_xp(sch, mark)],
 			Vector2(cx, cy), "Left", GOOD if lv >= req else BAD)
 	cy += 18 * u
 	if station_kind == "none":
 		text("gamefont_tiny", "Made at a " + _station_name_for(prof), Vector2(cx, cy), "Left", WARN)
 		cy += 18 * u
-	var mark := _current_mark(sch)
 	if bool(sch.get("marks", false)):
 		var top := _prof_top_mark(prof)
 		text("gamefont_tiny", "Tier:", Vector2(cx, cy + 3 * u), "Left", DIM)

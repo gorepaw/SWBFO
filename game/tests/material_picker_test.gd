@@ -54,6 +54,21 @@ func _initialize() -> void:
 	assert(_screen._search_edit.text == "" and _screen._filtered_schematics().size() == every)
 	_screen._select_schematic("sch_wp_rifle_dlt20a")
 	var sch := _screen._current_schematic()
+	# Its experience shown (docs/XP_BALANCE.md, Crafting): BaseXP x (1 + 0.25
+	# a Mk) plain, and with Experimentation Focus x the materials it takes over
+	# a plain craft's, as the server pays it (the owner, 2027-01-01: "you
+	# shouldnt get less exp for using your mats on experimentation").
+	var plain_xp := _screen._craft_xp(sch, 2)
+	assert(plain_xp == roundi(int(sch["base_xp"]) * 1.5), "Mk II experience: %d" % plain_xp)
+	_screen._exp_quality_pct = 50
+	var used := 0
+	var plain := 0
+	for sl in sch["slots"]:
+		used += _screen._slot_need(sch, int((sl as Dictionary)["amount"]), 2)
+		plain += _screen._slot_need(sch, int((sl as Dictionary)["amount"]), 2, 0)
+	assert(used > plain * 5 and _screen._craft_xp(sch, 2) == roundi(plain_xp * float(used) / plain),
+			"50%% focus: %d XP for %d materials, %d XP for %d plain" % [_screen._craft_xp(sch, 2), used, plain_xp, plain])
+	_screen._exp_quality_pct = 0
 	# Slots name resource types (docs/MATERIALS.md): the third is reactive gas.
 	assert(str((sch["slots"][2] as Dictionary)["type"]) == "gas_reactive" and str((sch["slots"][2] as Dictionary)["category"]) == "gas",
 			"the sniper rifle's third slot is reactive gas")

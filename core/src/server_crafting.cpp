@@ -1311,7 +1311,6 @@ std::optional<GameServer::CraftPlan> GameServer::plan_craft(const Client& client
     plan.focus = plan.graded ? std::clamp(focus_asked, 0, 100) : 0;
     const double per_mark = std::max(0.0, mark_material_step - bonus("mark_cost"));
     plan.focus_scale = std::clamp(1.0 - bonus("focus_cost"), 0.0, 1.0);  // a Focused Experimentation's
-    plan.focus_xp_mult = focus_material_mult(plan.focus, plan.focus_scale);
     // Gear's augment sockets (docs/AUGMENTS.md): a Socket Craft's one more, sometimes.
     plan.sockets = sch->sockets && out_def != nullptr && item_takes_sockets(*out_def);
     // (A droid's too: Extra Bay, docs/COMPANIONS.md, 4.)
@@ -1339,18 +1338,31 @@ std::optional<GameServer::CraftPlan> GameServer::plan_craft(const Client& client
             }
         }
     }
+    // (What a slot takes at a focus: its mark's, its focus's, the perks'.)
+    const auto slot_amount = [&](int amount, int focus) {
+        return int64_t(std::max(
+            1.0, std::ceil(double(craft_material_amount(amount, plan.mark, focus, per_mark, plan.focus_scale)) *
+                               material_mult -
+                           1e-6)));
+    };
+    int64_t used = 0, plain = 0;
     for (size_t i = 0; i < sch->slots.size(); ++i) {
         const ResourceDef* r = book.find_resource(resources[i]);
         if (r == nullptr || !book.resource_has_type(*r, sch->slots[i].type)) {
             why = "Invalid material for schematic slot.";
             return std::nullopt;
         }
-        plan.materials[r->id] += int64_t(std::max(
-            1.0, std::ceil(double(craft_material_amount(sch->slots[i].amount, plan.mark, plan.focus, per_mark,
-                                                        plan.focus_scale)) *
-                               material_mult -
-                           1e-6)));
+        const int64_t amount = slot_amount(sch->slots[i].amount, plan.focus);
+        plan.materials[r->id] += amount;
+        used += amount;
+        plain += slot_amount(sch->slots[i].amount, 0);
     }
+    // Experience x the materials it takes over a plain craft's, counted
+    // after rounding, so a focused craft never pays less experience per
+    // material than plain crafts of the same Mk (the owner, 2027-01-01:
+    // "you shouldnt get less exp for using your mats on experimentation
+    // instead of spamming"; craft_xp_material_mult).
+    plan.focus_xp_mult = craft_xp_material_mult(used, plain);
     plan.grade_bonus = bonus("grade") + (speeder_mechanic ? 0.15 : 0.0);
     // (A Research Center city's limits, H8f.)
     if (const CitySpecialization* spec = specialization_at(where, "research_center")) plan.grade_bonus += spec->value;
