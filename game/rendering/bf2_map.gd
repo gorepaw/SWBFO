@@ -953,10 +953,10 @@ static func _load_model(path: String) -> Node3D:
 	return model
 
 
-# Draws every surface of `model` that has colors in its vertices (Battlefront's
-# baked lighting, mostly) with them. Godot's glTF loader turns a mesh's
-# materials to them only from its second such surface on, so the first, and
-# all of a model with one, was drawn without: too bright.
+# Draws every surface of `model` (a map's, a vehicle's) that has colors in its
+# vertices, Battlefront's baked lighting or shading, with them. Godot's glTF
+# loader turns a mesh's materials to them only from its second such surface
+# on, so the first, and all of a model with one, was drawn without: too bright.
 static func show_baked_colors(model: Node) -> void:
 	if model == null:
 		return

@@ -300,7 +300,9 @@ func _load(model: String) -> Node3D:
 	var state := GLTFState.new()
 	if document.append_from_file(model, state) != OK:
 		return null
-	return document.generate_scene(state) as Node3D
+	var scene := document.generate_scene(state) as Node3D
+	Bf2Map.show_baked_colors(scene)
+	return scene
 
 
 # `vehicles`: SwbfoClient.get_vehicles(); `shown`: entity id -> its drawn

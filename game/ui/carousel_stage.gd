@@ -11,6 +11,7 @@ extends SubViewport
 
 const PlayerAppearance = preload("res://rendering/player_appearance.gd")
 const GalaxiesShips = preload("res://rendering/galaxies_ships.gd")
+const Bf2Map = preload("res://rendering/bf2_map.gd")
 const TURN_SPEED := 0.6  # radians a second
 const FOV := 40.0
 
@@ -213,6 +214,7 @@ func _ship_model(model: String) -> Node3D:
 		var state := GLTFState.new()
 		if document.append_from_file(ProjectSettings.globalize_path(model), state) == OK:
 			node = document.generate_scene(state) as Node3D
+			Bf2Map.show_baked_colors(node)
 	# A Galaxies ship's model holds every piece its chassis can show: stock
 	# ones only (its first engine and booster, Laser Cannons), as it flies.
 	if node != null:

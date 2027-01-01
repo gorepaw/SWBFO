@@ -160,7 +160,8 @@ doesn't respond to the sun at all.
 - **Battlefront's baked colors on every surface**
   (`Bf2Map.show_baked_colors`): Godot's glTF loader draws a mesh with its
   vertices' colors only from its second such surface on, so the first of each
-  of the maps' models was drawn without its baked light, too bright.
+  of the maps' models, and its vehicles' and turrets', was drawn without its
+  baked light, too bright. A new loader of Battlefront's models calls it too.
 - **Moving lights on Battlefront's maps** (`baked_lights.gd`): the same
   lights on what Battlefront baked the light of, its ground
   (`bf2_terrain_lights.gdshader`) and the buildings, props and capital ships

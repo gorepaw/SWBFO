@@ -24,6 +24,7 @@ const Lighting = preload("res://rendering/lighting.gd")
 const TerrainTool = preload("res://tools/render_terrain.gd")
 const SwgCity = preload("res://rendering/swg_city.gd")
 const SwgWater = preload("res://rendering/swg_water.gd")
+const Bf2Map = preload("res://rendering/bf2_map.gd")
 const TATOOINE_SKY = preload("res://rendering/tatooine_sky.gdshader")
 const BACKDROP_SHADER = preload("res://rendering/menu_backdrop.gdshader")
 
@@ -231,7 +232,9 @@ func _load_flyer_templates() -> void:
 		var doc := GLTFDocument.new()
 		var state := GLTFState.new()
 		if doc.append_from_file(ProjectSettings.globalize_path(path), state) == OK:
-			_flyer_templates.append(doc.generate_scene(state) as Node3D)
+			var flyer := doc.generate_scene(state) as Node3D
+			Bf2Map.show_baked_colors(flyer)
+			_flyer_templates.append(flyer)
 		else:
 			_flyer_templates.append(null)
 
