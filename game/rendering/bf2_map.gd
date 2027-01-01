@@ -948,7 +948,26 @@ static func _load_model(path: String) -> Node3D:
 	if document.append_from_file(path, state) != OK:
 		printerr("cannot load ", path)
 		return null
-	return document.generate_scene(state) as Node3D
+	var model := document.generate_scene(state) as Node3D
+	show_baked_colors(model)
+	return model
+
+
+# Draws every surface of `model` that has colors in its vertices (Battlefront's
+# baked lighting, mostly) with them. Godot's glTF loader turns a mesh's
+# materials to them only from its second such surface on, so the first, and
+# all of a model with one, was drawn without: too bright.
+static func show_baked_colors(model: Node) -> void:
+	if model == null:
+		return
+	for mesh: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+		var drawn := mesh.mesh as ArrayMesh
+		if drawn == null:
+			continue
+		for surface in drawn.get_surface_count():
+			var material := mesh.get_active_material(surface) as BaseMaterial3D
+			if material != null and drawn.surface_get_format(surface) & Mesh.ARRAY_FORMAT_COLOR:
+				material.vertex_color_use_as_albedo = true
 
 
 static func _texture(path: String) -> Texture2D:

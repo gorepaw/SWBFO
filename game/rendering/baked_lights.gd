@@ -53,8 +53,6 @@ static func mark(model: Node) -> void:
 
 
 # Whether Battlefront baked a surface's lighting into its vertices' colors.
-# (By the mesh: Godot's glTF loader doesn't set vertex_color_use_as_albedo on
-# a model's first surface with them.)
 static func is_baked(mesh: MeshInstance3D, surface: int) -> bool:
 	var base := mesh.get_active_material(surface) as BaseMaterial3D
 	return base != null and base.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED \

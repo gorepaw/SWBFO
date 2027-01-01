@@ -157,6 +157,10 @@ doesn't respond to the sun at all.
   or lost the scorch marks.) Rooms are on render layer 8, which the sun,
   moon and street lamps skip. The lights cast no shadows, so one can show
   through a thin wall, as it does on people.
+- **Battlefront's baked colors on every surface**
+  (`Bf2Map.show_baked_colors`): Godot's glTF loader draws a mesh with its
+  vertices' colors only from its second such surface on, so the first of each
+  of the maps' models was drawn without its baked light, too bright.
 - **Moving lights on Battlefront's maps** (`baked_lights.gd`): the same
   lights on what Battlefront baked the light of, its ground
   (`bf2_terrain_lights.gdshader`) and the buildings, props and capital ships

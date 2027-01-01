@@ -7,6 +7,7 @@ extends SceneTree
 #   godot --headless --path game --script res://tests/baked_lights_test.gd
 
 const BakedLights = preload("res://rendering/baked_lights.gd")
+const Bf2Map = preload("res://rendering/bf2_map.gd")
 const RoomLights = preload("res://rendering/room_lights.gd")
 const TERRAIN_SHADER = preload("res://rendering/bf2_terrain.gdshader")
 
@@ -123,6 +124,15 @@ func _process(_delta: float) -> bool:
 	for i in 4:
 		lights.update(root.get_world_3d(), self, 0.02)
 	_check(_pass(others["far"]) != null, "in a busy fight every light has its turn")
+
+	# A map's model is drawn with its baked colors, its first surface too
+	# (Godot's loader leaves that one out).
+	var plain := (wall.get_active_material(0) as BaseMaterial3D).vertex_color_use_as_albedo
+	Bf2Map.show_baked_colors(world)
+	_check(not plain and (wall.get_active_material(0) as BaseMaterial3D).vertex_color_use_as_albedo,
+			"a model's first surface is drawn with its baked colors")
+	_check(not (others["glow"].get_active_material(0) as BaseMaterial3D).vertex_color_use_as_albedo,
+			"one with none is left as it is")
 
 	lights.clear()
 	_check(_pass(others["far"]) == null, "the world gone, nothing's drawn twice")
