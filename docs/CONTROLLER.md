@@ -68,7 +68,7 @@ That's also the way in. Every screen already lists its clickable regions, with i
 | Character creator (`character_creator_screen.gd`) | Sliders dragged, the turntable dragged, the name field | M |
 | Spawn screen, score screen, loading, welcome, confirm, keypad | Clicks, A/D and number keys on the spawn screen (`game_session.gd`), keypad digits | S |
 | Sabacc, slot machine, roulette | Clicks, Space to play, Enter to chat | S each |
-| Arcade (`arcade_screen.gd`) | Mouse, A/D or the arrows to move (read each frame, not through actions), Space to start, launch and pause | S |
+| Arcade (`arcade_screen.gd`) | Mouse, A/D or the arrows to move (read each frame, not through actions), Space to pay for a play, launch and pause | S |
 | Main menu, load character | Login and server fields (text), clicks | S plus text entry |
 | Pause menu, Settings, Keybinds | Clicks, sliders dragged, wheel; bug report and report-player text boxes | S |
 | Chat (`chat_panel.gd`) | Enter to open, typing | see text entry |

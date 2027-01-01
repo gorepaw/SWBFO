@@ -441,6 +441,12 @@ public:
     // tiebreaker, sets, hand: [card], their_hand, turn_left, payout, stakes};
     // a card is {type, kind, value, counted, from_hand, grade, label, choices}.
     godot::Dictionary get_sabacc() const;
+    // The arcade cabinets (core/arcade.h, ArcadeSync): {revision, game, seed,
+    // cabinet, over, score, here_place, galaxy_place, here, here_scores:
+    // [[name, score]], galaxy_scores, best, note, cost}; and the steps of
+    // your play `game` (SwbfoBrickbreaker.step's), in turn, for the server.
+    godot::Dictionary get_arcade() const;
+    void arcade_steps(int64_t game, const godot::PackedInt32Array& steps);
     // Groups (core/include/swbfo/core/groups.h, GroupSync): {leader ("" in
     // none), members: [{name, where, entity, leader}], invite_from, rolls:
     // [{id, def_id, grade, mark, seconds_left (counting down), choice

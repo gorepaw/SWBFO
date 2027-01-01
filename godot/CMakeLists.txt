@@ -1,6 +1,7 @@
 # GDExtension: thin binding layer that presents core/ to Godot.
 add_library(swbfo_godot SHARED
   src/register_types.cpp
+  src/swbfo_arcade.cpp
   src/swbfo_info.cpp
   src/swbfo_net.cpp
   src/swbfo_pose.cpp

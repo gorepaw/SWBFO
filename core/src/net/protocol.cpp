@@ -82,6 +82,10 @@ enum class Type : uint8_t {
     hub_place_moved,
     city_quest_request,
     city_quest_sync,
+    arcade_sync,
+    arcade_ack,
+    arcade_input,
+    arcade_progress,
 };
 
 void put_vec3(ByteWriter& out, Vec3 v) {
@@ -2165,6 +2169,47 @@ struct Encoder {
         out.put(uint8_t(Type::sabacc_ack));
         out.put(m.revision);
     }
+    void operator()(const ArcadeSync& m) {
+        out.put(uint8_t(Type::arcade_sync));
+        out.put(m.revision);
+        out.put(m.game);
+        out.put(m.seed);
+        out.put_string(m.cabinet);
+        out.put(uint8_t(m.over));
+        out.put(m.score);
+        out.put(m.here_place);
+        out.put(m.galaxy_place);
+        out.put_string(m.here);
+        for (const auto* board : {&m.here_scores, &m.galaxy_scores}) {
+            const size_t count = std::min(board->size(), arcade_board_size);
+            out.put(uint8_t(count));
+            for (size_t i = 0; i < count; ++i) {
+                out.put_string((*board)[i].name);
+                out.put((*board)[i].score);
+            }
+        }
+        out.put(m.best);
+        out.put_string(m.note);
+    }
+    void operator()(const ArcadeAck& m) {
+        out.put(uint8_t(Type::arcade_ack));
+        out.put(m.revision);
+    }
+    void operator()(const ArcadeInput& m) {
+        out.put(uint8_t(Type::arcade_input));
+        out.put(m.game);
+        out.put(m.first);
+        const size_t count = std::min(m.steps.size(), max_arcade_input);
+        out.put(uint16_t(count));
+        for (size_t i = 0; i < count; ++i) out.put(m.steps[i]);
+    }
+    void operator()(const ArcadeProgress& m) {
+        out.put(uint8_t(Type::arcade_progress));
+        out.put(m.game);
+        out.put(m.steps);
+        out.put(m.score);
+        out.put(uint8_t(m.over));
+    }
     void operator()(const BugReportSend& m) {
         out.put(uint8_t(Type::bug_report));
         out.put_long_string(m.text);
@@ -3968,6 +4013,54 @@ Message decode(std::span<const uint8_t> packet) {
         m.payout = in.get<int64_t>();
         m.next_draw = in.get<uint8_t>();
         message = std::move(m);
+        break;
+    }
+    case Type::arcade_sync: {
+        ArcadeSync m;
+        m.revision = in.get<uint32_t>();
+        m.game = in.get<uint32_t>();
+        m.seed = in.get<uint64_t>();
+        m.cabinet = in.get_string();
+        m.over = in.get<uint8_t>() != 0;
+        m.score = in.get<int64_t>();
+        m.here_place = in.get<uint8_t>();
+        m.galaxy_place = in.get<uint8_t>();
+        m.here = in.get_string();
+        for (auto* board : {&m.here_scores, &m.galaxy_scores}) {
+            const size_t count = in.get<uint8_t>();
+            if (count > arcade_board_size) throw PacketError("too many arcade scores");
+            for (size_t i = 0; i < count; ++i) {
+                ArcadeSync::Line line;
+                line.name = in.get_string();
+                line.score = in.get<int64_t>();
+                board->push_back(std::move(line));
+            }
+        }
+        m.best = in.get<int64_t>();
+        m.note = in.get_string();
+        message = std::move(m);
+        break;
+    }
+    case Type::arcade_ack:
+        message = ArcadeAck{in.get<uint32_t>()};
+        break;
+    case Type::arcade_input: {
+        ArcadeInput m;
+        m.game = in.get<uint32_t>();
+        m.first = in.get<uint32_t>();
+        const size_t count = in.get<uint16_t>();
+        if (count > max_arcade_input) throw PacketError("too many arcade steps");
+        for (size_t i = 0; i < count; ++i) m.steps.push_back(in.get<uint16_t>());
+        message = std::move(m);
+        break;
+    }
+    case Type::arcade_progress: {
+        ArcadeProgress m;
+        m.game = in.get<uint32_t>();
+        m.steps = in.get<uint32_t>();
+        m.score = in.get<int64_t>();
+        m.over = in.get<uint8_t>() != 0;
+        message = m;
         break;
     }
     case Type::sabacc_ack:

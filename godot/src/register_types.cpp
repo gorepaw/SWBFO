@@ -5,6 +5,7 @@
 #include <godot_cpp/core/defs.hpp>
 #include <godot_cpp/godot.hpp>
 
+#include "swbfo_arcade.h"
 #include "swbfo_info.h"
 #include "swbfo_net.h"
 #include "swbfo_pose.h"
@@ -19,6 +20,7 @@ void initialize_swbfo(godot::ModuleInitializationLevel level) {
         return;
     }
     GDREGISTER_CLASS(swbfo::godot_bindings::SwbfoInfo);
+    GDREGISTER_CLASS(swbfo::godot_bindings::SwbfoBrickbreaker);
     GDREGISTER_CLASS(swbfo::godot_bindings::SwbfoClient);
     GDREGISTER_CLASS(swbfo::godot_bindings::SwbfoServer);
     GDREGISTER_CLASS(swbfo::godot_bindings::SwbfoCharacterStore);

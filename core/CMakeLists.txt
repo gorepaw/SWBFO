@@ -41,6 +41,7 @@ add_library(swbfo_core STATIC
   src/quest.cpp
   src/quest_looks.cpp
   src/terminal_services.cpp
+  src/arcade.cpp
   src/roulette.cpp
   src/sabacc.cpp
   src/server.cpp
@@ -50,6 +51,7 @@ add_library(swbfo_core STATIC
   src/server_crafting.cpp
   src/server_professions.cpp
   src/server_services.cpp
+  src/server_arcade.cpp
   src/server_awards.cpp
   src/server_structures.cpp
   src/server_decor.cpp
@@ -132,7 +134,7 @@ target_link_libraries(swbfo_sqlite_store PUBLIC swbfo_core PRIVATE swbfo::sqlite
 swbfo_target_warnings(swbfo_sqlite_store)
 swbfo_reuse_pch(swbfo_sqlite_store)
 
-foreach(test core_test movement_test nav_test net_test persistence_test combat_test match_test hub_test species_test items_test wildlife_test loot_test quest_test vehicle_test space_test ship_hits_test profession_test crafting_test services_test modes_test specialist_test galaxy_test auth_test chat_test slots_test roulette_test sabacc_test bug_report_test awards_test structures_test decor_test resource_spawn_test installation_test ships_test architect_test factory_test city_test city_quest_test vendor_test npc_special_test gm_test group_test city_battle_test city_battle_bots_test city_battle_ships_test city_battle_town_test melee_combo_test name_rules_test roster_test planet_control_test sources_test hub_edit_test signature_test)
+foreach(test core_test movement_test nav_test net_test persistence_test combat_test match_test hub_test species_test items_test wildlife_test loot_test quest_test vehicle_test space_test ship_hits_test profession_test crafting_test services_test modes_test specialist_test galaxy_test auth_test chat_test slots_test arcade_test roulette_test sabacc_test bug_report_test awards_test structures_test decor_test resource_spawn_test installation_test ships_test architect_test factory_test city_test city_quest_test vendor_test npc_special_test gm_test group_test city_battle_test city_battle_bots_test city_battle_ships_test city_battle_town_test melee_combo_test name_rules_test roster_test planet_control_test sources_test hub_edit_test signature_test)
   add_executable(${test} tests/${test}.cpp)
   target_link_libraries(${test} PRIVATE swbfo_core swbfo_sqlite_store)
   swbfo_target_warnings(${test})

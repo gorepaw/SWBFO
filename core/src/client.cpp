@@ -612,6 +612,21 @@ void GameClient::service(uint8_t action, const std::string& id, int64_t amount, 
     }
 }
 
+void GameClient::arcade_step(uint32_t game, uint16_t step) {
+    if (game != 0 && game == arcade_progress_.game && !arcade_progress_.over) arcade_steps_.push_back(step);
+}
+
+void GameClient::send_arcade_steps(double now) {
+    if (arcade_steps_.empty() || (arcade_sent_ >= 0 && now - arcade_sent_ < 0.2)) return;
+    arcade_sent_ = now;
+    net::ArcadeInput input;
+    input.game = arcade_progress_.game;
+    input.first = arcade_progress_.steps;
+    const size_t count = std::min(arcade_steps_.size(), net::max_arcade_input);
+    input.steps.assign(arcade_steps_.begin(), arcade_steps_.begin() + ptrdiff_t(count));
+    link_.send(config_.server, net::encode(input));
+}
+
 void GameClient::harvest_corpse(uint32_t corpse_entity) {
     if (status_ == Status::connected && corpse_entity != 0) {
         link_.send(config_.server, net::encode(net::GatherRequest{net::GatherRequest::harvest_corpse, 0, corpse_entity}));
@@ -857,6 +872,7 @@ void GameClient::update(double now) {
     if (status_ == Status::connected) {
         request_decor(now);
         request_resources(now);
+        send_arcade_steps(now);
     }
     if (spawned_ && !seat_) {  // (seated: the server moves it, with the controls in the seat)
         const double dt = 1 / tick_rate_;
@@ -1014,6 +1030,28 @@ void GameClient::handle(const net::Datagram& datagram, double now) {
         if (status_ == Status::connected) {
             if (sync->revision >= sabacc_.revision) sabacc_ = *sync;
             link_.send(config_.server, net::encode(net::SabaccAck{sync->revision}));
+        }
+        return;
+    }
+    if (const auto* sync = std::get_if<net::ArcadeSync>(&message)) {
+        if (status_ == Status::connected) {
+            if (sync->revision > arcade_.revision) {
+                arcade_ = *sync;
+                if (arcade_.game != arcade_progress_.game) {  // a new play
+                    arcade_progress_ = {.game = arcade_.game};
+                    arcade_steps_.clear();
+                }
+            }
+            link_.send(config_.server, net::encode(net::ArcadeAck{sync->revision}));
+        }
+        return;
+    }
+    if (const auto* progress = std::get_if<net::ArcadeProgress>(&message)) {
+        if (progress->game == arcade_progress_.game && progress->steps >= arcade_progress_.steps) {
+            const size_t played = std::min<size_t>(progress->steps - arcade_progress_.steps, arcade_steps_.size());
+            arcade_steps_.erase(arcade_steps_.begin(), arcade_steps_.begin() + ptrdiff_t(played));
+            arcade_progress_ = *progress;
+            if (arcade_progress_.over) arcade_steps_.clear();
         }
         return;
     }

@@ -2239,6 +2239,38 @@ godot::Dictionary SwbfoClient::get_sabacc() const {
     return out;
 }
 
+godot::Dictionary SwbfoClient::get_arcade() const {
+    const core::net::ArcadeSync s = client() ? client()->arcade() : core::net::ArcadeSync{};
+    const auto lines = [](const std::vector<core::net::ArcadeSync::Line>& from) {
+        godot::Array out;
+        for (const core::net::ArcadeSync::Line& l : from) {
+            out.push_back(godot::Array::make(godot::String::utf8(l.name.c_str()), l.score));
+        }
+        return out;
+    };
+    godot::Dictionary out;
+    out["revision"] = int64_t(s.revision);
+    out["game"] = int64_t(s.game);
+    out["seed"] = int64_t(s.seed);
+    out["cabinet"] = godot::String::utf8(s.cabinet.c_str());
+    out["over"] = s.over;
+    out["score"] = s.score;
+    out["here_place"] = int64_t(s.here_place);
+    out["galaxy_place"] = int64_t(s.galaxy_place);
+    out["here"] = godot::String::utf8(s.here.c_str());
+    out["here_scores"] = lines(s.here_scores);
+    out["galaxy_scores"] = lines(s.galaxy_scores);
+    out["best"] = s.best;
+    out["note"] = godot::String::utf8(s.note.c_str());
+    out["cost"] = core::arcade_play_cost;
+    return out;
+}
+
+void SwbfoClient::arcade_steps(int64_t game, const godot::PackedInt32Array& steps) {
+    if (!client()) return;
+    for (const int32_t step : steps) client()->arcade_step(uint32_t(game), uint16_t(step));
+}
+
 godot::Dictionary SwbfoClient::get_roulette_spin() const {
     const core::net::RouletteSpin spin = client() ? client()->roulette_spin() : core::net::RouletteSpin{};
     godot::Dictionary out;
@@ -4505,6 +4537,8 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_beacon"), &SwbfoClient::get_beacon);
     ClassDB::bind_method(D_METHOD("get_roulette_wheel"), &SwbfoClient::get_roulette_wheel);
     ClassDB::bind_method(D_METHOD("get_sabacc"), &SwbfoClient::get_sabacc);
+    ClassDB::bind_method(D_METHOD("get_arcade"), &SwbfoClient::get_arcade);
+    ClassDB::bind_method(D_METHOD("arcade_steps", "game", "steps"), &SwbfoClient::arcade_steps);
     ClassDB::bind_method(D_METHOD("get_group"), &SwbfoClient::get_group);
     ClassDB::bind_method(D_METHOD("get_social"), &SwbfoClient::get_social);
     ClassDB::bind_method(D_METHOD("group_answer", "accept"), &SwbfoClient::group_answer);

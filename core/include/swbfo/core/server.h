@@ -16,6 +16,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "swbfo/core/arcade.h"
 #include "swbfo/core/assists.h"
 #include "swbfo/core/auth.h"
 #include "swbfo/core/awards.h"
@@ -1816,6 +1817,17 @@ private:
         uint32_t sabacc_rev = 0;
         uint32_t acked_sabacc_rev = 0;
         uint32_t sabacc_sync_tick = 0;
+        // The arcade cabinets (server_arcade.cpp): their last play's number
+        // and seed, the cabinet it was paid for at, the game itself (none
+        // once it's over), when it began, and the ArcadeSync of it all.
+        uint32_t arcade_game = 0;
+        uint64_t arcade_seed = 0;
+        std::string arcade_cabinet;
+        std::optional<Brickbreaker> arcade_play;
+        double arcade_since = 0;
+        net::ArcadeSync arcade;
+        uint32_t acked_arcade_rev = 0;
+        uint32_t arcade_sync_tick = 0;
         // Their group, invite and loot rolls (server_groups.cpp): the
         // GroupSync last built for them, when, and its revision.
         net::GroupSync group;
@@ -2430,6 +2442,19 @@ private:
     void handle_sabacc_request(Client& client, const net::ServiceRequest& request);
     void update_sabacc();
     void send_sabacc_sync(Client& client);
+    // The arcade cabinets (server_arcade.cpp): their high scores and a play
+    // paid for (ServiceRequest::arcade_*), a game's steps played over as
+    // they come, its score put on the boards, and a player's ArcadeSync.
+    void handle_arcade_request(Client& client, const net::ServiceRequest& request);
+    void handle_arcade_input(Client& client, const net::ArcadeInput& input);
+    void record_arcade_score(const Client& client);
+    void finish_arcade_play(Client& client);
+    void fill_arcade_boards(Client& client, const std::string& here);
+    void send_arcade_sync(Client& client);
+    // The cabinet in reach, the nearest; null if none. And its name in the
+    // store and to the client: its planet and where it stands.
+    const net::Vendor* arcade_near(const Client& client) const;
+    std::string arcade_key(const net::Vendor& cabinet) const;
     // A city battle announced (docs/CITY_BATTLES.md, The area): whoever
     // stands at one of the town's terminals or people in its area is told
     // it's closed, and call_off_war_zone_sabacc.

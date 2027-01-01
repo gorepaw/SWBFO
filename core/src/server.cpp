@@ -1807,6 +1807,12 @@ void GameServer::handle(const net::Endpoint& from, const net::Datagram& datagram
         if (sabacc_ack->revision == client->sabacc_rev) {
             client->acked_sabacc_rev = sabacc_ack->revision;
         }
+    } else if (const auto* arcade_ack = std::get_if<net::ArcadeAck>(&message)) {
+        if (arcade_ack->revision == client->arcade.revision) {
+            client->acked_arcade_rev = arcade_ack->revision;
+        }
+    } else if (const auto* arcade_input = std::get_if<net::ArcadeInput>(&message)) {
+        handle_arcade_input(*client, *arcade_input);
     } else if (const auto* group_ack = std::get_if<net::GroupAck>(&message)) {
         if (group_ack->revision == client->group_rev) {
             client->acked_group_rev = group_ack->revision;
@@ -2671,6 +2677,7 @@ void GameServer::save(std::span<const Client> clients) {
     std::vector<CharacterRecord> records;
     for (const Client& client : clients) {
         if (client.character == 0) continue;  // (a city battle's bot: none)
+        record_arcade_score(client);  // (a game they leave unfinished counts as far as it got)
         records.push_back({client.character, client.name, client.state.position, client.state.yaw,
                            species_def(client.species).id, client.gender == Gender::female ? "female" : "male",
                            client.location, client.appearance});
@@ -3437,6 +3444,10 @@ void GameServer::step() {
         if (client.sabacc_rev != client.acked_sabacc_rev &&
             (client.sabacc_sync_tick == 0 || tick_ - client.sabacc_sync_tick >= 8)) {
             send_sabacc_sync(client);
+        }
+        if (client.arcade.revision != client.acked_arcade_rev &&
+            (client.arcade_sync_tick == 0 || tick_ - client.arcade_sync_tick >= 8)) {
+            send_arcade_sync(client);
         }
         if (client.group_present) {
             refresh_group_sync(client);

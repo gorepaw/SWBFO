@@ -486,6 +486,8 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 	_arcade_screen = ArcadeScreen.new(art)
 	_arcade_screen.visible = false
 	_arcade_screen.closed.connect(close_all_screens)
+	_arcade_screen.service_requested.connect(func(action: int, id: String, amount: int, item_id: int) -> void:
+		service_requested.emit(action, id, amount, item_id))
 	layer.add_child(_arcade_screen)
 
 	_roulette_screen = RouletteScreen.new(art)
@@ -884,7 +886,9 @@ func _use_aimed(client: Object, picks: Dictionary, aimed: String) -> bool:
 							client.get_slot_machine(), client.get_slot_spin())
 					return true
 				if str(service["kind"]) == "gambling" and str(service["name"]).contains("Arcade") \
-						and _arcade_screen != null:
+						and _arcade_screen != null and client.has_method("get_arcade"):
+					_arcade_screen.credits = int(client.get_player_status().get("credits", 0))
+					_arcade_screen.state = client.get_arcade()
 					_arcade_screen.open_cabinet(str(service["name"]), str(service.get("detail", "")))
 					return true
 				if str(service["kind"]) == "gambling" and str(service["name"]).contains("Roulette") \
@@ -3583,6 +3587,13 @@ func _sync_screen_data(client: Object, each_frame := false) -> void:
 	if _slot_screen != null and _slot_screen.visible and client.has_method("get_slot_spin"):
 		_slot_screen.credits = int(status.get("credits", 0))
 		_slot_screen.last_spin = client.get_slot_spin()
+	if _arcade_screen != null and _arcade_screen.visible and client.has_method("get_arcade"):
+		_arcade_screen.credits = int(status.get("credits", 0))
+		_arcade_screen.state = client.get_arcade()
+	if _arcade_screen != null and _arcade_screen.playing_now() != 0:
+		var steps: PackedInt32Array = _arcade_screen.take_steps()
+		if not steps.is_empty():
+			client.arcade_steps(_arcade_screen.playing_now(), steps)
 	if _sabacc_screen != null and _sabacc_screen.visible and client.has_method("get_sabacc"):
 		_sabacc_screen.state = client.get_sabacc()
 		_sabacc_screen.inventory = client.get_inventory()

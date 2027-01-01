@@ -100,6 +100,7 @@ struct Person {
     std::vector<std::pair<std::string, std::string>> mayor_of;  // city, planet
     // Their lifetime records at the slot machines and the roulette wheels.
     core::GambleRecord slots, roulette;
+    int64_t brickbreaker = 0;  // their best score at the arcade cabinets (core/src/server_arcade.cpp)
     // Their best house by Quality Score's total, and by its average (tenths;
     // quality_average_pieces or more in it), and those houses' planets.
     int64_t house_total = 0, house_average = 0;
@@ -226,7 +227,7 @@ std::string export_public(const ExportOptions& options) {
     };
     if (database.has_table("character_extras")) {
         Statement q(db, "SELECT owner_id, key, value FROM character_extras WHERE key IN ('gm', 'account', 'pvp_flag', 'career', "
-                        "'last_login', 'slots_lifetime', 'roulette_lifetime')");
+                        "'last_login', 'slots_lifetime', 'roulette_lifetime', 'arcade_brickbreaker')");
         while (q.step()) {
             Person* p = person(q.integer(0));
             if (p == nullptr) continue;
@@ -238,6 +239,7 @@ std::string export_public(const ExportOptions& options) {
             else if (key == "last_login") p->last_login = std::atoll(value.c_str());
             else if (key == "slots_lifetime") p->slots = core::parse_gamble_record(value);
             else if (key == "roulette_lifetime") p->roulette = core::parse_gamble_record(value);
+            else if (key == "arcade_brickbreaker") p->brickbreaker = std::atoll(value.c_str());  // "<best> <plays>"
         }
     }
     if (database.has_table("faction_reputation")) {
@@ -392,6 +394,7 @@ std::string export_public(const ExportOptions& options) {
     make("roulette_won", "Roulette winnings", "Cr", [](const Person& p) { return p.roulette.paid; });
     make("roulette_net_high", "Roulette highest net", "Cr", [](const Person& p) { return p.roulette.net_high; });
     make("roulette_net_low", "Roulette lowest net", "Cr", [](const Person& p) { return p.roulette.net_low; }, true);
+    make("arcade_brickbreaker", "Brickbreaker high score", "points", [](const Person& p) { return p.brickbreaker; });
     std::string boards_json = "[";
     for (size_t b = 0; b < boards.size(); ++b) {
         const Board& board = boards[b];

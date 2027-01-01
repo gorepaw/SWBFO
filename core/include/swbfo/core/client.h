@@ -391,6 +391,13 @@ public:
     void bind_beacon() { service(net::ServiceRequest::beacon_bind, {}, 0, 0); }
     // The Sabacc table you sit at and your match there (SabaccSync).
     const net::SabaccSync& sabacc() const { return sabacc_; }
+    // The arcade cabinets (ArcadeSync): your play there and the high scores.
+    // Each step of it you play is told to the server with arcade_step (the
+    // game's number, and the next step in turn: core's arcade_step makes
+    // one); what the server has made of them comes in arcade_progress.
+    const net::ArcadeSync& arcade() const { return arcade_; }
+    const net::ArcadeProgress& arcade_progress() const { return arcade_progress_; }
+    void arcade_step(uint32_t game, uint16_t step);
     // Our group, an invite waiting and the loot rolls we're in (GroupSync),
     // and seconds since it came (LootRollState::seconds_left counts down
     // from then). Answering an invite, leaving, rolling (GroupRequest).
@@ -577,6 +584,11 @@ private:
     net::RouletteSpin roulette_spin_;
     std::string beacon_planet_, beacon_starport_, beacon_here_;
     net::SabaccSync sabacc_;
+    net::ArcadeSync arcade_;
+    net::ArcadeProgress arcade_progress_;
+    std::deque<uint16_t> arcade_steps_;  // not known to be played by the server, from arcade_progress_.steps on
+    double arcade_sent_ = -1;            // when they last went (update's clock)
+    void send_arcade_steps(double now);
     net::GroupSync group_;
     std::chrono::steady_clock::time_point group_at_ = std::chrono::steady_clock::now();
     net::SocialSync social_;

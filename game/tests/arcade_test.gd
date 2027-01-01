@@ -1,24 +1,28 @@
 # The arcade cabinet (game/ui/arcade_screen.gd) and its first game,
-# Brickbreaker (game/ui/arcade/brickbreaker.gd):
-# 1. Every picture is W x H pixels, each fully lit or fully dark.
-# 2. Each wall is COLS across, and a player that keeps the ball up breaks
-#    all of them, one after another; the ball never leaves the field but by
-#    the bottom, and the score only climbs.
-# 3. Losing every ball ends the game; a chain's bricks pay more each.
-# 4. The capsules do what they say.
-# 5. The cabinet: Space starts, launches and pauses; leaving pauses; the
-#    best score is kept; the mouse moves the paddle; taken keys pause it.
+# Brickbreaker (game/ui/arcade/brickbreaker.gd; its rules are core's, tested
+# in core/tests/arcade_test.cpp):
+# 1. Every picture is W x H pixels, each fully lit or fully dark: the title,
+#    its high scores, a game to its end.
+# 2. The steps the cabinet hands over are the game: played again from the
+#    same seed, they come to the same score.
+# 3. The capsules do what they say.
+# 4. The cabinet: asks for the boards, and for a play (once); starts the one
+#    the server gives; Space launches and pauses; leaving pauses, and coming
+#    back to that cabinet goes on with it, but not at another; no answer and
+#    no money say so; the mouse moves the paddle; taken keys pause it.
 # With a window and a path as the first user argument, saves screenshots
-# <path>_title.png, _play.png, _walker.png, _jolt.png and _docked.png.
+# <path>_title.png, _scores.png, _play.png, _walker.png, _over.png and _docked.png, _three.png.
 extends SceneTree
 
 const Bf2Art = preload("res://ui/bf2_art.gd")
 const ArcadeScreen = preload("res://ui/arcade_screen.gd")
 const ArcadeField = preload("res://ui/arcade/arcade_field.gd")
 const Brickbreaker = preload("res://ui/arcade/brickbreaker.gd")
-const TEST_BEST := "user://arcade_test_temp.cfg"
+const SCORES := [["Eyvarr Kresh", 21350], ["Gorepaw", 18200], ["Jyn'dara Vel", 9410], ["Tam", 4300],
+		["Oola Serrat", 2980], ["Besk", 1200], ["Ruun Daal", 940], ["Kit", 610], ["Zev", 300], ["Mo", 40]]
 
 var _failed := 0
+var _asked: Array = []
 
 
 func _check(ok: bool, what: String) -> void:
@@ -29,8 +33,7 @@ func _check(ok: bool, what: String) -> void:
 
 func _initialize() -> void:
 	if DisplayServer.get_name() == "headless" or OS.get_cmdline_user_args().is_empty():
-		_walls()
-		_game_over()
+		_whole_game()
 		_capsules()
 	await _cabinet()
 	if _failed == 0:
@@ -47,94 +50,74 @@ func _two_tone(field: ArcadeField) -> bool:
 func _follow(game: Brickbreaker) -> float:
 	var at := -1.0
 	var lowest := -1.0
-	for b: Dictionary in game.balls:
-		if b["dir"].y > 0.0 and b["at"].y > lowest:
-			lowest = b["at"].y
-			at = b["at"].x + 1.5 + game._aim * 10.0
+	for b in game.sim.balls():
+		if absf(b.z) > 90.0 and b.y > lowest:
+			lowest = b.y
+			at = b.x + 1.5 + game._aim * 10.0
 	return clampf(at, 0.0, 160.0) if at >= 0.0 else -1.0
 
 
-func _walls() -> void:
-	for w: Dictionary in Brickbreaker.WALLS:
-		for row: String in w["rows"]:
-			_check(row.length() == Brickbreaker.COLS, "%s: a row %d across" % [w["name"], row.length()])
-		_check(ArcadeField.text_width(w["name"]) < 150, "%s is too long" % w["name"])
+func _whole_game() -> void:
+	for w in SwbfoBrickbreaker.wall_count():
+		_check(ArcadeField.text_width(SwbfoBrickbreaker.wall_name(w)) < 150, "%s is too long" % SwbfoBrickbreaker.wall_name(w))
 	var field := ArcadeField.new()
 	var game := Brickbreaker.new()
-	game.rng.seed = 7
+	_check(not game.playing(), "the title counts as playing")
+	game.boards = [["This cabinet", SCORES], ["The galaxy", []]]
+	var boards_seen := 0
+	for i in 120 * 20:
+		game.step(0.0, -1.0)
+		if i % 120 == 0:
+			game.paint(field)
+			_check(_two_tone(field), "a title that isn't two-tone")
+			boards_seen += 1 if game._paint_scores(field) else 0
+	_check(boards_seen >= 4, "the title never showed its high scores (%d)" % boards_seen)
+	_check(game.cues.is_empty() and game.taken.is_empty() and game.score == 0, "the title made a sound, or a score")
 	game.press()
+	_check(game.wants_play and not game.playing(), "Space didn't ask for a play")
+	# Two walls well played, then the paddle out of the way of every ball.
+	game.begin(99)
+	_check(game.phase == Brickbreaker.SERVE and game.cues.has(&"start"), "no game begun")
 	var steps := 0
-	var wall_at := 0
-	var last_score := 0
-	var times: Array = []
-	while game.wall < Brickbreaker.WALLS.size() and steps < 120 * 60 * 40:
+	while game.phase != Brickbreaker.OVER and steps < 120 * 60 * 30:
 		if game.phase == Brickbreaker.SERVE:
 			game.press()
-		game.lives = 3
-		game.step(0.0, _follow(game))
+		var to := _follow(game) if game.sim.wall() < 2 else (0.0 if game.sim.paddle() < 80.0 else 160.0)
+		game.step(0.0, to)
 		steps += 1
-		for b: Dictionary in game.balls:
-			var at: Vector2 = b["at"]
-			if at.x < 1.0 or at.x > 157.0 or at.y < 10.0 \
-					or absf(b["dir"].length() - 1.0) > 0.001 and game.phase == Brickbreaker.PLAY:
-				_check(false, "a ball at %s going %s" % [at, b["dir"]])
-				return
-		if game.score < last_score:
-			_check(false, "the score fell")
-			return
-		last_score = game.score
 		if steps % 97 == 0:
 			game.paint(field)
 			if not _two_tone(field):
 				_check(false, "a picture that isn't two-tone")
 				return
-		if game.wall != wall_at:
-			times.append(snappedf((steps) / 120.0, 1.0))
-			wall_at = game.wall
-			steps = 0
-	_check(game.wall == Brickbreaker.WALLS.size(), "stuck on wall %d with %d bricks left" % [game.wall + 1, game.left])
-	print("walls broken in (s): ", times, ", score ", game.score)
-
-
-func _game_over() -> void:
-	var game := Brickbreaker.new()
-	game.rng.seed = 3
-	_check(not game.playing(), "the title counts as playing")
-	game.press()
-	_check(game.playing() and game.phase == Brickbreaker.SERVE, "Space didn't start")
-	game._hit(0)
-	game._hit(1)
-	game._hit(2)
-	_check(game.score == 10 + 20 + 30, "a chain of three paid %d" % game.score)
-	for i in 120 * 60:
-		if game.phase == Brickbreaker.SERVE:
-			game.press()
-		if game.phase == Brickbreaker.OVER:
-			break
-		# (The far side from the ball.)
-		game.step(0.0, 0.0 if not game.balls.is_empty() and game.balls[0]["at"].x > 80.0 else 160.0)
-	_check(game.phase == Brickbreaker.OVER and game.lives == 0, "the game never ended")
+	_check(game.phase == Brickbreaker.OVER and game.score > 1000, "the game ended at %d in phase %d" % [game.score, game.phase])
 	_check(game.jolt == 1.0 and game.cues.has(&"over"), "no end to see or hear")
+	_check(game.taken.size() == steps, "%d steps told of %d" % [game.taken.size(), steps])
+	var again := SwbfoBrickbreaker.new()
+	again.start(99)
+	for value in game.taken:
+		again.step((value & 0x7fff) / 8.0, (value & 0x8000) != 0)
+	_check(again.score() == game.score and again.phase() == SwbfoBrickbreaker.OVER,
+			"played again it came to %d, not %d" % [again.score(), game.score])
+	print("a game of %d steps: %d" % [steps, game.score])
 
 
 func _capsules() -> void:
 	var game := Brickbreaker.new()
+	game.begin(5)
 	game.press()
-	game.press()
+	game.step(0.0, -1.0)
 	_check(game.phase == Brickbreaker.PLAY, "Space didn't launch")
-	var plain := game.speed()
-	game._caught("S")
-	_check(game.speed() < plain, "S didn't slow")
-	game._caught("W")
-	_check(game.paddle_width() > Brickbreaker.PADDLE_W, "W didn't widen")
-	game._caught("M")
-	_check(game.balls.size() == 3, "M made %d balls" % game.balls.size())
-	game._caught("M")
-	_check(game.balls.size() == Brickbreaker.MOST_BALLS, "M again made %d balls" % game.balls.size())
-	game._caught("+")
-	_check(game.lives == Brickbreaker.LIVES + 1, "+ left %d" % game.lives)
-	for kind: String in Brickbreaker.DROPS:
-		_check(game.capsules().any(func(row: Array) -> bool: return row[0] == kind), "%s isn't on the panel" % kind)
+	var plain := game.sim.speed()
+	game.sim.caught("S")
+	_check(game.sim.speed() < plain, "S didn't slow")
+	game.sim.caught("W")
+	_check(game.sim.paddle_width() > Brickbreaker.PADDLE_W, "W didn't widen")
+	game.sim.caught("M")
+	_check(game.sim.balls().size() == 3, "M made %d balls" % game.sim.balls().size())
+	var lives := game.sim.lives()
+	game.sim.caught("+")
+	_check(game.sim.lives() == lives + 1, "+ left %d" % game.sim.lives())
 
 
 func _space(screen: ArcadeScreen) -> void:
@@ -155,6 +138,14 @@ func _shot(path: String, name: String) -> void:
 	root.get_texture().get_image().save_png("%s_%s.png" % [path, name])
 
 
+# What the server would answer with.
+func _answer(screen: ArcadeScreen, changes: Dictionary) -> void:
+	var state: Dictionary = screen.state.duplicate()
+	state.merge(changes, true)
+	state["revision"] = int(state.get("revision", 0)) + 1
+	screen.state = state
+
+
 func _cabinet() -> void:
 	var args := OS.get_cmdline_user_args()
 	var shots: String = args[0] if args.size() > 0 and DisplayServer.get_name() != "headless" else ""
@@ -162,52 +153,81 @@ func _cabinet() -> void:
 	if art == null:
 		_check(false, "missing hud art")
 		return
-	DirAccess.remove_absolute(TEST_BEST)
 	var screen := ArcadeScreen.new(art)
-	screen.best_file = TEST_BEST
 	screen.set_anchors_preset(Control.PRESET_FULL_RECT)
+	screen.service_requested.connect(func(action: int, id: String, amount: int, _item: int) -> void:
+		_asked.append([action, id, amount]))
 	root.add_child(screen)
+	screen.credits = 1340
+	screen.state = {"revision": 0, "game": 0, "seed": 0, "cost": 5}
 	screen.open_cabinet("Arcade: Brickbreaker", "Lucky Despot Arcade")
 	var game: Brickbreaker = screen.game
 	_check(game != null and game.title() == "Brickbreaker", "the wrong game")
-	_check(screen.best == 0, "a best before any game")
-	await _wait(1.5)
+	_check(_asked == [[ArcadeScreen.ARCADE_OPEN, "brickbreaker", 0]], "the boards weren't asked for: %s" % [_asked])
+	_answer(screen, {"here": "a", "here_scores": SCORES.slice(1, 4), "galaxy_scores": SCORES, "best": 9410})
+	await _wait(1.2)
+	_check(screen._asking == 0 and screen.best() == 9410, "the answer wasn't taken")
 	await _shot(shots, "title")
+	if shots != "":
+		game._phase_at = game._clock - Brickbreaker.DEMO_SECONDS - Brickbreaker.BOARD_SECONDS - 0.2
+		await _wait(0.3)
+		await _shot(shots, "scores")
+		game._phase_at = game._clock
+	# A play: asked for again until it's answered, always with the last game's number.
+	_asked.clear()
 	_space(screen)
-	_check(game.phase == Brickbreaker.SERVE, "Space didn't start at the cabinet")
+	await _wait(1.0)
+	_space(screen)  # (impatient)
+	await process_frame
+	await process_frame
+	_check(_asked.size() in [1, 2] and _asked[0] == [ArcadeScreen.ARCADE_PLAY, "brickbreaker", 0]
+			and _asked[-1] == _asked[0], "a play asked for as %s" % [_asked])
+	_check(not game.playing(), "it began before the server said")
+	_answer(screen, {"note": "You need 5 Cr on you to play."})
+	await process_frame
+	await process_frame
+	_check(screen._said.contains("5 Cr") and not game.playing(), "too poor, and not told")
+	_space(screen)
+	await process_frame
+	await process_frame
+	_answer(screen, {"note": "", "game": 1, "seed": -77, "cabinet": "a"})
+	await process_frame
+	await process_frame
+	_check(game.phase == Brickbreaker.SERVE and screen.playing_now() == 1, "the play didn't begin")
 	var move := InputEventMouseMotion.new()
 	move.position = screen._tube.position + Vector2(screen._tube.size.x * 0.25, 50)
 	screen._gui_input(move)
 	await _wait(0.1)
-	_check(absf(game.paddle - 37.0) < 4.0, "the paddle went to %.1f by the mouse" % game.paddle)
+	_check(absf(game.sim.paddle() - 37.0) < 4.0, "the paddle went to %.1f by the mouse" % game.sim.paddle())
 	_space(screen)
+	await _wait(0.1)
 	_check(game.phase == Brickbreaker.PLAY, "Space didn't launch at the cabinet")
+	_check(screen.take_steps().size() > 5 and screen.take_steps().is_empty(), "the steps weren't handed over once")
 	_space(screen)
 	_check(game.paused, "Space didn't pause")
+	await _wait(0.1)
+	_check(screen.take_steps().is_empty(), "steps while paused")
 	_space(screen)
 	_check(not game.paused, "Space didn't go on")
 	if shots != "":
-		for i in 240:
+		for i in 700:
 			game.step(0.0, _follow(game))
-		await _wait(0.15)
-		game.drops = [{"at": Vector2(60, 84), "kind": "W"}, {"at": Vector2(118, 74), "kind": "M"}]
+		await _wait(0.1)
 		await _shot(shots, "play")
-		game.wall = 4
-		game._build()
-		game._hit(14)
-		game._caught("M")
-		await _wait(0.35)
-		await _shot(shots, "walker")
-		game.jolt = 0.9
-		await _wait(0.06)
-		await _shot(shots, "jolt")
+		game.sim.caught("M")
+		game.sim.caught("W")
+		for i in 60:
+			game.step(0.0, _follow(game))
+		await _shot(shots, "three")
 		screen.dock_left = true
 		screen.queue_redraw()
-		await _wait(0.6)
+		for i in 4:
+			game.step(0.0, _follow(game))
+		await _wait(0.1)
 		await _shot(shots, "docked")
+		screen.dock_left = false
 	# The chat takes the keys: the game waits. It lets them go: the cabinet's again.
-	game.paused = false
-	game._serve()
+	game.begin(-77)
 	var edit := LineEdit.new()
 	root.add_child(edit)
 	edit.grab_focus()
@@ -218,14 +238,42 @@ func _cabinet() -> void:
 	await process_frame
 	await process_frame
 	_check(root.gui_get_focus_owner() == screen, "the cabinet didn't get the keys back")
-	# Leaving pauses, keeps the best, and coming back goes on.
+	# Leaving pauses; back at that cabinet it goes on, at another it's gone.
 	game.paused = false
-	game.score = 1230
 	screen.visible = false
 	_check(game.paused, "leaving didn't pause")
 	screen.open_cabinet("Arcade: Brickbreaker", "Lucky Despot Arcade")
-	_check(screen.game == game and game.score == 1230, "coming back started over")
-	_check(screen.best == 1230, "the best kept is %d" % screen.best)
-	DirAccess.remove_absolute(TEST_BEST)
+	_answer(screen, {})
+	await process_frame
+	await process_frame
+	_check(screen.game == game and game.playing() and game.paused, "coming back started over")
+	screen.visible = false
+	screen.open_cabinet("Arcade: Brickbreaker", "Another")
+	_answer(screen, {"here": "b"})
+	await process_frame
+	await process_frame
+	_check(not game.playing(), "a game went on at another cabinet")
+	# The end, and the places it took.
+	_answer(screen, {"here": "a", "game": 2, "seed": 5})
+	await process_frame
+	await process_frame
+	while game.phase != Brickbreaker.OVER:
+		if game.phase == Brickbreaker.SERVE:
+			game.press()
+		game.step(0.0, 0.0 if game.sim.paddle() < 80.0 else 160.0)
+	_answer(screen, {"over": true, "score": game.score, "here_place": 2, "galaxy_place": 11})
+	await _wait(1.2)
+	_check(game.placings == PackedStringArray(["2ND AT THIS CABINET", "11TH IN THE GALAXY"]), "placings %s" % [game.placings])
+	_check(game.phase == Brickbreaker.OVER, "the end didn't stay")
+	await _shot(shots, "over")
+	# No answer: said so, and it can be asked again.
+	_space(screen)
+	await process_frame
+	await process_frame
+	_check(screen._asking == ArcadeScreen.ARCADE_PLAY and game.waiting, "no second play asked for")
+	screen._waited = ArcadeScreen.PATIENCE
+	await process_frame
+	await process_frame
+	_check(screen._asking == 0 and screen._said != "" and not game.waiting, "no answer, and not told")
 	screen.queue_free()
 	await process_frame

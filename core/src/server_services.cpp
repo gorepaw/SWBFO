@@ -436,6 +436,10 @@ void GameServer::handle_service_request(Client& client, const net::ServiceReques
         handle_sabacc_request(client, req);
         return;
     }
+    if (req.action == net::ServiceRequest::arcade_open || req.action == net::ServiceRequest::arcade_play) {
+        handle_arcade_request(client, req);
+        return;
+    }
     const auto save_economy_now = [&] {
         store_->update_economy(client.character, client.credits, client.faction_points, client.experience,
                                int(client.loadout));

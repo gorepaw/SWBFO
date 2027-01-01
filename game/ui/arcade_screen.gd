@@ -2,21 +2,26 @@
 # one of the casinos' slot machine terminals. It runs the one of the GAMES
 # its Name gives ("Arcade: Brickbreaker") in Battlefront II's frame: the
 # picture at the left, a field of lit and dark pixels (arcade/arcade_field.gd) shown on a
-# one-colour CRT (rendering/arcade_crt.gdshader); the best score and the
-# controls at the right.
+# one-colour CRT (rendering/arcade_crt.gdshader); the score, the high scores
+# and the controls at the right.
 #
-# Free to play, and it pays nothing: the game runs here, not on the server,
-# so its score is only this player's own. The best is kept on this computer
-# (BEST_FILE).
+# A play costs a few credits and pays nothing but a place on the high scores:
+# this cabinet's, and the galaxy's. Space asks the server for one; the game
+# it starts is played here at once, and the server plays it again from the
+# steps it's told (arcade_steps) to know the score.
 #
 #   screen.open_cabinet(name, detail)
+#   screen.credits = ...; screen.state = client.get_arcade()   (each frame)
+#   client.arcade_steps(screen.playing_now(), screen.take_steps())   (each frame)
 #   signal closed
+#   signal service_requested(action, id, amount, item_id)
 #
-# Leaving in the middle of a game pauses it; the next visit to a cabinet of
-# that game goes on with it.
+# Leaving in the middle of a game pauses it; coming back to that cabinet
+# goes on with it.
 extends "res://ui/bf2_screen.gd"
 
 signal closed
+signal service_requested(action: int, id: String, amount: int, item_id: int)
 
 const ArcadeField = preload("res://ui/arcade/arcade_field.gd")
 const ArcadeGame = preload("res://ui/arcade/arcade_game.gd")
@@ -25,16 +30,20 @@ const CRT := preload("res://rendering/arcade_crt.gdshader")
 const GAMES := {
 	"brickbreaker": preload("res://ui/arcade/brickbreaker.gd"),
 }
-const BEST_FILE := "user://arcade.cfg"
+const ARCADE_OPEN := 33     # ServiceRequest::arcade_open, arcade_play
+const ARCADE_PLAY := 34
+const ASK_SECONDS := 0.7    # between askings, until the server answers
+const PATIENCE := 6.0       # s without an answer before giving up
 const MOST_STEPS := 12      # a frame: a long hitch slows the game rather than skipping it on
 const TRAIL_SECONDS := 1.0 / 60.0  # between the pictures the phosphor remembers
 const WARM_UP := 0.55       # s for the picture to open
 const JOLT_SECONDS := 0.45
+const BOARD_ROWS := 5       # of each high score board, on the side panel
 
 var detail := ""            # whose cabinet it is, as the service says
 var game: ArcadeGame
-var best := 0
-var best_file := BEST_FILE  # (a test's own)
+var credits := 0
+var state := {}             # SwbfoClient.get_arcade()
 
 var _id := ""
 var _games := {}            # id -> its ArcadeGame, kept between visits
@@ -49,6 +58,14 @@ var _pointer := -1.0        # where the mouse moved to across the field, until a
 var _power := 1.0
 var _jolt := 0.0
 var _shown := ""            # what the side panel last showed
+var _known := false         # the server has told this visit's high scores
+var _since_revision := 0    # the state's when asked
+var _asking := 0            # what's asked of it (ARCADE_*; 0: nothing)
+var _asked := 0.0           # s since it was last asked, and since it first was
+var _waited := 0.0
+var _serial := 0            # the play being played here, and its seed
+var _seed := 0
+var _said := ""             # why there's no play
 
 
 func _init(shared_art: RefCounted = null) -> void:
@@ -85,7 +102,9 @@ func open_cabinet(p_name: String, p_detail: String) -> void:
 			id = known
 	_insert(id)
 	game.cues.clear()
-	best = _load_best()
+	_known = false
+	_said = ""
+	_ask(ARCADE_OPEN)
 	_owed = 0.0
 	_pointer = -1.0
 	_power = 0.0
@@ -105,23 +124,77 @@ func _on_visibility() -> void:
 		return
 	if game.playing():
 		game.paused = true
+	game.wants_play = false
+	game.waiting = false
+	_asking = 0
 	_sounds.stop()
-	_keep_best()
 
 
-func _load_best() -> int:
-	var file := ConfigFile.new()
-	return int(file.get_value(_id, "best", 0)) if file.load(best_file) == OK else 0
+# --- the server -----------------------------------------------------------
+
+func _ask(action: int) -> void:
+	_asking = action
+	_since_revision = int(state.get("revision", 0))
+	_asked = 0.0
+	_waited = 0.0
+	service_requested.emit(action, _id, int(state.get("game", 0)), 0)
 
 
-func _keep_best() -> void:
-	if game.score <= best:
+func _listen(delta: float) -> void:
+	if _asking != 0:
+		_asked += delta
+		_waited += delta
+		if int(state.get("revision", 0)) > _since_revision:
+			_asking = 0
+			_known = true
+			_said = str(state.get("note", ""))
+		elif _waited > PATIENCE:
+			_said = "The machine doesn't answer."
+			_asking = 0
+		elif _asked >= ASK_SECONDS:
+			_asked = 0.0
+			service_requested.emit(_asking, _id, int(state.get("game", 0)), 0)
+	if state.is_empty():
 		return
-	best = game.score
-	var file := ConfigFile.new()
-	file.load(best_file)  # (the other games' stay)
-	file.set_value(_id, "best", best)
-	file.save(best_file)
+	var serial := int(state.get("game", 0))
+	if serial != _serial or int(state.get("seed", 0)) != _seed:
+		_serial = serial
+		_seed = int(state.get("seed", 0))
+		if serial != 0 and not bool(state.get("over", false)):
+			game.begin(_seed)
+		else:
+			game.to_title()  # (another server's: a play on the last one is over)
+	elif _known and game.playing() and str(state.get("here", "")) != str(state.get("cabinet", "")):
+		game.to_title()  # (left at another cabinet)
+	game.boards = [["This cabinet", state.get("here_scores", [])], ["The galaxy", state.get("galaxy_scores", [])]]
+	game.placings.clear()
+	if bool(state.get("over", false)):
+		if int(state.get("here_place", 0)) > 0:
+			game.placings.append("%s AT THIS CABINET" % place(int(state["here_place"])))
+		if int(state.get("galaxy_place", 0)) > 0:
+			game.placings.append("%s IN THE GALAXY" % place(int(state["galaxy_place"])))
+
+
+# The play being played here (its number, as the server knows it), and its
+# steps since this was last asked, for the server.
+func playing_now() -> int:
+	return _serial
+
+
+func take_steps() -> PackedInt32Array:
+	if game.taken.is_empty():
+		return game.taken
+	var steps := game.taken
+	game.taken = PackedInt32Array()
+	return steps
+
+
+static func place(n: int) -> String:
+	return ["1ST", "2ND", "3RD"][n - 1] if n <= 3 else "%dTH" % n
+
+
+func best() -> int:
+	return maxi(int(state.get("best", 0)), game.score)
 
 
 func _process(delta: float) -> void:
@@ -134,7 +207,14 @@ func _process(delta: float) -> void:
 		grab_focus()
 	elif holder != self and game.playing():
 		game.paused = true
+	_listen(delta)
 	_advance(delta, _keys() if holder == self else 0.0)
+	if game.wants_play:
+		game.wants_play = false
+		if _asking == 0:
+			_said = ""
+			_ask(ARCADE_PLAY)
+	game.waiting = _asking == ARCADE_PLAY
 	_power = minf(1.0, _power + delta / WARM_UP)
 	_jolt = maxf(game.jolt, _jolt - delta / JOLT_SECONDS)
 	game.jolt = 0.0
@@ -143,10 +223,9 @@ func _process(delta: float) -> void:
 	for cue in game.cues:
 		_sounds.play(cue, game.get("chain_pitch") if cue == &"brick" else 1.0)
 	game.cues.clear()
-	if not game.playing() and game.score > best:
-		_keep_best()
 	# (The panel's only painted again when something on it changes.)
-	var showing := "%d %d %s %s" % [game.score, best, game.playing(), game.paused]
+	var showing := "%d %d %s %s %s %s %s" % [game.score, credits, game.playing(), game.paused, game.waiting, _said,
+			state.get("revision", 0)]
 	if showing != _shown:
 		_shown = showing
 		queue_redraw()
@@ -215,17 +294,20 @@ func _paint() -> void:
 	var x := side.position.x + 12 * u
 	var right := side.end.x - 12 * u
 	var y := side.position.y + 12 * u
-	for row: Array in [["Score", game.score], ["Best", maxi(best, game.score)]]:
+	var record: bool = game.score > 0 and game.score >= best()
+	for row: Array in [["Score", _grouped(game.score)], ["Your best", _grouped(best())],
+			["Credits", _grouped(credits)]]:
 		text("gamefont_small", row[0], Vector2(x, y), "Left", DIM)
-		text("gamefont_small", _grouped(row[1]), Vector2(right, y), "Right",
-				ACCENT if game.score > best and game.score > 0 else TEXT)
-		y += 22 * u
-	y += 12 * u
+		text("gamefont_small", row[1], Vector2(right, y), "Right", ACCENT if record and row[0] != "Credits" else TEXT)
+		y += 21 * u
+	y += 8 * u
+	if not game.playing():
+		y = _paint_boards(x, right, y)
 	for row: Array in game.controls():
 		text("gamefont_tiny", row[0], Vector2(x, y), "Left", TEXT)
 		text("gamefont_tiny", row[1], Vector2(right, y), "Right", DIM)
 		y += 18 * u
-	if game.has_method("capsules"):
+	if game.playing() and game.has_method("capsules"):
 		y += 14 * u
 		text("gamefont_small", "Capsules", Vector2(x, y), "Left", ACCENT)
 		y += 24 * u
@@ -234,11 +316,40 @@ func _paint() -> void:
 			text("gamefont_tiny", row[1], Vector2(x + 22 * u, y), "Left", DIM)
 			y += 18 * u
 	var go := Rect2(x, side.end.y - 50 * u, right - x, 38 * u)
-	text("gamefont_tiny", "Free to play", Vector2(side.get_center().x, go.position.y - 20 * u), "Center", DIM)
-	var label := "Play"
+	if _said != "":
+		var lines := wrap_lines("gamefont_tiny", _said, right - x)
+		for i in lines.size():
+			text("gamefont_tiny", lines[i], Vector2(side.get_center().x, go.position.y - (8 + 15 * (lines.size() - i)) * u),
+					"Center", ACCENT)
+	var label := "Play: %d Cr" % int(state.get("cost", 5))
 	if game.playing():
 		label = "Resume" if game.paused else "Pause"
+	elif game.waiting:
+		label = "One moment..."
 	button(go, label, "go", false, true)
+
+
+# Both high score boards, as far as there's room (the title's screen has them
+# whole). Where the next line goes.
+func _paint_boards(x: float, right: float, y: float) -> float:
+	for board: Array in [["This cabinet", "here_scores", "here_place"], ["The galaxy", "galaxy_scores", "galaxy_place"]]:
+		text("gamefont_small", board[0], Vector2(x, y), "Left", ACCENT)
+		y += 20 * u
+		var rows: Array = state.get(board[1], [])
+		var mine := int(state.get(board[2], 0)) if bool(state.get("over", false)) else 0
+		for i in BOARD_ROWS:
+			if i < rows.size():
+				var points := _grouped(int(rows[i][1]))
+				var room: float = right - x - 18 * u - art.text_width("gamefont_tiny", points, u) - 6 * u
+				var color := ACCENT if i + 1 == mine else TEXT
+				text("gamefont_tiny", str(i + 1), Vector2(x + 10 * u, y), "Right", DIM)
+				text("gamefont_tiny", fit_text("gamefont_tiny", str(rows[i][0]), room), Vector2(x + 16 * u, y), "Left", color)
+				text("gamefont_tiny", points, Vector2(right, y), "Right", color)
+			elif i == 0:
+				text("gamefont_tiny", "No one yet", Vector2(x, y), "Left", DIM)
+			y += 15 * u
+		y += 6 * u
+	return y
 
 
 static func _grouped(n: int) -> String:
@@ -258,7 +369,7 @@ func _on_click(id: String, _at: Vector2) -> void:
 			closed.emit()
 		"tube":
 			# (A click in play isn't a pause: too easy to do by mistake.)
-			if not game.playing() or game.paused or game.get("phase") == game.get("SERVE"):
+			if not game.playing() or game.paused or game.serving():
 				game.press()
 		"go":
 			if game.playing() and not game.paused:

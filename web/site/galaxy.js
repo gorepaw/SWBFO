@@ -129,7 +129,7 @@
     ["Progress", ["experience", "level", "quests", "faction_points"]],
     ["Battles", ["kills", "wins", "captures", "medals", "streak"]],
     ["Houses", ["house_total", "house_average"]],
-    ["Casino", ["slots_won", "slots_net_high", "slots_net_low", "slots_pulls", "roulette_won", "roulette_net_high", "roulette_net_low", "roulette_spins"]],
+    ["Casino", ["arcade_brickbreaker", "slots_won", "slots_net_high", "slots_net_low", "slots_pulls", "roulette_won", "roulette_net_high", "roulette_net_low", "roulette_spins"]],
   ];
   const NOTES = {
     experience: "Experience earned in every profession, added up.",
@@ -137,6 +137,7 @@
     faction_points: "Faction Points held now.",
     house_total: "The quality of every piece of decor placed in a house or guild hall, added up. Each player's best house counts.",
     house_average: "The average quality of the decor placed in a house or guild hall with at least 25 pieces. Each player's best house counts.",
+    arcade_brickbreaker: "Each player's best game at the casinos' arcade cabinets.",
     slots_net_low: "The furthest anyone has been down, deepest first.",
     roulette_net_low: "The furthest anyone has been down, deepest first.",
   };

@@ -34,7 +34,7 @@ const GLYPHS := {
 	"8": ["###", "#.#", "###", "#.#", "###"], "9": ["###", "#.#", "###", "..#", "###"],
 	"+": ["...", ".#.", "###", ".#.", "..."], "-": ["...", "...", "###", "...", "..."],
 	"!": ["#", "#", "#", ".", "#"], ".": [".", ".", ".", ".", "#"], ":": [".", "#", ".", "#", "."],
-	" ": ["..", "..", "..", "..", ".."],
+	"'": ["#", "#", ".", ".", "."], " ": ["..", "..", "..", "..", ".."],
 }
 
 var image := Image.create_empty(W, H, false, Image.FORMAT_L8)
@@ -73,6 +73,13 @@ func art(rows: Array, x: int, y: int, scale := 1, lit := true) -> void:
 				end += 1
 			box(x + i * scale, y + j * scale, (end - i) * scale, scale, lit)
 			i = row.find("#", end)
+
+
+# As much of `value` as fits in `width`.
+static func fitted(value: String, width: int) -> String:
+	while text_width(value) > width:
+		value = value.left(value.length() - 1)
+	return value
 
 
 static func text_width(value: String, scale := 1) -> int:

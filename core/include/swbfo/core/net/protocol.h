@@ -8,6 +8,7 @@
 #include <variant>
 #include <vector>
 
+#include "swbfo/core/arcade.h"
 #include "swbfo/core/chat.h"
 #include "swbfo/core/city_battle.h"
 #include "swbfo/core/conquest.h"
@@ -23,7 +24,7 @@ namespace swbfo::core::net {
 // Every packet starts with a magic number, the protocol version and a message
 // type. Peers drop packets with another version. Bump it on any wire change.
 inline constexpr uint16_t protocol_magic = 0x4D53;  // "SM"
-inline constexpr uint16_t protocol_version = 172;
+inline constexpr uint16_t protocol_version = 173;
 // BoltState/Impact::weapon: a placed trap's shot, from that weapon slot
 // (drawn from the trap, not its owner's gun). From spit_weapon_base
 // (npc_special.h) up to the explosion sentinels, a creature's spit instead.
@@ -823,6 +824,12 @@ struct ServiceRequest {
         // Bind the rescue beacon to the starport you stand in (admin report
         // 275; StarportArea): it takes you there instead of Mos Eisley's.
         beacon_bind = 32,
+        // The arcade cabinets (arcade.h, server_arcade.cpp), at one: its high
+        // scores (answered with an ArcadeSync), and a play paid for, `amount`
+        // the last ArcadeSync's `game`. (Sent until a game with another
+        // number comes: the same one again starts and costs nothing.)
+        arcade_open = 33,
+        arcade_play = 34,
     };
     uint8_t action = 0;
     std::string id;
@@ -1194,6 +1201,49 @@ struct SabaccSync {
 
 struct SabaccAck {
     uint32_t revision = 0;
+};
+
+// The arcade cabinets (arcade.h). Server -> client: the game you paid for,
+// and the high scores of the cabinet you stand at (`here`; empty: none) and
+// of every one. Sent until acked.
+struct ArcadeSync {
+    struct Line {
+        std::string name;
+        int64_t score = 0;
+        friend bool operator==(const Line&, const Line&) = default;
+    };
+    uint32_t revision = 0;
+    uint32_t game = 0;  // your play's number, one up each time (0: none yet)
+    uint64_t seed = 0;
+    std::string cabinet;  // where it was paid for, as `here`
+    bool over = false;
+    int64_t score = 0;    // over: what it came to
+    uint8_t here_place = 0, galaxy_place = 0;  // over: the places it took (1: first, 0: none)
+    std::string here;
+    std::vector<Line> here_scores, galaxy_scores;  // best first, arcade_board_size of each
+    int64_t best = 0;  // your own, at any cabinet
+    std::string note;  // why a play didn't start
+};
+
+struct ArcadeAck {
+    uint32_t revision = 0;
+};
+
+// Client -> server: what you did in your game's steps from `first` on
+// (arcade_step), sent again until an ArcadeProgress says they're played.
+struct ArcadeInput {
+    uint32_t game = 0;
+    uint32_t first = 0;
+    std::vector<uint16_t> steps;  // at most max_arcade_input
+};
+inline constexpr size_t max_arcade_input = 400;
+
+// Server -> client: how far the server has played your game.
+struct ArcadeProgress {
+    uint32_t game = 0;
+    uint32_t steps = 0;
+    int64_t score = 0;
+    bool over = false;
 };
 
 // Server -> client: a Snapshot as the server sends it (docs/BACKEND.md). The
@@ -2175,7 +2225,8 @@ using Message = std::variant<Hello, Welcome, Refused, InputBatch, Snapshot, Good
                              ContainerRequest, ContainerSync, ResourceRequest, ResourceReply, TargetRequest,
                              VendorRequest, VendorSync, GroupSync, GroupAck, GroupRequest, BugShotPart,
                              BugShotAck, PlayerReportSend, SiteShotSend, SocialSync, SocialAck,
-                             HubEditRequest, HubEditReply, HubPlaceMoved, CityQuestRequest, CityQuestSync>;
+                             HubEditRequest, HubEditReply, HubPlaceMoved, CityQuestRequest, CityQuestSync,
+                             ArcadeSync, ArcadeAck, ArcadeInput, ArcadeProgress>;
 
 std::vector<uint8_t> encode(const Message& message);
 // Throws PacketError on malformed packets or another protocol version.

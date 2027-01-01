@@ -172,6 +172,7 @@ void fill_database(SqliteCharacterStore& store, int64_t now) {
     // Records from before the peak and trough were kept: they start from the net (and 0).
     store.set_extra(rex, "slots_lifetime", "10 100 160");    // net +60
     store.set_extra(rex, "roulette_lifetime", "4 40 0");     // net -40
+    store.set_extra(rex, "arcade_brickbreaker", "4210 3");   // (the best of 3 plays)
 
     const PersistentId gm = make("Admin_Person", 99999, 999999);  // a Game Master: left out
     store.set_extra(gm, "gm", "1");
@@ -306,6 +307,8 @@ void test_export() {
                         "{\"name\":\"rex\",\"faction\":\"republic\",\"value\":60}]"));
         CHECK(has(json, "\"id\":\"slots_net_low\",\"title\":\"Slot machine lowest net\",\"unit\":\"Cr\",\"entries\":"
                         "[{\"name\":\"Han_Solo\",\"faction\":\"rebellion\",\"value\":-2000}]"));
+        CHECK(has(json, "\"id\":\"arcade_brickbreaker\",\"title\":\"Brickbreaker high score\",\"unit\":\"points\",\"entries\":"
+                        "[{\"name\":\"rex\",\"faction\":\"republic\",\"value\":4210}]"));
         CHECK(has(json, "\"id\":\"roulette_spins\",\"title\":\"Roulette spins\",\"unit\":\"spins\",\"entries\":"
                         "[{\"name\":\"rex\",\"faction\":\"republic\",\"value\":4}]"));
         CHECK(has(json, "\"id\":\"roulette_won\",\"title\":\"Roulette winnings\",\"unit\":\"Cr\",\"entries\":[]"));
