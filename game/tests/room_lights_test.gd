@@ -20,6 +20,12 @@ func _check(ok: bool, what: String) -> void:
 		_failures += 1
 
 
+# How many of a room's surfaces have their second pass.
+func _passes(surfaces: Array) -> int:
+	return surfaces.filter(func(m: ShaderMaterial) -> bool:
+			return m.next_pass != null and (m.next_pass as ShaderMaterial).shader == SwgBuilding.LIGHTS_SHADERS[m.shader]).size()
+
+
 func _process(_delta: float) -> bool:
 	var building := SwgBuilding.load_lit(FILE)
 	root.add_child(building)
@@ -95,6 +101,48 @@ func _process(_delta: float) -> bool:
 	var sun := DirectionalLight3D.new()
 	Lighting._register(Environment.new(), sun, Lighting.Kind.SWG)
 	_check(sun.light_cull_mask == RoomLights.OUTDOOR_LIGHTS, "the sun doesn't light the rooms' people")
+	# The rooms themselves: on their own layer, off the sun's.
+	var cells := 0
+	var apart := 0
+	for part: MeshInstance3D in building.find_children("*", "MeshInstance3D", true, false):
+		for s in part.mesh.get_surface_count():
+			var cell := part.get_surface_override_material(s) as ShaderMaterial
+			if cell != null and SwgBuilding.LIGHTS_SHADERS.has(cell.shader):
+				cells += 1
+				apart += int(part.layers == SwgBuilding.INTERIOR_LAYER)
+	_check(cells > 0 and apart == cells, "the rooms' surfaces (%d) are on their own layer" % cells)
+	_check(SwgBuilding.INTERIOR_LAYER & RoomLights.OUTDOOR_LIGHTS == 0, "the sun doesn't light the rooms")
+	var blast := OmniLight3D.new()  # (as Bf2Effects makes one)
+	_check(blast.light_cull_mask & SwgBuilding.INTERIOR_LAYER != 0, "a blast's light does")
+	# It's drawn on the rooms it reaches, with the surface's own texture, and
+	# on no others; not once it has gone.
+	blast.omni_range = 0.5
+	blast.add_to_group(RoomLights.MOVING)
+	root.add_child(blast)
+	blast.global_position = building.global_transform * ((f[0] + f[1] + f[2]) / 3.0 + Vector3.UP)
+	var by_room: Array = building.get_meta(SwgBuilding.SURFACES)
+	_check(_passes(by_room[3]) == 0, "a room no light reaches is drawn once")
+	room_lights.light_rooms(list, self, 0.016)
+	_check(by_room[3].size() > 0 and _passes(by_room[3]) == by_room[3].size(), "a blast lights its room's surfaces")
+	var first: ShaderMaterial = by_room[3][0]
+	_check(first.next_pass.get_shader_parameter("albedo_texture") == first.get_shader_parameter("albedo_texture"),
+			"in their own texture")
+	var others := 0
+	for room in by_room.size():
+		if not (building.get_meta(SwgBuilding.ROOMS)[room] as AABB).grow(0.5).has_point(
+				building.global_transform.affine_inverse() * blast.global_position):
+			others += _passes(by_room[room])
+	_check(others == 0, "and no farther room's")
+	blast.visible = false
+	room_lights.light_rooms(list, self, 0.5)
+	_check(_passes(by_room[3]) > 0, "it's kept a moment past the blast")
+	room_lights.light_rooms(list, self, 0.6)
+	_check(_passes(by_room[3]) == 0, "then drawn once again")
+	blast.visible = true
+	room_lights.light_rooms(list, self, 0.016)
+	room_lights.clear()
+	_check(_passes(by_room[3]) == 0, "and when the world's gone")
+	blast.free()
 	sun.free()
 
 	room_lights.clear()

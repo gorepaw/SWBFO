@@ -146,6 +146,22 @@ doesn't respond to the sun at all.
   rain shadows (its `rainshadow` regions: Kamino's stations, Hoth's
   hangars, Mygeeto's and Mustafar's buildings; exported with its weather)
   count as a room for the air and the sound.
+- **Moving lights in rooms** (`swg_cell_lights.gdshader`,
+  `RoomLights.light_rooms`): laser fire, muzzle flashes, lightsabers,
+  explosions and performers light a Galaxies building's walls, floors and
+  furniture. The cell shader is unshaded, so they did nothing there. Each
+  such light is in the group `RoomLights.MOVING`; while one reaches a room,
+  that room's surfaces are drawn a second time, adding only those lights. A
+  room none reaches is drawn once, and looks as Galaxies lit it to the pixel.
+  (A lit cell shader in one pass would have darkened every corner with SSAO,
+  or lost the scorch marks.) Rooms are on render layer 8, which the sun,
+  moon and street lamps skip. The lights cast no shadows, so one can show
+  through a thin wall, as it does on people.
+- **A performer's pool of light** (`field_effects.gd`, `POOL_*`): an
+  Entertainer's effects are sprites and light nothing, so a soft spot shines
+  down on them, about 5 m across the floor each way, in the effects' colors.
+  Performers together share it out, and a flourish pulses it. The rest of a
+  cantina stays dim.
 - **People in rooms** (`room_lights.gd`): anyone standing in a room (us,
   players, NPCs, creatures, and what they carry) is lit by that room's
   Galaxies lights, as its walls are, not by the sun and sky. Before this
@@ -253,7 +269,7 @@ the new Ultra when it loads (`Settings._carry_preset`).
    High and Ultra, off in Low and Medium). The 24 bolts nearest the camera
    each carry a light of their colour (5 m, no shadow), moved to them each
    frame (`Bf2Effects._light_bolts`). They light lit materials only: on
-   Galaxies the terrain, building exteriors and people; on Battlefront's
+   Galaxies the terrain, buildings inside and out, and people; on Battlefront's
    maps, whose ground and props are baked, only the soldiers and vehicles.
    Spectators' bolts and beams carry none.
 

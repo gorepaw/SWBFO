@@ -536,7 +536,11 @@ static func _light_furniture(node: Node3D, building: Node3D, building_file: Stri
 		while at != node:
 			in_node = (at as Node3D).transform * in_node
 			at = at.get_parent()
-		SwgBuilding.apply_cell_lighting(mesh, list[cell], to_building * in_node)
+		var surfaces := SwgBuilding.apply_cell_lighting(mesh, list[cell], to_building * in_node)
+		if not building.has_meta(SwgBuilding.FURNITURE):
+			building.set_meta(SwgBuilding.FURNITURE, {})
+		var furniture: Dictionary = building.get_meta(SwgBuilding.FURNITURE)
+		(furniture.get_or_add(cell, []) as Array).append_array(surfaces)
 
 
 # Loops a creature's idle clip, from a moment of its own (by `seed`), so

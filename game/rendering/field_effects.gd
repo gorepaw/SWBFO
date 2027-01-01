@@ -93,6 +93,27 @@ const ENTERTAINER_EFFECTS := "res://imported_assets/effects/swg_entertainer/"
 const AUDIENCE_LIGHTS := "pt_entertainer_colorlights_a1.json"
 const LIGHTS_HEIGHT := 0.9  # m over the ground (their 2 m flashes half under it, lower)
 const PERFORMER_EFFECTS := {"dance": "pt_entertainer_colorlights.json", "music": "pt_entertainer_dazzle_a1.json"}
+# And a pool of light round the performer, in those effects' colors (they're
+# sprites, which light nothing): on the floor and whoever's near,
+# small enough that a dim cantina stays dim past it. A dancer's goes slowly
+# from color to color; a musician's glimmers. A flourish (FLOURISH) is a
+# pulse of it. Performers near each other share the light out, so a full
+# stage has more colors, not a washed-out room.
+# It shines down from over them: a light beside them lit the ceiling most.
+const POOL_HEIGHT := 3.8     # m over their feet (no shadows: a low ceiling's no matter)
+const POOL_RANGE := 7.0      # m
+const POOL_ANGLE := 52.0     # degrees to its edge, 4.9 m out on the floor
+const POOL_ENERGY := 5.0
+const POOL_STEP := 1.6       # s from one color to the next
+const POOL_TOGETHER := 6.0   # m: performers this near share
+const POOL_COLORS := {
+	"dance": [Color(1.0, 0.35, 0.35), Color(0.4, 0.6, 1.0), Color(1.0, 0.4, 0.85), Color(0.4, 1.0, 0.75), Color(1.0, 0.85, 0.4)],
+	"music": [Color(1.0, 0.86, 0.6), Color(1.0, 0.62, 0.5), Color(0.86, 0.6, 1.0)],
+}
+const FLOURISH := "ent_flourish"
+const FLOURISH_ENERGY := 2.0  # times brighter on top, at its start
+const FLOURISH_TIME := 1.4    # s it takes to settle
+const RoomLights = preload("res://rendering/room_lights.gd")
 const SwgParticles = preload("res://rendering/swg_particles.gd")
 # A Musician's song (their choice: /startmusic, core/performance.h), heard
 # from them: Galaxies' sample of that song's part for their instrument
@@ -236,6 +257,7 @@ func _kit(root: Node3D, kind: String, at: Vector3) -> bool:
 		lamp.omni_range = float(spec[2])
 		lamp.light_energy = 1.4
 		lamp.shadow_enabled = false
+		lamp.add_to_group(RoomLights.MOVING)
 		lamp.distance_fade_enabled = true
 		lamp.distance_fade_begin = 60.0
 		lamp.distance_fade_length = 20.0
@@ -413,6 +435,10 @@ func update(field: Dictionary, positions: Dictionary, own: int, delta: float) ->
 			aura = _aura_node(str(p.get("style", "dance")), float(p.get("radius", 14.0)))
 			_auras[e] = aura
 		aura.global_position = (positions[e] as Vector3) + Vector3(0, 0.08, 0)
+		var act: Dictionary = (field.get("actions", {}) as Dictionary).get(e, {})
+		if str(act.get("action", "")) == FLOURISH and int(act.get("serial", 0)) != int(aura.get_meta("flourish", -1)):
+			aura.set_meta("flourish", int(act.get("serial", 0)))
+			aura.set_meta("flourished", _time)
 		if str(p.get("style", "")) == "music":
 			_play_song(e, song_file(str(p.get("choice", "")), str(p.get("instrument", ""))),
 					(positions[e] as Vector3) + Vector3(0, 1.2, 0))
@@ -420,6 +446,7 @@ func update(field: Dictionary, positions: Dictionary, own: int, delta: float) ->
 		if not seen.has(e):
 			(_auras[e] as Node).queue_free()
 			_auras.erase(e)
+	_light_pools()
 	for e: int in _songs.keys():
 		if not seen.has(e) or str((performers.get(e, {}) as Dictionary).get("style", "")) != "music":
 			(_songs[e] as Node).queue_free()
@@ -533,8 +560,53 @@ func _aura_node(style: String, radius: float) -> Node3D:
 			if str(emitter.name) == "beams":
 				emitter.free()
 		root.add_child(own)
+	root.add_child(_pool(style))
 	_root.add_child(root)
 	return root
+
+
+# The light round a performer (POOL_*), lit by _light_pools.
+func _pool(style: String) -> SpotLight3D:
+	var pool := SpotLight3D.new()
+	pool.name = "Pool"
+	pool.set_meta("colors", POOL_COLORS.get(style, POOL_COLORS["dance"]))
+	pool.set_meta("glimmer", 0.18 if style == "music" else 0.0)
+	pool.position.y = POOL_HEIGHT
+	pool.rotation.x = -PI / 2
+	pool.spot_range = POOL_RANGE
+	pool.spot_angle = POOL_ANGLE
+	pool.spot_angle_attenuation = 0.7  # (soft toward its edge)
+	pool.add_to_group(RoomLights.MOVING)
+	pool.light_energy = 0.0
+	pool.light_specular = 0.3
+	pool.shadow_enabled = false
+	pool.distance_fade_enabled = true
+	pool.distance_fade_begin = 50.0
+	pool.distance_fade_length = 15.0
+	return pool
+
+
+# Each performer's light as it is now: its color, each on its own place in
+# the round of them, its flourish, and its share of the light where they
+# stand together.
+func _light_pools() -> void:
+	for e: int in _auras:
+		var aura: Node3D = _auras[e]
+		var pool := aura.get_node_or_null(^"Pool") as SpotLight3D
+		if pool == null:
+			continue
+		var together := 0
+		for other: Node3D in _auras.values():
+			if other.global_position.distance_to(aura.global_position) <= POOL_TOGETHER:
+				together += 1
+		var colors: Array = pool.get_meta("colors")
+		var at := _time / POOL_STEP + float(e % 97) * 0.618 * colors.size()
+		pool.light_color = (colors[int(at) % colors.size()] as Color).lerp(
+				colors[(int(at) + 1) % colors.size()], smoothstep(0.0, 1.0, fmod(at, 1.0)))
+		var glimmer := float(pool.get_meta("glimmer")) * sin(at * 9.0) * sin(at * 5.3)
+		var since := _time - float(aura.get_meta("flourished", -INF))
+		var pulse := FLOURISH_ENERGY * pow(maxf(0.0, 1.0 - since / FLOURISH_TIME), 2.0)
+		pool.light_energy = POOL_ENERGY * (1.0 + glimmer + pulse) / pow(maxf(together, 1), 0.8)
 
 
 func _entertainer_effect(file: String) -> Node3D:

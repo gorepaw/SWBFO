@@ -1,7 +1,8 @@
 # Galaxies lights whoever stands in a building's room by that room's own
 # lights (its cell's ambient, parallel and point lights, from the building's
 # sidecar), as it lights the room's walls. The walls do it in their shader
-# (swg_cell.gdshader, unshaded); people, their gear and creatures are lit by
+# (swg_cell.gdshader, unshaded; laser fire, lightsabers and explosions are
+# added by swg_cell_lights.gdshader); people, their gear and creatures are lit by
 # Godot's lights, and indoors those were the sun, shadowed by the roof, and
 # the sky's ambient: they stood near black in rooms drawn bright round them.
 #
@@ -21,7 +22,13 @@
 #
 #   var room_lights := RoomLights.new()
 #   room_lights.update(near_buildings, models, camera_position)  # a few times a second
+#   room_lights.light_rooms(near_buildings, tree, delta)          # every frame
 #   room_lights.clear()                                           # the world's gone
+#
+# The rooms themselves take the world's moving lights (laser fire, muzzle
+# flashes, lightsabers, explosions, performers: whoever makes one puts it in
+# MOVING) as a second pass over their surfaces, drawn only while one of them
+# reaches the room (light_rooms).
 extends RefCounted
 
 const SwgBuilding = preload("res://rendering/swg_building.gd")
@@ -36,17 +43,20 @@ const FIRST_SHIP_SLOT := 8
 const SHIP_SLOTS := 4
 const ALL_SHIP_SLOTS := ((1 << SHIP_SLOTS) - 1) << FIRST_SHIP_SLOT
 # What the outside's lights light (the sun, the moon, street lamps): all but
-# the rooms' people and what's inside the capital ships.
-const OUTDOOR_LIGHTS := 0xFFFFF & ~ALL_SLOTS & ~ALL_SHIP_SLOTS
+# the rooms, their people and what's inside the capital ships.
+const OUTDOOR_LIGHTS := 0xFFFFF & ~ALL_SLOTS & ~ALL_SHIP_SLOTS & ~SwgBuilding.INTERIOR_LAYER
 # The layers set_layers moves a model between.
 const MOVABLE := WORLD_LAYER | ALL_SLOTS | ALL_SHIP_SLOTS
 const PARALLEL_FAR := 60.0   # m a parallel light's spot stands back from its room's middle
 const POINT_FAINT := 0.02    # a point light reaches as far as it adds this much (sRGB)
+const MOVING := &"moving_lights"  # the group of the lights rooms take
+const LIT_HOLD := 1.0        # s a room keeps its second pass past the last of them
 const BODY_MIDDLE := 0.9     # m over someone's feet that's tested for the room they're in
 
 var _slots: Array[String] = []   # each slot's room ("" free)
 var _rooms := {}                 # a room's key -> [building, room index]
 var _rigs := {}                  # a room's key -> its lights (a Node3D in its building)
+var _reached := {}               # a room's key -> [s since a moving light reached it, its surfaces]
 var _lit := {}                   # a model's instance id -> it, while on a slot's layer
 
 
@@ -99,8 +109,59 @@ func update(buildings: Array[Node3D], models: Array[Node3D], camera: Vector3) ->
 			_lit.erase(id)
 
 
+# Draws the rooms of `buildings` that a moving light reaches with what it adds
+# to them, and those none has for LIT_HOLD s without.
+func light_rooms(buildings: Array[Node3D], tree: SceneTree, delta: float) -> void:
+	for key: String in _reached:
+		_reached[key][0] += delta
+	if not buildings.is_empty():
+		for node: Node in tree.get_nodes_in_group(MOVING):
+			var light := node as Light3D
+			if light == null or light.light_energy < 0.01 or not light.is_visible_in_tree():
+				continue
+			var reach := light.get_param(Light3D.PARAM_RANGE)
+			for building in buildings:
+				var far := float(building.get_meta(SwgBuilding.ROOMS_REACH, INF)) + reach
+				if building.global_position.distance_squared_to(light.global_position) > far * far:
+					continue
+				var at := building.global_transform.affine_inverse() * light.global_position
+				var rooms: Array = building.get_meta(SwgBuilding.ROOMS)
+				for room in rooms.size():
+					if (rooms[room] as AABB).grow(reach).has_point(at):
+						_reach(building, room)
+	for key: String in _reached.keys():
+		if float(_reached[key][0]) > LIT_HOLD:
+			_take_lights(key, false)
+			_reached.erase(key)
+
+
+func _reach(building: Node3D, room: int) -> void:
+	var key := "%d:%d" % [building.get_instance_id(), room]
+	if _reached.has(key):
+		_reached[key][0] = 0.0
+		return
+	var surfaces: Array = (building.get_meta(SwgBuilding.SURFACES) as Array)[room].duplicate()
+	var cell: int = (building.get_meta(SwgBuilding.ROOM_CELLS) as Array)[room]
+	surfaces.append_array((building.get_meta(SwgBuilding.FURNITURE, {}) as Dictionary).get(cell, []))
+	_reached[key] = [0.0, surfaces]
+	_take_lights(key, true)
+
+
+# (Copies of a building share their materials: one's drawn with its lights
+# while any of them is reached.)
+func _take_lights(key: String, on: bool) -> void:
+	for material: ShaderMaterial in _reached[key][1]:
+		var users := int(material.get_meta(&"lit_rooms", 0)) + (1 if on else -1)
+		material.set_meta(&"lit_rooms", users)
+		if users == (1 if on else 0):
+			SwgBuilding.light_surface(material, on)
+
+
 # Everyone back on the world's layer and every room's lights gone.
 func clear() -> void:
+	for key: String in _reached:
+		_take_lights(key, false)
+	_reached.clear()
 	for model: Variant in _lit.values():
 		if is_instance_valid(model):
 			set_layers(model as Node, WORLD_LAYER)
@@ -212,7 +273,7 @@ static func make_rig(bounds: AABB, lights: Array) -> Node3D:
 	probe.box_projection = true
 	probe.blend_distance = 0.25
 	probe.update_mode = ReflectionProbe.UPDATE_ONCE
-	probe.cull_mask = WORLD_LAYER  # (what it reflects: the room)
+	probe.cull_mask = WORLD_LAYER | SwgBuilding.INTERIOR_LAYER  # (what it reflects: the room)
 	probe.reflection_mask = 0
 	probe.ambient_mode = ReflectionProbe.AMBIENT_COLOR
 	var ambient_color := _color_energy(ambient)

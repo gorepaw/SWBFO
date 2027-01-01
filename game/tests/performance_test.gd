@@ -1,7 +1,8 @@
 # What an Entertainer performs, drawn and heard (core/performance.h): a
 # Dancer's chosen dance plays its own Galaxies loop (soldier.gd), and a
 # Musician's song plays their instrument's part from where they stand,
-# at the wall clock's place in it (field_effects.gd).
+# at the wall clock's place in it (field_effects.gd). Each has a pool of
+# light, shared out where they stand together, that a flourish pulses.
 #
 #   godot --headless --path game --script res://tests/performance_test.gd
 #
@@ -50,6 +51,10 @@ func _init() -> void:
 	_check(FieldEffects.song_file("", "instrument_mandoviol") == "song01_mand_main_lp.wav", "the first song by default")
 
 
+func _pool(performer: int) -> SpotLight3D:
+	return (_effects._auras[performer] as Node).get_node_or_null(^"Pool") as SpotLight3D
+
+
 func _process(delta: float) -> bool:
 	_frame += 1
 	var dancer := {"position": Vector3.ZERO, "velocity": Vector3.ZERO, "yaw": 0.0, "pitch": 0.0, "alive": true,
@@ -69,6 +74,19 @@ func _process(delta: float) -> bool:
 			"the musician plays song 3's kloo horn part")
 	_check(song != null and song.global_position.distance_to(Vector3(3, 1.2, 0)) < 0.01, "heard from the musician")
 	_check(not _effects._songs.has(8), "a dancer plays no song")
+	# Their light: each has one, dimmer together than alone; a flourish pulses it once.
+	var both := _pool(8)
+	_check(_pool(7) != null and both != null and both.light_energy > 0.0, "each performer lights the floor round them")
+	var near := {7: Vector3(1, 0, 0), 8: Vector3(-1, 0, 0)}
+	_effects.update(field, near, 0, 0.0)
+	var shared := _pool(8).light_energy
+	_check(shared < FieldEffects.POOL_ENERGY * 0.7, "two together share it out (%.2f)" % shared)
+	field["actions"] = {8: {"action": FieldEffects.FLOURISH, "serial": 4}}
+	_effects.update(field, near, 0, 0.0)
+	_check(_pool(8).light_energy > shared * 2.5, "a flourish pulses it (%.2f)" % _pool(8).light_energy)
+	_effects.update(field, near, 0, FieldEffects.FLOURISH_TIME + 0.1)
+	_check(is_equal_approx(_pool(8).light_energy, shared), "once (%.2f)" % _pool(8).light_energy)
+	field.erase("actions")
 	# A new song starts again; leaving stops it.
 	field["performers"][7]["choice"] = "song19"
 	_effects.update(field, {7: Vector3(3, 0, 0), 8: Vector3(-3, 0, 0)}, 0, delta)

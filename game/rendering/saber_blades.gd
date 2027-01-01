@@ -12,6 +12,8 @@
 #   blades.update(delta)                  # each frame
 extends RefCounted
 
+const RoomLights = preload("res://rendering/room_lights.gd")
+
 const BLADE_LENGTH := 1.0   # m (Battlefront's LightSaberLength, every saber's)
 const BLADE_WIDTH := 0.08   # m (LightSaberWidth): the strip's half width
 const IGNITE_TIME := 0.18   # s the blade takes to grow out
@@ -114,6 +116,7 @@ func attach(weapon: Node3D, colour: String) -> void:
 		light.omni_range = LIGHT_RANGE
 		light.shadow_enabled = false
 		light.position = Vector3(0, 0, BLADE_LENGTH * 0.5)
+		light.add_to_group(RoomLights.MOVING)  # (lights a building's rooms)
 		point.add_child(light)
 		var trail := MeshInstance3D.new()
 		trail.name = "SaberTrail"

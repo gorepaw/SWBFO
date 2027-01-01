@@ -817,6 +817,7 @@ func step_frame(delta: float) -> void:
 			SwgCity.update_doors(_near_doors, people, delta)
 		_indoors = not _near_rooms.is_empty() \
 				and SwgBuilding.update_exteriors(_near_rooms, _camera.global_position, _view_pivot)
+		_room_lights.light_rooms(_near_rooms, get_tree(), delta)  # (laser fire, explosions)
 		_room_wait -= delta
 		if _room_wait <= 0.0:
 			_room_wait = ROOM_REFRESH

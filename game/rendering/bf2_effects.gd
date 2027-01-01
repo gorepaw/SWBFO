@@ -310,6 +310,7 @@ func _make_projectile(look: Dictionary) -> Node3D:
 				light.light_color = look.get("light_color", look.get("color", Color.WHITE))
 				light.omni_range = light_radius
 				light.light_energy = 1.2
+				light.add_to_group(Lighting.RoomLights.MOVING)  # (lights a building's rooms)
 				pivot.add_child(light)
 			_parent.add_child(pivot)
 			return pivot
@@ -541,6 +542,7 @@ func _light_bolts() -> void:
 		lamp.light_energy = BOLT_LIGHT_ENERGY
 		lamp.light_specular = 0.6
 		lamp.shadow_enabled = false
+		lamp.add_to_group(Lighting.RoomLights.MOVING)  # (lights a building's rooms)
 		_parent.add_child(lamp)
 		_bolt_lamps.append(lamp)
 	for k in _bolt_lamps.size():
@@ -672,6 +674,7 @@ func spawn_muzzle_flash(position: Vector3, direction: Vector3, look: Dictionary,
 		light.omni_range = light_radius * 1.5
 		light.light_energy = energy
 		light.position = forward * 0.15
+		light.add_to_group(Lighting.RoomLights.MOVING)  # (lights a building's rooms)
 		node.add_child(light)
 	var mesh_life := maxf(FLASH_MIN_TIME, float(look.get("flash_length", 0.025)) * 2.0)
 	var entry := {"node": node, "light": light, "age": 0.0, "mesh_life": mesh_life,
@@ -750,6 +753,7 @@ func spawn_explosion(position: Vector3, normal: Vector3, radius: float, effect_n
 	light.omni_range = maxf(light_radius, radius * 3.0)
 	light.light_energy = energy
 	light.position = position + normal.normalized() * 0.6
+	light.add_to_group(Lighting.RoomLights.MOVING)  # (lights a building's rooms)
 	_parent.add_child(light)
 	_flashes.append({"node": null, "light": light, "age": 0.0, "mesh_life": 0.0,
 			"light_life": 0.55, "light_energy": energy})

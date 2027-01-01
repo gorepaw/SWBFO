@@ -8,6 +8,20 @@ const CELL_SHADER = preload("res://rendering/swg_cell.gdshader")
 const CELL_ALPHA_SHADER = preload("res://rendering/swg_cell_alpha.gdshader")
 const CELL_CUTOUT_SHADER = preload("res://rendering/swg_cell_cutout.gdshader")
 const ADD_SHADER = preload("res://rendering/swg_add.gdshader")
+# A room's second pass: what laser fire, lightsabers, explosions and
+# performers add to it (light_surface; only while one reaches it, RoomLights'
+# light_rooms: every room drawn twice cost about 1 ms a frame). By its first
+# pass's shader.
+const LIGHTS_SHADERS := {
+	CELL_SHADER: preload("res://rendering/swg_cell_lights.gdshader"),
+	CELL_ALPHA_SHADER: preload("res://rendering/swg_cell_lights_alpha.gdshader"),
+	CELL_CUTOUT_SHADER: preload("res://rendering/swg_cell_lights_cutout.gdshader"),
+}
+const LIGHTS_PASS := "swg_lights_pass"   # meta on a surface's material: its second pass, once it's had one
+const SURFACES := "swg_room_surfaces"    # meta: by room, its surfaces' materials (Array[ShaderMaterial])
+const FURNITURE := "swg_room_furniture"  # meta: by cell, its furniture's (on the building placed: SwgCity)
+const ROOM_CELLS := "swg_room_cells"     # meta: the cell each of ROOMS is
+const INTERIOR_LAYER := 1 << 7  # what rooms are drawn on: the sun, moon and street lamps don't light it (RoomLights.OUTDOOR_LIGHTS)
 const MAX_CELL_LIGHTS := 8  # per kind; matches the shader
 
 
@@ -28,21 +42,23 @@ static func load_lit(path: String) -> Node3D:
 	var exits: Array = []  # and the planes of their doorways out to the street (Array[Plane])
 	var beyond: Array[NodePath] = []  # parts of rooms out past the outside (BEYOND)
 	var room_cells: Array[int] = []  # and the cell each of rooms is
+	var surfaces: Array = []  # and its surfaces' materials
 	var parts := cell_parts(building, cells)
 	for i in cells.size():
 		var cell: Dictionary = cells[i]
 		var mesh := parts[i].get("mesh") as MeshInstance3D
 		if mesh != null and i > 0:  # cell 0 is the outside, lit by the sun
-			apply_cell_lighting(mesh, cell)
+			var drawn := apply_cell_lighting(mesh, cell)
 			var bounds := _in_building(building, mesh) * mesh.get_aabb()
 			var past := parts[i].get("beyond") as MeshInstance3D
 			if past != null:
-				apply_cell_lighting(past, cell)
+				drawn.append_array(apply_cell_lighting(past, cell))
 				bounds = bounds.merge(_in_building(building, past) * past.get_aabb())  # (the room's whole)
 				past.visible = false  # (until the camera's in one of its rooms: update_exteriors)
 				beyond.append(building.get_path_to(past))
 			rooms.append(bounds)
 			room_cells.append(i)
+			surfaces.append(drawn)
 			floors.append(_floor_of(building, parts[i].get("floor") as MeshInstance3D))
 			room_lights.append(cell["lights"])
 			open_rooms.append(bool(cell.get("can_see_parent", false)))
@@ -58,6 +74,8 @@ static func load_lit(path: String) -> Node3D:
 		building.set_meta(ROOMS, rooms)
 		building.set_meta(FLOORS, floors)
 		building.set_meta(ROOM_LIGHTS, room_lights)
+		building.set_meta(SURFACES, surfaces)
+		building.set_meta(ROOM_CELLS, room_cells)
 		building.set_meta(OPEN_ROOMS, open_rooms)
 		building.set_meta(ROOM_EXITS, exits)
 		building.set_meta(INNER_DOORWAYS, _inner_doorways(layout))
@@ -923,9 +941,12 @@ static func draw_additive(model: Node) -> void:
 
 # Replaces each surface's material with the cell shader and the cell's lights.
 # `to_building` takes the mesh's space to the building's (furniture in it;
-# a cell's own mesh is in the building's already).
+# a cell's own mesh is in the building's already). Returns its surfaces'
+# materials (light_surface).
 static func apply_cell_lighting(mesh: MeshInstance3D, cell: Dictionary,
-		to_building := Transform3D.IDENTITY) -> void:
+		to_building := Transform3D.IDENTITY) -> Array[ShaderMaterial]:
+	var made: Array[ShaderMaterial] = []
+	mesh.layers = INTERIOR_LAYER
 	var ambient := Vector3.ZERO
 	var parallel_direction := PackedVector3Array()
 	var parallel_color := PackedVector3Array()
@@ -984,7 +1005,27 @@ static func apply_cell_lighting(mesh: MeshInstance3D, cell: Dictionary,
 		material.set_shader_parameter("point_color", point_color)
 		material.set_shader_parameter("point_attenuation", point_attenuation)
 		material.set_shader_parameter("to_building", Projection(to_building))
+		made.append(material)
 		mesh.set_surface_override_material(surface, material)
+	return made
+
+
+# Draws a room's surface (one of apply_cell_lighting's) with what the moving
+# lights add to it, or without.
+static func light_surface(material: ShaderMaterial, on: bool) -> void:
+	if not on:
+		material.next_pass = null
+		return
+	if not material.has_meta(LIGHTS_PASS):
+		var lights := ShaderMaterial.new()
+		lights.shader = LIGHTS_SHADERS[material.shader]
+		lights.render_priority = Material.RENDER_PRIORITY_MIN  # (before smoke and glass in front of it)
+		for parameter: String in ["albedo_texture", "albedo_color"]:
+			var value: Variant = material.get_shader_parameter(parameter)
+			if value != null:
+				lights.set_shader_parameter(parameter, value)
+		material.set_meta(LIGHTS_PASS, lights)
+	material.next_pass = material.get_meta(LIGHTS_PASS)
 
 
 
