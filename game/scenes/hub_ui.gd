@@ -33,6 +33,7 @@ const InfoTerminalScreen = preload("res://ui/info_terminal_screen.gd")
 const WelcomeScreen = preload("res://ui/welcome_screen.gd")
 const ConfirmScreen = preload("res://ui/confirm_screen.gd")
 const SlotMachineScreen = preload("res://ui/slot_machine_screen.gd")
+const ArcadeScreen = preload("res://ui/arcade_screen.gd")
 const RouletteScreen = preload("res://ui/roulette_screen.gd")
 const SabaccScreen = preload("res://ui/sabacc_screen.gd")
 const TravelScreen = preload("res://ui/travel_screen.gd")
@@ -169,6 +170,7 @@ var character_name := ""
 var panel_name := ""  # (the status panel's name line: set for every session, where character_name is only for a welcome)
 var _welcome_wait := 0.0
 const WELCOMED_FILE := "user://welcomed.cfg"
+var _arcade_screen: ArcadeScreen  # an arcade game (an "Arcade ..." gambling service)
 var _slot_screen: SlotMachineScreen  # the Lugjack (a "Slot Machine" gambling service)
 var _roulette_screen: RouletteScreen  # the Jubilee Wheel (a "Roulette Wheel" gambling service)
 var _sabacc_screen: SabaccScreen  # Sabacc (a "Sabacc Table" gambling service)
@@ -481,6 +483,11 @@ func setup(layer: CanvasLayer, world_root: Node3D, art: RefCounted, settings: Se
 	_slot_screen.closed.connect(close_all_screens)
 	layer.add_child(_slot_screen)
 
+	_arcade_screen = ArcadeScreen.new(art)
+	_arcade_screen.visible = false
+	_arcade_screen.closed.connect(close_all_screens)
+	layer.add_child(_arcade_screen)
+
 	_roulette_screen = RouletteScreen.new(art)
 	_roulette_screen.visible = false
 	_roulette_screen.service_requested.connect(func(action: int, id: String, amount: int, item_id: int) -> void:
@@ -608,10 +615,11 @@ func has_ui() -> bool:
 	return _terminal_screen != null
 
 
-# A slot machine, roulette wheel or Sabacc table is open (the chat docks
+# A slot machine, roulette wheel, Sabacc table or arcade game is open (the chat docks
 # beside it, and Enter talks).
 func is_gambling_open() -> bool:
 	return (_slot_screen != null and _slot_screen.visible) \
+			or (_arcade_screen != null and _arcade_screen.visible) \
 			or (_roulette_screen != null and _roulette_screen.visible) \
 			or (_sabacc_screen != null and _sabacc_screen.visible)
 
@@ -624,7 +632,7 @@ func gambling_key(event: InputEvent) -> bool:
 
 
 func set_gambling_docked(docked: bool) -> void:
-	for screen: Control in [_slot_screen, _roulette_screen, _sabacc_screen]:
+	for screen: Control in [_slot_screen, _arcade_screen, _roulette_screen, _sabacc_screen]:
 		if screen != null and screen.get("dock_left") != docked:
 			screen.set("dock_left", docked)
 			screen.queue_redraw()
@@ -727,6 +735,7 @@ func is_any_screen_open() -> bool:
 			or (_welcome_screen != null and _welcome_screen.visible) \
 			or (_confirm_screen != null and _confirm_screen.visible) \
 			or (_slot_screen != null and _slot_screen.visible) \
+			or (_arcade_screen != null and _arcade_screen.visible) \
 			or (_roulette_screen != null and _roulette_screen.visible) \
 			or (_sabacc_screen != null and _sabacc_screen.visible) \
 			or (_travel_screen != null and _travel_screen.visible) \
@@ -873,6 +882,10 @@ func _use_aimed(client: Object, picks: Dictionary, aimed: String) -> bool:
 					_slot_screen.credits = int(client.get_player_status().get("credits", 0))
 					_slot_screen.open_machine(str(service["name"]), str(service.get("detail", "")),
 							client.get_slot_machine(), client.get_slot_spin())
+					return true
+				if str(service["kind"]) == "gambling" and str(service["name"]).contains("Arcade") \
+						and _arcade_screen != null:
+					_arcade_screen.open_cabinet(str(service["name"]), str(service.get("detail", "")))
 					return true
 				if str(service["kind"]) == "gambling" and str(service["name"]).contains("Roulette") \
 						and _roulette_screen != null and client.has_method("get_roulette_wheel"):
@@ -1587,6 +1600,8 @@ func _hide_all_screens() -> bool:
 		_confirm_screen.visible = false
 	if _slot_screen != null:
 		_slot_screen.visible = false
+	if _arcade_screen != null:
+		_arcade_screen.visible = false
 	if _roulette_screen != null:
 		_roulette_screen.visible = false
 	if _sabacc_screen != null and _sabacc_screen.visible:
@@ -1720,7 +1735,8 @@ func close_war_screens(own: Vector3) -> bool:
 	if war_zone.is_empty() or not in_war_zone(own):
 		return false
 	var screens: Array = [_terminal_screen, _qm_screen, _vendor_screen, _workbench_screen, _trainer_screen,
-			_bank_screen, _info_screen, _slot_screen, _roulette_screen, _travel_screen]
+			_bank_screen, _info_screen, _slot_screen, _arcade_screen, _roulette_screen,
+			_travel_screen]
 	if _quest_screen != null and _quest_screen.mode != "log":
 		screens.append(_quest_screen)  # (a person's or a terminal's offers)
 	var closed := false
@@ -3978,6 +3994,7 @@ func update_hub(client: Object, world: Node3D, delta: float, pause_visible: bool
 		close_all_screens()
 	if (_trainer_screen != null and _trainer_screen.visible or _bank_screen != null and _bank_screen.visible or _info_screen != null and _info_screen.visible \
 			or _slot_screen != null and _slot_screen.visible or _roulette_screen != null and _roulette_screen.visible \
+			or _arcade_screen != null and _arcade_screen.visible \
 			or _sabacc_screen != null and _sabacc_screen.visible) \
 			and service.is_empty():
 		close_all_screens()

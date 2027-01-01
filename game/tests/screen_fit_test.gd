@@ -27,7 +27,7 @@ const UNCHANGED := [Vector2(1920, 1080), Vector2(1600, 900)]
 const SCALED := [[0.5, Vector2(1920, 1080)], [0.5, Vector2(1360, 768)], [1.25, Vector2(1920, 1080)],
 		[1.25, Vector2(1360, 768)]]
 const SCREENS := [
-	"ability_bar", "bank_screen", "bazaar_screen", "character_creator_screen", "chat_bubbles", "chat_panel",
+	"ability_bar", "arcade_screen", "bank_screen", "bazaar_screen", "character_creator_screen", "chat_bubbles", "chat_panel",
 	"city_battle_hud", "confirm_screen", "container_screen", "datapad_screen", "group_hud", "hub_hud",
 	"info_terminal_screen", "inventory_screen", "keypad_screen", "load_character_screen", "loading_screen",
 	"loot_screen", "pause_menu", "profession_screen", "quartermaster_screen", "quest_screen",
@@ -55,6 +55,7 @@ const PAGES := [
 	["sabacc_screen", "match, a flip card chosen", {"state": SABACC_MATCH, "_selected": 0}],
 	["sabacc_screen", "match, docked", {"state": SABACC_MATCH, "_selected": 0, "dock_left": true}],
 	["slot_machine_screen", "docked", {"dock_left": true}],
+	["arcade_screen", "docked", {"dock_left": true}],
 	# The datapad's Companions tab (bug report 251): long names, a mount, modules, one held back by its owner's level;
 	# the row's text stays clear of its buttons. Then a long-named one's detail.
 	["datapad_screen", "companions, long names", {"_tab": 1, "spec": COMPANIONS_SPEC, "book": COMPANIONS_BOOK,
