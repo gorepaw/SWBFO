@@ -40,8 +40,7 @@ const EMOTE := "all_b_emt_"
 const TALK: Array[String] = ["nod_head_multiple", "shrug_hands", "laugh", "nod_head_once", "belly_laugh",
 		"rub_chin_thoughtful"]
 const ARGUE: Array[String] = ["point_accusingly", "shake_head_no", "shrug_shoulders", "shake_head_disgust"]
-# (Not all_b_dnc_tatooine_jazz_loop: it holds one straight arm up and out.)
-const DANCES: Array[String] = ["all_b_dnc_bowie_loop", "all_b_dnc_jazz1_loop"]
+const DANCES: Array[String] = ["all_b_dnc_bowie_loop", "all_b_dnc_tatooine_jazz_loop", "all_b_dnc_jazz1_loop"]
 # The barman's, now and then.
 const BARMAN: Array[String] = ["nod_head_once", "rub_chin_thoughtful", "shrug_shoulders", "shake_head_no"]
 # Drinking: the glass held, and a sip (<species>_social.gltf). Sitting, its
