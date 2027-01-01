@@ -3,7 +3,9 @@
 # hangs in Mos Eisley's cantina and no other; it's built near, drawn only from
 # in one of the rooms, its people lit by their rooms, and freed once far;
 # sitters are at chair height; a player performing is turned to and applauded
-# by those standing, never those sitting, and the watcher joins a dancer.
+# by those standing, never those sitting, and the watcher joins a dancer;
+# drinkers hold a glass and sip; the band holds its instruments and plays only
+# while the cantina's music is on and no player's playing; the barman moves.
 extends SceneTree
 
 const CantinaLife = preload("res://rendering/cantina_life.gd")
@@ -20,6 +22,7 @@ var _camera: Camera3D
 var _stage := 0
 var _frames := 0
 var _failed := false
+var _music: Node                     # stands in for audio/music_player.gd
 
 
 func _check(ok: bool, what: String) -> void:
@@ -56,6 +59,19 @@ func _initialize() -> void:
 	CantinaLife.hang(_building, "tatooine_city/thm_tato_cantina.gltf", WORLD)
 	_life = _building.get_node_or_null("cantina_life")
 	_check(_life != null, "not hung in Mos Eisley's")
+	var script := GDScript.new()
+	script.source_code = """extends Node
+var paused := false
+var duck := 0.0
+var context := {"kind": "cantina"}
+var track := {"tags": ["cantina"]}
+func get_context() -> Dictionary: return context
+func current() -> Dictionary: return track
+"""
+	script.reload()
+	_music = script.new()
+	_music.name = "SwbfoMusic"
+	root.add_child(_music)
 	_camera = Camera3D.new()
 	root.add_child(_camera)
 	_camera.make_current()
@@ -66,11 +82,19 @@ func _look(local: Vector3, at: Vector3) -> void:
 
 
 func _sitting() -> Array:
-	return _life.spots.filter(func(s: Dictionary) -> bool: return s.get("base") == "sit")
+	return _life.spots.filter(func(s: Dictionary) -> bool: return s["role"] == "sit" and s.has("player"))
 
 
 func _standing() -> Array:
 	return _life.spots.filter(func(s: Dictionary) -> bool: return s["role"] == "stand" and s.has("player"))
+
+
+func _role(role: String) -> Array:
+	return _life.spots.filter(func(s: Dictionary) -> bool: return s["role"] == role and s.has("player"))
+
+
+func _clip(spot: Dictionary) -> String:
+	return str((spot["player"] as AnimationPlayer).current_animation)
 
 
 func _process(_delta: float) -> bool:
@@ -104,17 +128,29 @@ func _process(_delta: float) -> bool:
 			var built: Array = _life.spots.filter(func(s: Dictionary) -> bool: return s.has("body"))
 			_check(built.size() >= 14 and built.size() <= CantinaLife.CAP, "built %d" % built.size())
 			_check(not CantinaLife.lit(self).is_empty() and CantinaLife.lit(self).size() <= 10, "rooms lit")
-			_check(_sitting().size() >= 8, "sitting %d" % _sitting().size())
+			_check(built.size() == CantinaLife.CAP, "not all %d built" % CantinaLife.CAP)
+			_check(_sitting().size() >= 6, "sitting %d" % _sitting().size())
+			var drinkers: Array = built.filter(func(s: Dictionary) -> bool: return s["drink"])
+			_check(drinkers.size() >= 4, "drinkers %d" % drinkers.size())
+			for spot: Dictionary in drinkers:
+				_check(spot.get("glass") != null and spot.has("sip"), "no glass or sip " + spot["id"])
+				_check(_clip(spot) == spot["base"] or _clip(spot) == spot.get("sip", "?"), "not holding it " + spot["id"])
+				_check(str(spot["base"]) in ["seated_hold", "all_b_idl_drink"], "not a drinker's pose " + spot["id"])
+			_check(_role("band").size() >= 4, "band %d" % _role("band").size())
+			for spot: Dictionary in _role("band"):
+				_check(spot.get("held") != null, "no instrument " + spot["id"])
+				_check((spot["player"] as AnimationPlayer).has_animation(spot["play"]), "no loop " + spot["id"])
+			_check(_role("barman").size() == 1, "no barman")
 			for spot: Dictionary in _sitting():
 				var hips: float = (spot["body"] as Node3D).global_position.y \
 						+ CantinaLife._hips_height(spot["player"], "sit")
 				_check(absf(hips - (AT.y - 0.9 + CantinaLife.SEAT_HIPS)) < 0.02, "hips off the seat " + spot["id"])
-				_check(str((spot["player"] as AnimationPlayer).current_animation) == "sit", "not sitting " + spot["id"])
+				_check(_clip(spot) == spot["base"] or _clip(spot) == spot.get("sip", "?"), "not sitting " + spot["id"])
 			for spot: Dictionary in _life.spots:
 				if spot["role"] == "dance":
 					_check(str((spot["player"] as AnimationPlayer).current_animation).begins_with("all_b_dnc_"),
 							"not dancing " + spot["id"])
-				if spot["role"] == "stand":
+				if spot["role"] == "stand" and not spot["drink"]:
 					_check((spot["player"] as AnimationPlayer).has_animation("all_b_emt_applause_polite"),
 							"no applause for " + spot["id"])
 			# Talk: someone of a group gestures.
@@ -122,6 +158,25 @@ func _process(_delta: float) -> bool:
 			var talking: Array = _standing().filter(func(s: Dictionary) -> bool:
 				return str((s["player"] as AnimationPlayer).current_animation).begins_with("all_b_emt_"))
 			_check(talking.size() >= 2, "no one talks or argues")
+			for spot: Dictionary in _role("band"):
+				_check(_clip(spot) == spot["play"], "the band's not playing " + spot["id"])
+			var sipped := {}
+			var moved := false
+			for i in 20:
+				_life.step(1.0)
+				for spot: Dictionary in drinkers:
+					if _clip(spot) == spot["sip"]:
+						sipped[spot["id"]] = true
+				moved = moved or _clip(_role("barman")[0]).begins_with("all_b_emt_")
+			_check(sipped.size() == drinkers.size(), "only %d sip" % sipped.size())
+			_check(moved, "the barman never moves")
+			_music.context = {"kind": "town"}
+			_life.step(0.5)
+			_check(_clip(_role("band")[0]) == "idle", "plays without the cantina's music")
+			_music.context = {"kind": "cantina"}
+			CantinaLife.performing = [{"at": _building.global_transform * Vector3(7.0, -0.9, -9.0), "style": "music"}]
+			_life.step(0.5)
+			_check(_clip(_role("band")[0]) == "idle", "plays over a player")
 			CantinaLife.performing = [{"at": _building.global_transform * Vector3(7.0, -0.9, -9.0), "style": "dance"}]
 			for i in 8:
 				_life.step(2.0)
@@ -130,7 +185,7 @@ func _process(_delta: float) -> bool:
 			var applauding: Array = _standing().filter(func(s: Dictionary) -> bool: return s.has("clap"))
 			_check(applauding.size() >= 2, "only %d applaud" % applauding.size())
 			for spot: Dictionary in _sitting():
-				_check(str((spot["player"] as AnimationPlayer).current_animation) == "sit", "stood up " + spot["id"])
+				_check(_clip(spot) == spot["base"] or _clip(spot) == spot.get("sip", ""), "stood up " + spot["id"])
 			CantinaLife.performing = []
 			_life.step(0.5)
 			_check(str(watch["rest"]) == "idle", "the watcher dances on")

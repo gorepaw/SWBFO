@@ -543,6 +543,28 @@ void export_people(TreLibrary& library, const CityExport& city, const std::files
             }
         }
     }
+    // The cantinas' scenery on this planet (game/cantinas/*.ini, next to
+    // game/hubs/: [spot*]s' look, a person the client draws for itself):
+    // drawn as the hub's people are.
+    const std::filesystem::path cantinas = hubs_dir.parent_path() / "cantinas";
+    if (std::filesystem::is_directory(cantinas)) {
+        const auto unquoted = [](std::string s) {
+            std::erase(s, '"');
+            return s;
+        };
+        for (const auto& entry : std::filesystem::directory_iterator(cantinas)) {
+            if (entry.path().extension() != ".ini") continue;
+            const core::Ini layout = core::Ini::load(entry.path());
+            const core::Ini::Section* cantina = layout.section("cantina");
+            if (!cantina || unquoted(cantina->get("bake").value_or("")) != city.bake.filename().string()) continue;
+            for (const core::Ini::Section& section : layout.sections()) {
+                if (!section.name.starts_with("spot")) continue;
+                if (const auto look = section.get("look")) {
+                    add_look("object/mobile/shared_" + unquoted(*look) + ".iff", false);
+                }
+            }
+        }
+    }
     // Stage 12: companions (hatched creatures, assembled droids) are drawn as
     // the hub's people too: game/professions/specialists.ini, next to game/hubs/.
     const std::filesystem::path specialists = hubs_dir.parent_path() / "professions" / "specialists.ini";

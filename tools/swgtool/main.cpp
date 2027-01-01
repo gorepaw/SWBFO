@@ -79,7 +79,7 @@ files byte-identical to the reference's are read.
                            [--bf2-lvl <ingame.lvl> --bf2-bank <bank>... --anim <name>...] [--swg-anim <path.ans>...]
                            [--body-clips [--clips-from <ini>]] [--humanoid-names] [--bf2-sabre <_lvl_pc dir>]
   swgtool export-species <dir> <out_dir> [--bf2-lvl <ingame.lvl> [--bf2-melee <side/all.lvl>]] [--species <id>]
-                         [--max-hairs <n>] [--clips-from <ini>] [--emotes] [--bf2-sabre <_lvl_pc dir>]
+                         [--max-hairs <n>] [--clips-from <ini>] [--emotes] [--social] [--bf2-sabre <_lvl_pc dir>]
   swgtool export-items <dir> <out_dir> [--catalog <swg_catalog.ini>] [--props <held_props.ini>] [--only <item id>]...
   swgtool export-vehicles <dir> <out_dir>
   swgtool export-ships <dir> <out_dir> [--only <id>]...
@@ -1912,6 +1912,20 @@ int cmd_export_species(const std::vector<std::string>& args) {
         std::cerr << std::format("emotes: {} clips\n", added);
     }
 
+    // --social: drinking, held and a sip (the cantinas'
+    // patrons: game/rendering/cantina_life.gd), in a file of their own beside
+    // each species' (<species>_social.gltf), as the emotes are.
+    std::vector<std::string> social_clips;
+    if (std::find(args.begin(), args.end(), "--social") != args.end()) {
+        // (Not drink_ambient_03 or int_drink: they hold an arm up high.)
+        for (const char* clip : {"all_b_idl_drink", "all_b_idl_drink_ambient_01"}) {
+            if (library.contains(std::string("appearance/animation/") + clip + ".ans")) {
+                social_clips.push_back(clip);
+            }
+        }
+        std::cerr << std::format("social: {} clips\n", social_clips.size());
+    }
+
     // Customization metadata & bald rules.
     DataTable cust_table;
     if (library.contains("datatables/customization/customization_data.iff")) {
@@ -2107,6 +2121,18 @@ int cmd_export_species(const std::vector<std::string>& args) {
                 }
                 std::ostringstream emotes_log;
                 export_character(library, emotes, sp_dir, emotes_log);
+            }
+            if (!social_clips.empty()) {
+                CharacterExport social;
+                social.name = sg + "_social";
+                social.appearances = {tpl.appearance};
+                social.export_appearance_meshes = false;
+                for (const std::string& stem : social_clips) {
+                    const std::string ans = "appearance/animation/" + stem + ".ans";
+                    social.clips.push_back(sample_animation(parse_keyframe_animation(library.read(ans)), skel, stem));
+                }
+                std::ostringstream social_log;
+                export_character(library, social, sp_dir, social_log);
             }
             if (!saber_banks.empty()) {
                 CharacterExport melee;

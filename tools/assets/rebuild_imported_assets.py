@@ -265,7 +265,7 @@ def plan(bf2, swg, scratch):
                                                        "--swg", swg, "--clips-from", action_looks]))
     steps.append(Step("swg", "species", [tool("swgtool"), "export-species", swg, os.path.join(OUT, "species"),
                                          "--bf2-lvl", ingame, "--bf2-melee", os.path.join(bf2, "side", "all.lvl"),
-                                         "--clips-from", action_looks, "--emotes", "--bf2-sabre", bf2]))
+                                         "--clips-from", action_looks, "--emotes", "--social", "--bf2-sabre", bf2]))
     st = [tool("swgtool"), "export-character", swg, os.path.join(OUT, "characters", "stormtrooper"), "--name",
           "stormtrooper"]
     for s in STORMTROOPER:
@@ -980,10 +980,12 @@ def run(steps, log_dir):
 # cover or a tree would stand in a room: trees and grass stood in the Skaak
 # Tipper hideout's domes on Naboo, 34 m across, farther than the clearance
 # from any wall (bug report 395; swg::samples_near_holes).
+# swgtool export-species 11: <species>_social.gltf, Galaxies' drinking clips
+# (--social; the cantinas' patrons).
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 8, "bf2tool export-map": 7, "bf2tool export-vehicle": 17, "bf2tool export-effects": 9,
                    "bf2tool export-loadout": 8, "bf2tool export-character": 8, "bf2tool export-hud": 4,
                    "bf2tool export-loadscreens": 2, "bf2tool export-shell": 1, "bf2tool export-audio": 8, "swgtool": 1,
-                   "swgtool export-city": 29, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 10, "swgtool export-character": 6,
+                   "swgtool export-city": 29, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 11, "swgtool export-character": 6,
                    "swgtool export-vehicles": 2, "swgtool export-structures": 8, "swgtool export-decor": 1, "swgtool export-people": 9,
                    "swgtool export-effects": 2, "swgtool export-flora": 6, "swgtool export-ships": 4,
                    # (At the tools' own versions, which they had before: a
@@ -1216,6 +1218,17 @@ def people_looks(hub, bake):
             tpl = ini_get(values, "Template")
             if name == "bandit_type" and tpl is not None:
                 add(tpl, True)
+    # The cantina crowds on this bake (game/cantinas/*.ini: [cantina] bake,
+    # each [spot*]'s look).
+    for c in sorted(glob.glob(os.path.join(os.path.dirname(hubs_dir), "cantinas", "*.ini"))):
+        layout = load(c)
+        of = ini_get(ini_section(layout, "cantina") or [], "bake")
+        if not bake or of is None or of.replace('"', "") != os.path.basename(bake):
+            continue
+        for name, values in layout:
+            look = ini_get(values, "look")
+            if name.startswith("spot") and look is not None:
+                add("object/mobile/shared_%s.iff" % look.replace('"', ""), False)
     specialists = os.path.join(os.path.dirname(hubs_dir), "professions", "specialists.ini")
     if os.path.exists(specialists):
         for name, values in load(specialists):
