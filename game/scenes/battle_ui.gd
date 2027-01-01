@@ -2336,17 +2336,17 @@ static func _locked_marker(camera: Camera3D, at: Vector3, radius: float, view: V
 # A held gun's ammo as its HUD panel shows it (bug report 189): "" for the
 # infinity icon (a blade; a gun on heat with unlimited rounds; or more than
 # AMMO_INFINITE_OVER left, clip and spare together), else the count: a gun on
-# heat its rounds left ("412", "0"), one with clips its clip and its spare
-# ("30/170"), or its clip alone with unlimited spare. A standard gun run
+# heat its rounds left ("412", "0"), one with clips its spare alone ("170"):
+# what's left in the clip is only the ticks round the reticle, as in
+# Battlefront II (the owner, 2027-01-01), and unlimited spare is the infinity
+# icon. A standard gun run
 # dry is on backup power (on_backup_power): the infinity icon, not 0 (the
 # owner, 2026-12-28, report 342).
 static func ammo_readout(weapon: Dictionary, rounds: int, reserve: int) -> String:
 	if str(weapon.get("projectile", "")) == "melee" or on_backup_power(weapon, rounds, reserve):
 		return ""
 	if int(weapon.get("rounds_per_clip", 0)) > 0:
-		if reserve < 0:
-			return str(rounds)
-		return "" if rounds + reserve > AMMO_INFINITE_OVER else "%d/%d" % [rounds, reserve]
+		return "" if reserve < 0 or rounds + reserve > AMMO_INFINITE_OVER else str(reserve)
 	return "" if reserve < 0 or reserve > AMMO_INFINITE_OVER else str(reserve)
 
 
