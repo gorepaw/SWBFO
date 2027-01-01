@@ -7,6 +7,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <numbers>
 #include <set>
 
 #include "swbfo/core/hub.h"
@@ -228,6 +229,11 @@ Vec3 quest_object_floor(const World& world, Vec3 at, bool has_height) {
         if (const auto t = world.raycast(top, bottom)) return top + (bottom - top) * *t;
         return at;
     }
+    return placed_floor(world, at.x, at.z);
+}
+
+Vec3 placed_floor(const World& world, double x, double z) {
+    const Vec3 at{x, 0, z};
     const double terrain = world.terrain().height_at(at.x, at.z);
     const double reach = terrain >= 0 && terrain < 6.0 ? 7.8 : terrain + 1.8;
     // The first surface down from there (a step over it, as the hub's
@@ -246,6 +252,55 @@ Vec3 quest_object_floor(const World& world, Vec3 at, bool has_height) {
         from.y = y - 0.05;
     }
     return {at.x, terrain, at.z};
+}
+
+QuestObjectStand quest_object_against_wall(const World& world, Vec3 floor_at) {
+    QuestObjectStand out{floor_at};
+    const auto cast = [&](Vec3 from, Vec3 way, double length) -> std::optional<double> {
+        if (const auto t = world.raycast(from, from + way * length)) return *t * length;
+        return std::nullopt;
+    };
+    double nearest = quest_wall_reach;
+    Vec3 toward{};
+    bool found = false;
+    for (int k = 0; k < 32; ++k) {
+        const double a = k * 2 * std::numbers::pi / 32;
+        const Vec3 way{std::cos(a), 0, std::sin(a)};
+        const Vec3 from = floor_at + Vec3{0, 0.9, 0};
+        const auto d = cast(from, way, quest_wall_reach);
+        if (!d || *d >= nearest) continue;
+        // As wide as it: both its sides reach a wall too.
+        const Vec3 side = Vec3{-way.z, 0, way.x} * quest_wall_half_width;
+        if (!cast(from + side, way, quest_wall_reach + 0.5) || !cast(from - side, way, quest_wall_reach + 0.5)) continue;
+        nearest = *d;
+        toward = way;
+        found = true;
+    }
+    if (!found) return out;
+    // How far back it can go: the least room behind it at three heights,
+    // its middle and both sides.
+    const Vec3 side = Vec3{-toward.z, 0, toward.x} * quest_wall_half_width;
+    double room = quest_wall_reach;
+    for (const double h : {0.3, 0.9, 1.5}) {
+        for (const Vec3 across : {Vec3{}, side, side * -1.0}) {
+            const auto d = cast(floor_at + Vec3{0, h, 0} + across, toward, quest_wall_reach);
+            room = std::min(room, d ? *d : quest_wall_reach);
+        }
+    }
+    const double back = std::clamp(room - quest_wall_gap, 0.0, quest_wall_reach);
+    Vec3 at = floor_at + toward * back;
+    // The floor there (a cave's rises to its walls).
+    const Vec3 top = at + Vec3{0, 1.0, 0};
+    if (const auto t = world.raycast(top, top + Vec3{0, -2.0, 0})) {
+        at = top + Vec3{0, -2.0 * *t, 0};
+    } else {
+        at = floor_at;  // (no floor under it there: where it was)
+    }
+    out.at = at;
+    out.yaw = std::atan2(-toward.x, -toward.z);
+    out.against_wall = true;
+    out.toward = toward;
+    return out;
 }
 
 std::vector<QuestObjectSpot> quest_object_spots(const HubConfig& hub, std::string_view planet,

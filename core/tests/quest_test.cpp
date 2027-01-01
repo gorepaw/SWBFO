@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <format>
 #include <map>
+#include <numbers>
 #include <fstream>
 #include <set>
 #include <string>
@@ -1384,6 +1385,31 @@ void test_quest_object_floor() {
     CHECK(std::abs(quest_object_floor(world, {150, 22, 0}, true).y - 20) < 0.01);  // the terrain
     // Under the world (nothing in 30 m under it): as given.
     CHECK(std::abs(quest_object_floor(world, {150, 80, 0}, true).y - 80) < 0.01);
+}
+
+// Against a wall (quest_object_against_wall, where the client draws a quest
+// object on its floor): its back to the nearest wall as wide as it, facing
+// out (admin report 283); not to a doorway's frame, the doorway beside it
+// (player report 399: an antenna panel stood in a bunker's doorway).
+void test_quest_object_against_wall() {
+    Heightfield flat{101, 1.0, -50, -50, std::vector<float>(101 * 101, 0.0f)};
+    World world{flat};
+    BuildingCollision built;
+    built.walls.push_back({{1, 0, -5}, {1, 0, 5}, 3});        // a wall 1 m east of the first
+    built.walls.push_back({{11, 0, -5}, {11, 0, -0.8}, 3});   // and one with a doorway 1.6 m wide
+    built.walls.push_back({{11, 0, 0.8}, {11, 0, 5}, 3});
+    world.add_building(built, {});
+    const QuestObjectStand walled = quest_object_against_wall(world, {0, 0, 0});
+    CHECK(walled.against_wall);
+    CHECK(std::abs(walled.at.x - (1 - quest_wall_gap)) < 0.02 && std::abs(walled.at.z) < 0.01 && std::abs(walled.at.y) < 0.01);
+    CHECK(std::abs(walled.toward.x - 1) < 1e-9 && std::abs(walled.yaw + std::numbers::pi / 2) < 1e-9);  // facing west, out
+    // 0.8 m in front of the doorway: the frames are within reach, but no
+    // wall as wide as it is; it stays where it's put.
+    const QuestObjectStand door = quest_object_against_wall(world, {10.2, 0, 0});
+    CHECK(!door.against_wall && door.at == (Vec3{10.2, 0, 0}));
+    // In front of the wall beside it: against that.
+    const QuestObjectStand beside = quest_object_against_wall(world, {10.2, 0, 3});
+    CHECK(beside.against_wall && std::abs(beside.at.x - (11 - quest_wall_gap)) < 0.02 && std::abs(beside.at.z - 3) < 0.01);
 }
 
 // A use step through a server: its objects in the log, used in reach.
@@ -5932,6 +5958,7 @@ int main() {
     test_server_chain();
     test_use_steps();
     test_quest_object_floor();
+    test_quest_object_against_wall();
     test_server_use();
     test_reward_choice();
     test_server_choice();

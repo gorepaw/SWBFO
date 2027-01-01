@@ -521,6 +521,9 @@ public:
     // floor at or below its height, else the ground there, whoever looks);
     // y NaN if there's no world yet.
     godot::Vector3 quest_object_floor(const godot::Vector3& at, bool has_height) const;
+    // Where one on its floor is drawn and its rotation.y, [Vector3, float]
+    // (core::quest_object_against_wall: its back to a wall as wide as it).
+    godot::Array quest_object_against_wall(const godot::Vector3& floor_at) const;
     // The same: {"t": 0..1, "part": the destructible it struck (a capital
     // ship's system, its hull's section, a barricade), -1 for none}; empty
     // if nothing (admin report 356: whether the reticle's ray meets a part's

@@ -82,6 +82,40 @@ double quest_object_fit_scale(const ModelBounds& bounds, double reach);
 // (poi_tato_sarlacc_collision), 21 m over the sand (admin report 390).
 inline constexpr double quest_object_headroom = 1.0;  // m
 Vec3 quest_object_floor(const World& world, Vec3 at, bool has_height);
+// Where anything drawn that's placed with no height stands, at game-space
+// (x, z): the rule quest_object_floor uses for one without a height, and the
+// one swgtool export-city stands a hub file's [place]s, [service]s,
+// [vendor]s and war terminals by when they give no Height (before, the
+// terrain under its Position, even under a floor in reach; none of 2026-12-31's
+// stood so): the first surface down from a little over the terrain (the
+// hub's floor_reach) with quest_object_headroom clear over it, else the
+// terrain. A floor higher than that (a raised plaza) needs a Height:
+// swbfo_hub_audit --placements lists anyone stood under one (UNDER A FLOOR),
+// and tools/test/placement_gate.py runs it before each release.
+Vec3 placed_floor(const World& world, double x, double z);
+
+// Where a quest object on its floor (quest_object_floor) is drawn, as the
+// client stands it (admin report 283, the owner, of the Darklighter cave's
+// terminals: "make sure these are all more up against a wall"): its back to
+// the nearest wall within quest_wall_reach, set back against it
+// (quest_wall_gap off, at the least of its knee, waist and head height,
+// across its width), facing out; in the open, as it was. A wall counts only
+// where it's as wide as the object: casts quest_wall_half_width to each side
+// hit it too (within quest_wall_reach + 0.5 m), so not a door's jamb with
+// the doorway beside it (player report 399: an antenna panel stood in a
+// bunker's doorway, backed onto its frame). Galaxies' terminals are made
+// that way: the model's back is its origin and its screen faces +Z. `yaw`
+// is Godot's rotation.y (atan2(-toward.x, -toward.z)).
+inline constexpr double quest_wall_reach = 1.5;        // m
+inline constexpr double quest_wall_gap = 0.05;         // m
+inline constexpr double quest_wall_half_width = 0.5;   // m
+struct QuestObjectStand {
+    Vec3 at;
+    double yaw = 0;
+    bool against_wall = false;
+    Vec3 toward{};  // to the wall behind it (flat, unit), when against one
+};
+QuestObjectStand quest_object_against_wall(const World& world, Vec3 floor_at);
 
 // Every quest object a hub draws: its planet's use steps' objects (instance
 // "") or an instance's (the steps aboard it), and its panels.

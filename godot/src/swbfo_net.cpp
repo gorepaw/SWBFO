@@ -70,7 +70,6 @@ godot::Dictionary to_dictionary(const core::MoveState& state) {
     out["heat"] = double(c.weapons[c.weapon].heat);
     out["overheated"] = c.weapons[c.weapon].overheated;
     out["reloading"] = c.reload > 0;
-    out["reload"] = c.reload;  // seconds of it left
     // Every slot's (a vehicle's two weapons both on the HUD at once), with
     // its own refire left (each of a vehicle's weapons has its own timer: the
     // held one's in the combat state, the other's in its slot).
@@ -4196,7 +4195,6 @@ godot::Array SwbfoClient::get_weapons() const {
         entry["held_model"] = godot::String::utf8(w.model.c_str());  // what's held: imported_assets/-relative (not "model": the ordnance's)
         entry["anim_set"] = godot::String::utf8(w.anim_set.c_str());  // rifle, pistol or bazooka
         entry["rounds_per_clip"] = int64_t(w.rounds_per_clip);
-        entry["reload_time"] = w.reload_time;  // s
         // What it fires (none, standard, heavy): the HUD's ammo readout and
         // the Swap Ammo key's (bug report 189).
         entry["ammo_class"] = godot::String::utf8(std::string(core::ammo_class_name(w.ammo_class)).c_str());
@@ -4388,6 +4386,19 @@ godot::Vector3 SwbfoClient::quest_object_floor(const godot::Vector3& at, bool ha
     }
     const core::Vec3 p = core::quest_object_floor(*world(), {at.x, at.y, at.z}, has_height);
     return {float(p.x), float(p.y), float(p.z)};
+}
+
+godot::Array SwbfoClient::quest_object_against_wall(const godot::Vector3& floor_at) const {
+    godot::Array out;
+    if (!world()) {
+        out.push_back(floor_at);
+        out.push_back(0.0);
+        return out;
+    }
+    const core::QuestObjectStand s = core::quest_object_against_wall(*world(), {floor_at.x, floor_at.y, floor_at.z});
+    out.push_back(godot::Vector3(float(s.at.x), float(s.at.y), float(s.at.z)));
+    out.push_back(s.yaw);
+    return out;
 }
 
 godot::Dictionary SwbfoClient::raycast_part(const godot::Vector3& from, const godot::Vector3& to) const {
@@ -4632,6 +4643,7 @@ void SwbfoClient::_bind_methods() {
     ClassDB::bind_method(D_METHOD("raycast", "from", "to"), &SwbfoClient::raycast);
     ClassDB::bind_method(D_METHOD("raycast_part", "from", "to"), &SwbfoClient::raycast_part);
     ClassDB::bind_method(D_METHOD("quest_object_floor", "at", "has_height"), &SwbfoClient::quest_object_floor);
+    ClassDB::bind_method(D_METHOD("quest_object_against_wall", "floor_at"), &SwbfoClient::quest_object_against_wall);
     ClassDB::bind_method(D_METHOD("lift_at", "feet"), &SwbfoClient::lift_at);
 }
 

@@ -2778,47 +2778,12 @@ func _update_quest_objects(client: Object, own: Vector3, chevron: Texture2D, see
 			_quest_object_yaws.erase(key)
 
 
-# A quest object standing at `floor_at` (admin report 283, the owner, of the
-# Darklighter cave's terminals: "make sure these are all more up against a
-# wall"): its back to the nearest wall within WALL_REACH, set back against
-# it (WALL_GAP off, at the least of its knee, waist and head height, across
-# its width), facing out. Galaxies' terminals are made that way: the model's
-# back is its origin and its screen faces +Z. In the open, as it was.
+# A quest object standing at `floor_at`: its back to the nearest wall as wide
+# as it, facing out (core::quest_object_against_wall, admin reports 283 and
+# 399; swbfo_hub_audit --quests checks where it ends up).
 # Returns [where it stands, its rotation.y].
-const WALL_REACH := 1.5
-const WALL_GAP := 0.05
-const WALL_HALF_WIDTH := 0.5
 static func against_wall(client: Object, floor_at: Vector3) -> Array:
-	var nearest := WALL_REACH
-	var toward := Vector3.ZERO
-	for k in 32:
-		var way := Vector3(cos(k * TAU / 32.0), 0.0, sin(k * TAU / 32.0))
-		var from := floor_at + Vector3.UP * 0.9
-		var t := float(client.raycast(from, from + way * WALL_REACH))
-		if t >= 0.0 and t * WALL_REACH < nearest:
-			nearest = t * WALL_REACH
-			toward = way
-	if toward == Vector3.ZERO:
-		return [floor_at, 0.0]
-	# How far back it can go: the least room behind it at three heights,
-	# its middle and both sides.
-	var side := Vector3(-toward.z, 0.0, toward.x) * WALL_HALF_WIDTH
-	var room := WALL_REACH
-	for h: float in [0.3, 0.9, 1.5]:
-		for across: Vector3 in [Vector3.ZERO, side, -side]:
-			var from := floor_at + Vector3.UP * h + across
-			var t := float(client.raycast(from, from + toward * WALL_REACH))
-			room = minf(room, t * WALL_REACH if t >= 0.0 else WALL_REACH)
-	var back := clampf(room - WALL_GAP, 0.0, WALL_REACH)
-	var at := floor_at + toward * back
-	# The floor there (a cave's rises to its walls).
-	var top := at + Vector3.UP * 1.0
-	var t := float(client.raycast(top, top + Vector3.DOWN * 2.0))
-	if t >= 0.0:
-		at = top + Vector3.DOWN * 2.0 * t
-	else:
-		at = floor_at  # (no floor under it there: where it was)
-	return [at, atan2(-toward.x, -toward.z)]
+	return client.quest_object_against_wall(floor_at)
 
 
 # The tracked race's next two checkpoints: rings of light as wide as the
