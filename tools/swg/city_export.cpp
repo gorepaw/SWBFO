@@ -4,6 +4,7 @@
 #include <cmath>
 #include <format>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <numbers>
 #include <optional>
@@ -32,6 +33,7 @@
 #include "swbfo/core/heightfield.h"
 #include "swbfo/core/ini.h"
 #include "swbfo/core/quest.h"
+#include "swbfo/core/quest_looks.h"
 #include "swbfo/core/wildlife.h"
 #include "swbfo/core/world.h"
 
@@ -208,13 +210,16 @@ core::Vec3 to_core(Vec3 v) {
 // Template for (parent id -2): what Galaxies' servers spawned, which its
 // world snapshot doesn't have (Naboo's banks' terminals); and its [place]s
 // (parent id -3): any object, as the Legacy's caves and bunkers, which were
-// server-spawned too. At their Height where the hub gives one, else on the terrain.
+// server-spawned too. At their Height where the hub gives one, else (a NaN
+// height here) export_city stands each where core::placed_floor says, on
+// what the snapshot's objects make of the ground there: the rule a quest
+// object with no height is drawn by, so a terminal or crate set on a town's
+// raised floor isn't buried under it.
 std::vector<SnapshotNode> recruiters(const CityExport& city) {
     std::vector<SnapshotNode> out;
     if (city.hub.empty()) {
         return out;
     }
-    const core::Heightfield ground = core::load_bake(city.bake);
     const core::Ini hub = core::Ini::load(city.hub);
     for (const core::Ini::Section& section : hub.sections()) {
         const auto template_name = section.get("Template");
@@ -232,7 +237,7 @@ std::vector<SnapshotNode> recruiters(const CityExport& city) {
         SnapshotNode node;
         node.parent_id = recruiter ? -1 : place ? -3 : -2;
         node.template_name = *template_name;
-        node.position = {float(x), float(section.number("Height", ground.height_at(-x, z))), float(z)};
+        node.position = {float(x), float(section.number("Height", std::numeric_limits<double>::quiet_NaN())), float(z)};
         node.rotation = {float(std::cos(yaw / 2)), 0, float(std::sin(yaw / 2)), 0};
         out.push_back(node);
     }
@@ -3087,12 +3092,33 @@ void export_city(TreLibrary& library, const CityExport& city, std::ostream& log)
         return true;
     };
 
-    for (const SnapshotNode& node : nodes) {
+    // What the snapshot's objects make of the ground (the terrain and their
+    // collision): where a hub's placement with no Height stands
+    // (core::placed_floor), worked out at the first, after every snapshot
+    // object (the hub's come last), so none stands on another of the hub's.
+    std::optional<core::Heightfield> floor_ground;
+    std::optional<core::World> floor_world;
+    for (const SnapshotNode& listed : nodes) {
+        SnapshotNode node = listed;
         const bool recruiter = node.parent_id == -1;
         // The snapshot's own (0), and a hub's: war terminals (-1), service
         // terminals (-2) and [place]s (-3).
         if (node.parent_id != 0 && node.parent_id != -1 && node.parent_id != -2 && node.parent_id != -3) {
             continue;
+        }
+        if (std::isnan(node.position.y)) {
+            if (!floor_world) {
+                floor_ground.emplace(core::load_bake(city.bake));
+                floor_world.emplace(*floor_ground);
+                floor_world->add_map_collision(collision);
+            }
+            const double terrain = floor_ground->height_at(-node.position.x, node.position.z);
+            node.position.y = float(core::placed_floor(*floor_world, -node.position.x, node.position.z).y);
+            if (std::abs(node.position.y - terrain) > 0.05) {
+                log << std::format("  {} at {} {}: no Height, on a floor at {:.2f} ({:.2f} m over the terrain)\n",
+                                   node.template_name, node.position.x, node.position.z, node.position.y,
+                                   node.position.y - terrain);
+            }
         }
         const int in_area = area_of(node);
         if (in_area < 0) {

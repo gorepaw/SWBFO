@@ -2,8 +2,10 @@
 // TRE archive (no game data): what export-city places and what it collides.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -1576,6 +1578,102 @@ void test_off_world_objects() {
     std::filesystem::remove_all(dir);
 }
 
+// A hub file's [place] (a [service]'s, a [vendor]'s, a war terminal's
+// Template too) with no Height stands where core::placed_floor says, on what
+// the snapshot's objects make of the ground: on a crate's top under it (a
+// town's raised floor), else on the terrain; one with a Height stays at it
+// (the placement gate's step 3, 2026-12-31: before, every one went on the
+// terrain under its Position, under the floor it was set on).
+void test_placed_without_height() {
+    const std::string crate = "appearance/crate.msh";
+    std::vector<float> corners;
+    for (int i = 0; i < 8; ++i) {
+        for (const int bit : {1, 2, 4}) corners.push_back(i & bit ? 1.05f : -1.05f);
+    }
+    Bytes info, indices;
+    put_u32(info, 1);  // positions only
+    put_u32(info, 8);
+    put_u32(indices, 36);
+    for (const int i : {0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1,
+                        2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3}) {
+        indices.push_back(uint8_t(i));
+        indices.push_back(0);
+    }
+    const Bytes drawn = form("SPS ", {form("0001", {form("0001", {chunk("NAME", text("shader/crate.sht")),
+                                                                   form("0000", {form("VTXA", {form("0003", {chunk("INFO", info),
+                                                                                                             chunk("DATA", floats(corners))})}),
+                                                                                 chunk("INDX", indices)})})})});
+    const Bytes crate_mesh = form(
+        "MESH", {form("0005", {form("APPR", {form("0003", {box_extent(-5, 5), box_extent(-1, 1), form("HPTS", {})})}), drawn})});
+    const auto dir = std::filesystem::temp_directory_path() / "swbfo_city_export_placed_floor_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    write_tre(dir / "test.tre", {
+                                    {"object/shared_crate.iff", object_template("", &crate, nullptr)},
+                                    {crate, crate_mesh},
+                                });
+    // Flat ground at 20 m (over the low ground's 7.8 m reach, as a hillside town's).
+    const std::filesystem::path bake = dir / "town";
+    std::ofstream(bake.string() + ".json") << "{\"samples\": 2, \"spacing\": 400, \"origin_x\": -200, \"origin_z\": -200}";
+    const float heights[4] = {20, 20, 20, 20};
+    std::ofstream(bake.string() + ".r32", std::ios::binary).write(reinterpret_cast<const char*>(heights), sizeof heights);
+    std::ofstream(dir / "hub.ini") << "[place]\nTemplate = object/shared_crate.iff\nPosition = 0 0\n\n"
+                                      "[place]\nTemplate = object/shared_crate.iff\nPosition = 50 0\n\n"
+                                      "[place]\nTemplate = object/shared_crate.iff\nPosition = 0 30\nHeight = 24.5\n";
+    CityExport city;
+    city.use_nodes = true;
+    city.radius = 100;
+    city.bake = bake;
+    city.hub = dir / "hub.ini";
+    city.models_dir = dir / "models";
+    SnapshotNode under;  // the snapshot's crate, its top 1 m over the ground
+    under.id = 1;
+    under.template_name = "object/shared_crate.iff";
+    under.position = {0, 20, 0};
+    city.nodes.push_back(under);
+    TreLibrary library(dir);
+    std::ostringstream log;
+    try {
+        export_city(library, city, log);
+    } catch (const std::exception& error) {
+        std::printf("test_placed_without_height: %s\n", error.what());
+        CHECK(false);
+        return;
+    }
+    // Each crate's height in the objects list, by where it stands (game x = -Galaxies x).
+    std::vector<std::array<double, 3>> at;
+    std::ifstream listed(bake.string() + ".objects.json");  // (closed before the folder's removed)
+    for (std::string line; std::getline(listed, line);) {
+        const size_t p = line.find("\"position\": [");
+        if (line.find("shared_crate") == std::string::npos || p == std::string::npos) continue;
+        std::array<double, 3> v{};
+        const char* c = line.c_str() + p + 13;
+        for (double& d : v) {
+            char* end = nullptr;
+            d = std::strtod(c, &end);
+            c = end + 1;  // (past the comma)
+        }
+        at.push_back(v);
+    }
+    const auto height_at = [&](double x, double z, double near) {
+        int n = 0;
+        double y = 0;
+        for (const auto& v : at) {
+            if (std::abs(std::abs(v[0]) - x) < 0.01 && std::abs(v[2] - z) < 0.01 && std::abs(v[1] - near) < 0.5) ++n, y = v[1];
+        }
+        return n == 1 ? y : -1e9;
+    };
+    CHECK(at.size() == 4);
+    CHECK(std::abs(height_at(0, 0, 20) - 20) < 0.01);     // the snapshot's own, at its height
+    CHECK(std::abs(height_at(0, 0, 21) - 21) < 0.05);     // no Height, over it: on its top
+    CHECK(std::abs(height_at(50, 0, 20) - 20) < 0.01);    // no Height, open ground: on the terrain
+    CHECK(std::abs(height_at(0, 30, 24.5) - 24.5) < 0.01);  // a Height stays as written
+    CHECK(log.str().find("no Height, on a floor") != std::string::npos);
+    listed.close();
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+}
+
 // The named theme-park people whose Galaxies template is a bare body wear
 // SWGEmu's outfit for them (admin report 371: they stood naked), by the
 // template however it's spelled; anyone else (a dressed template, whose client
@@ -1638,6 +1736,7 @@ int main() {
     test_walks_as_woman();
     test_named_npc_outfit();
     test_off_world_objects();
+    test_placed_without_height();
     test_room_terrain_holes();
     test_outside_floor_left();
     test_outside_floor_grounded();

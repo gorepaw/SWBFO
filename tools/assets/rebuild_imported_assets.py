@@ -902,6 +902,13 @@ def run(steps, log_dir):
 # out from its front door from 0.3 m over the threshold up, so nobody got in
 # (swbfo_hub_audit --quests: the Rancher's Wife and hot_honor's Intercom
 # SHUT IN).
+# (No bump) swgtool export-city: a hub file's [place], [service], [vendor]
+# or war terminal with no Height stands on core::placed_floor, the rule a
+# quest object with none stands by (the first floor down from the hub's
+# floor_reach with room over it, else the terrain), not on the terrain under
+# it whatever's there. Every planet's export came out the same (0.1 mm at
+# most: the floor's found by a ray), so nothing re-runs; it's for what's
+# placed from now on (city_export_test: placed_without_height).
 # (No bump) swgtool bake-terrain: a [trail] with Cut = no only raises the
 # ground, its bed and banks (a hill over a raised cave's first tunnel where
 # it ran out of the ground behind the cave's rock: Talus's Selonian Den and
