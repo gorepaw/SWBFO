@@ -37,18 +37,24 @@ This repository has no screenshots, because they would show the games' art. Scre
 **Working now** (played on the hosted alpha server):
 
 - **Battles.** Queue at a town's War Terminal for Battlefront II's maps, played with the original game's rules. That includes Galactic Civil War and Clone Wars conquest, and other modes: Capture the Flag (each map's own two-flag or one-flag layout, from one queue) and Deathmatch (Battlefront II's Hunt). Space battles (Space Assault) start from the same terminals. Bots always play at Hard, and the sides are balanced by giving bots matching gear.
-- **Ten planets.** Tatooine, Naboo, Corellia, Talus, Rori, Dantooine, Lok, Yavin 4, Endor and Dathomir have Galaxies' terrain, towns, crowds, wildlife and bandits. Shuttles travel between towns and starships between planets.
-- **Gear, not classes.** Your loadout is a primary weapon, sidearm, secondary, armor, Deflector Shield and companion. You keep five loadouts. Every weapon is a Galaxies model that handles like a Battlefront II archetype. Gear makes you stronger only within a flat range: level 100 is about twice level 1, so aim still decides most fights.
+- **Orbital Assault.** A mode of our own on Endor, Hoth, Yavin 4 and Geonosis, in both eras: each side's capital ship hangs over the ground battle, pilots launch from its hangars, and knocking out its systems costs tickets.
+- **City battles.** Four-way conquest battles fought in the open world, in the towns themselves, back to back on every planet, with bots on every side, vehicles at the posts and starfighters on the pads. Player cities can be attacked too.
+- **Ten planets.** Tatooine, Naboo, Corellia, Talus, Rori, Dantooine, Lok, Yavin 4, Endor and Dathomir have Galaxies' terrain, towns, crowds, wildlife, camps and named minibosses. Shuttles travel between towns and starships between planets.
+- **Gear, not classes.** Your loadout is a primary weapon, sidearm, secondary, tactical, armor, Deflector Shield and companion. You keep five loadouts. Every weapon is a Galaxies model that handles like a Battlefront II archetype. Gear makes you stronger only within a flat range: level 100 is about twice level 1, so aim still decides most fights. Gear can roll augment sockets.
 - **Professions.** Each profession levels from 1 to 100 by doing it. You choose perks from trainers and can unlearn them for free, with a cap on how many you know at once. Combat, crafting, gathering, companion, entertainment and economy professions are all included.
-- **Crafting and economy.** You gather spawning resources, craft gear at workbenches with experimentation, fill crafting orders, and trade on the Bazaar. Factions have quartermasters, and reputation is split across four factions: Rebellion, Empire, Republic and Separatists.
-- **Quests.** Content includes a Mos Eisley tutorial questline, town quests, mission terminals, a port of the Legacy questline, and themepark storylines.
-- **Vehicles and mounts.** Battlefront II's vehicles appear in battles. Galaxies' speeders and creature mounts are used in the world.
-- **Player housing.** You can place structures and harvesters and decorate interiors. Player cities have a Politician.
-- **Accounts and updates.** You create an account on swbfo.com. The launcher installs the game, finds and reads your game files, keeps itself up to date from signed release manifests, and signs you in.
+- **Jedi.** Any two professions at 100, plus a quest on Dantooine, unlock the Force: lightsabers with Battlefront II's hero animations, and Push, Pull, Heal, Choke, Lightning and Saber Throw.
+- **Crafting and economy.** You gather spawning resources, craft gear at workbenches with experimentation, fill crafting orders, and trade on the Bazaar. Factions have quartermasters, and reputation is split across four factions (Rebellion, Empire, Republic and Separatists) and every town.
+- **Quests and group content.** A Mos Eisley tutorial questline, town quests, mission terminals, a port of the Legacy questline, the Imperial and Rebel themeparks, and dungeons and heroics (the Corellian Corvette, Axkva Min and others) run as instances.
+- **Companions.** Droids and creatures bred from Bio-Engineered eggs fight beside you and level up with you.
+- **Vehicles and mounts.** Battlefront II's vehicles appear in battles. Galaxies' speeders, creature mounts and starships are used in the world.
+- **Player housing and cities.** You can place structures and harvesters and decorate interiors, which are scored on public leaderboards. Players can found cities and settlements, run them as a Politician, and post quests for their citizens.
+- **Sabacc.** A card game against players or the house, with cards you collect as items.
+- **Accounts and updates.** You create an account on swbfo.com. The launcher installs the game, finds and reads your game files, keeps itself up to date from signed release manifests, and signs you in. A new build goes out most nights, with patch notes on the site.
+- **The website.** Besides the downloads and patch notes, [swbfo.com](https://swbfo.com) has a wiki whose weapon, armor, creature and quest numbers come straight from the game's code and data, and the housing leaderboards.
 
-**In progress:** the ships overhaul ([SHIPS.md](docs/SHIPS.md)), themeparks ([THEMEPARKS.md](docs/THEMEPARKS.md)), the rest of housing and player cities ([HOUSING.md](docs/HOUSING.md)), and bringing every planet's towns up to Tatooine's level.
+**In progress:** the ships overhaul and Galaxies' own starships ([SHIPS.md](docs/SHIPS.md)), the rest of player cities ([HOUSING.md](docs/HOUSING.md)), the remaining dungeons ([DUNGEONS.md](docs/DUNGEONS.md)), and fixing places in the world where buildings, caves and quest spots don't sit right on our terrain, with an automatic check for them before each release.
 
-**Not started yet:** command-post battles fought in the open world over territory players built, an open-world Galactic Civil War, full-loot zones, Linux and macOS clients, and Jedi, which are parked. See the [Roadmap](#roadmap).
+**Not started yet:** original Old Republic questlines, full-loot zones, and Linux and macOS clients. See the [Roadmap](#roadmap).
 
 ## Requirements
 
@@ -133,18 +139,14 @@ To build only the parts without Godot (`core/`, `server/` and `tools/`), for exa
 
 | Suite | What it covers | How to run |
 |---|---|---|
-| C++ core | About 40 test programs in `core/tests` (combat, networking, persistence, crafting, quests, housing and more) | Run each `build\msvc\core\Release\*_test.exe` **from the repository root, one at a time** |
+| C++ | About 55 test programs in `core/tests`, `server/` and `tools/` (combat, networking, persistence, crafting, quests, housing and more) | `bash tools/test/run_core_tests.sh` |
+| Godot | About 200 scripts in `game/tests` (smoke test, UI, rendering and playtest scenes) | `bash tools/test/run_gd_tests.sh <test>...`, or one at a time with `<godot> --headless --path game --script res://tests/<name>.gd` |
 | Launcher | Install and update logic | `build\msvc\launcher\Release\install_test.exe`, `update_test.exe` |
-| Godot | About 60 scripts in `game/tests` (smoke test, UI and playtest scenes) | `<godot> --headless --path game --script res://tests/<name>.gd` |
 | Accounts API | The Cloudflare Worker in `web/api` | `npm test` in `web/api` |
 
-```powershell
-Get-ChildItem build\msvc\core\Release\*_test.exe | ForEach-Object {
-    & $_.FullName > $null; if ($LASTEXITCODE) { "FAIL $($_.Name)" } else { "ok   $($_.Name)" }
-}
-```
+Both runners work from Git Bash and run several tests at once. `run_core_tests.sh` runs every C++ test from the repository root, 12 at a time by default (`-j 1` runs them one after another), and writes each test's output to `<build>/test_logs/`. `run_gd_tests.sh` runs Godot tests headless, each in its own scratch copy of the project.
 
-Avoid `ctest` and `ctest -j` for the core tests. `ctest` runs from the build folder, so tests that load `game/...` can't find their data. `-j` runs server tests side by side, and they collide on UDP ports and database files. Both cause failures that aren't real. `hub_test` and `quest_test` need the exported Battlefront II data, so they only pass on a machine with `imported_assets`.
+Avoid `ctest` for the C++ tests. It runs from the build folder, so tests that load `game/...` can't find their data, and `ctest -j` lets server tests collide on UDP ports and database files. Both cause failures that aren't real. `hub_test`, `quest_test` and some Godot tests need the exported Battlefront II and Galaxies data, so they only pass on a machine with `imported_assets`.
 
 CI ([`.github/workflows/linux.yml`](.github/workflows/linux.yml)) builds the server, core and tools on Ubuntu 24.04 with GCC 14 on every push and pull request, and runs every test that doesn't need game data. The badge at the top shows its latest result.
 
@@ -206,6 +208,10 @@ These documents record design decisions and plans. Some of their status lines ar
 | [Ships](docs/SHIPS.md) | Ship loadouts, chassis, the Shipwright |
 | [Housing](docs/HOUSING.md) | Structures, harvesters, player cities |
 | [Legacy](docs/LEGACY.md) and [Themeparks](docs/THEMEPARKS.md) | Questline ports |
+| [City battles](docs/CITY_BATTLES.md) and [Orbital Assault](docs/ORBITAL_ASSAULT.md) | Open-world conquest, and ground and space in one battle |
+| [Dungeons](docs/DUNGEONS.md) and [Jedi](docs/JEDI.md) | Group instances and heroics, and the Force |
+| [Companions](docs/COMPANIONS.md), [Augments](docs/AUGMENTS.md) and [Gear scaling](docs/GEAR_SCALING.md) | Companion progression, sockets, how gear grows with level |
+| [XP balance](docs/XP_BALANCE.md) and [Open-world scaling](docs/OPEN_WORLD_SCALING.md) | Experience rates, and how NPCs scale |
 | [NPC abilities](docs/NPC_ABILITIES.md), [Awards](docs/AWARDS.md), [Sabacc](docs/SABACC.md) and [Lighting](docs/LIGHTING.md) | Smaller systems |
 | [GM tools](docs/GM.md) | Admin accounts and Game Master commands |
 | [Phase 0](docs/PHASE0.md) | The original feasibility spikes |
@@ -213,7 +219,7 @@ These documents record design decisions and plans. Some of their status lines ar
 
 ## Roadmap
 
-The rule is battles first and the world after. Stages 1 to 13 are done: matches, characters, gear, the Tatooine loop, vehicles, professions, space combat, four factions, Clone Wars, and multi-town server scaling. Stage 14, endgame world systems, is under way, with housing and player cities first. Later stages bring battles out of instances and into the open world, fought over territory players built. The details and the task lists are in [docs/ROADMAP.md](docs/ROADMAP.md).
+The rule was battles first and the world after. Stages 1 to 13 are done: matches, characters, gear, the Tatooine loop, vehicles, professions, space combat, four factions, Clone Wars, and multi-town server scaling. Stage 14, endgame world systems, is under way: housing and player cities, Orbital Assault, and battles moved out of instances into the open world (city battles are live). For content, dungeons and heroics came first, then player Jedi; original Old Republic questlines are next. The details and the task lists are in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Getting help
 
@@ -227,9 +233,45 @@ The rule is battles first and the world after. Stages 1 to 13 are done: matches,
 
 - **Code review.** Read any part of `core/`, `godot/` or `server/` and open an issue about anything that looks wrong, fragile, slow or overcomplicated. Even a short note helps.
 - **C++, networking and servers:** the netcode, lag compensation, persistence, and how the server scales.
-- **Godot and rendering:** client performance, which is mostly limited by GDScript, plus the GDExtension layer and the double-precision build.
+- **Godot and client performance:** the biggest open problem right now, described [below](#the-biggest-open-problem-client-frame-time-in-gdscript).
 - **File formats:** Battlefront II's `.lvl` and Galaxies' IFF/TRE formats, and the exporters in `tools/` that read them.
 - **Builds and tooling:** CI, the Linux server build, and cross-platform fixes.
+
+### The biggest open problem: client frame time in GDScript
+
+The open-world client is limited by its scripts, not by the GPU. The project's rule is that gameplay lives in C++ (`core/`) and GDScript only presents it, but the presentation layer has grown to about 74,000 lines of GDScript (`game/scenes/game_session.gd` alone is 6,700), and much of it runs every frame.
+
+What we measured:
+
+- Before the first round of fixes, Mos Eisley ran at 9.6 fps with the session script on and 82 fps with it off. Lowering the graphics settings changed almost nothing.
+- Godot's script profiler put scripts at about 19 ms of a 32 ms frame in Mos Eisley, and about 22 ms of a 41 ms frame in a 12-a-side Kamino battle.
+- Three rounds of work in December roughly doubled town frame rates:
+  - scripts skip work that's off screen or far away;
+  - the C++ getters stopped rebuilding large Dictionaries every call;
+  - the two hottest per-frame scripts moved to GDExtension C++ (`godot/src/swbfo_pose.cpp`: the soldier's bone aiming, and the weather's sound synthesis).
+- On the developer's machine, towns now run at about 35-45 fps and busy city battles at about 25-35 fps. We'd like both well over 60.
+
+What's still costly each frame, largest first:
+
+- positioning and posing the people and soldiers around you (`game_session.gd`'s `_update_remotes` and `rendering/soldier.gd`, about 3 ms);
+- the HUD's layout walk (`bf2_hud`, about 3-4.5 ms);
+- the town update in `hub_ui.gd` (holograms and quest markers, about 4 ms);
+- name tags and overhead icons (`team_tags`, `overhead_stack`, about 2-3 ms together);
+- the client's list getters (`SwbfoClient.get_remotes` and friends), which still hand GDScript arrays of Dictionaries.
+
+Help that would make a real difference:
+
+- moving hot per-frame GDScript into the GDExtension (`godot/src/`);
+- replacing Dictionary-based data between C++ and GDScript with typed or packed data;
+- restructuring the big per-frame scripts so they only update what changed.
+
+The tools are in the repo:
+
+- `game/tools/perf_probe.gd` measures a town or a battle as played, with A/B toggles.
+- `game/rendering/perf_switches.gd` holds a switch for every optimisation already made, so each one can be measured with it turned off.
+- The commit messages that mention "admin report 258" and "interpreter's time" record each round's before-and-after numbers.
+
+If this is your kind of problem, say hello on [Discord](https://discord.gg/phyKtzWT9) first, so we can point you at a current profile and make sure nobody else is mid-change on the same script.
 
 If you aren't sure where to start, open an issue or say hello on [Discord](https://discord.gg/phyKtzWT9). The project doesn't have a contributing guide yet, so for anything large, please ask first: many systems are already planned in [docs/](docs), and work in progress may already cover what you have in mind. Bug reports from players are just as welcome.
 
