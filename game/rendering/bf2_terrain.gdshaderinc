@@ -1,5 +1,5 @@
 // The body of the Battlefront II terrain shaders (bf2_terrain.gdshader,
-// bf2_terrain_sunlit.gdshader).
+// bf2_terrain_sunlit.gdshader, bf2_terrain_lights.gdshader).
 
 const int MAX_LAYERS = 8;
 
@@ -59,7 +59,10 @@ void fragment() {
 	}
 	color /= max(total, 0.001);
 	vec3 baked = texture(light_map, uv).rgb * light_scale;
-#ifdef SUNLIT
+#ifdef MOVING_LIGHTS
+	// (bf2_terrain_lights.gdshader: what laser fire and the like add.)
+	ALBEDO = color * through_fog(VERTEX);
+#elif defined(SUNLIT)
 	// The sun (a Godot light, with shadows) on the textures; the baked
 	// lighting adds to it.
 	ALBEDO = color;

@@ -24,6 +24,7 @@ const CREATURE_SPECIAL_CLIPS := {4: "special_1", 5: "special_2", 6: "ranged"}
 const TATOOINE_SKY = preload("res://rendering/tatooine_sky.gdshader")
 const SwgBuilding = preload("res://rendering/swg_building.gd")
 const RoomLights = preload("res://rendering/room_lights.gd")  # who's in a room lit by its lights
+const BakedLights = preload("res://rendering/baked_lights.gd")  # laser fire and explosions on Battlefront's baked ground and buildings
 const FloorPlan = preload("res://ui/floor_plan.gd")  # a building's plan on the radar and the map while we're in it
 const ShipLights = preload("res://rendering/ship_lights.gd")  # what's inside a capital ship lit by its light
 const ChatPanel = preload("res://ui/chat_panel.gd")
@@ -361,6 +362,7 @@ var _indoors := false  # the camera in one of their rooms (no weather in its air
 var _lids_hidden := false  # the terrain's lids not drawn (swg_terrain.gdshader's lids_hidden): _indoors
 const ROOM_REFRESH := 0.1  # s between looks at who's in which room (RoomLights)
 var _room_lights := RoomLights.new()
+var _baked_lights := BakedLights.new()
 var _floor_plan: FloorPlan  # (made the first time there are rooms near: admin report 374)
 var _room_wait := 0.0
 var _ship_lights := ShipLights.new()  # (looked at with the rooms)
@@ -818,6 +820,7 @@ func step_frame(delta: float) -> void:
 		_indoors = not _near_rooms.is_empty() \
 				and SwgBuilding.update_exteriors(_near_rooms, _camera.global_position, _view_pivot)
 		_room_lights.light_rooms(_near_rooms, get_tree(), delta)  # (laser fire, explosions)
+		_baked_lights.update(_world.get_world_3d(), get_tree(), delta)
 		_room_wait -= delta
 		if _room_wait <= 0.0:
 			_room_wait = ROOM_REFRESH
@@ -6079,6 +6082,7 @@ func _build_world(bake: String) -> bool:
 	if _world != null:
 		remove_child(_world)
 		_world.queue_free()
+	_baked_lights.clear()
 	_sky_dome = null
 	_terrain_streamer = null
 	_lids_hidden = false
@@ -6210,6 +6214,7 @@ func _setup_scene() -> void:
 	_camera.near = 0.05
 	_camera.far = 16000
 	add_child(_camera)
+	BakedLights.warm(_camera)
 
 	_pickups = Pickups.new(self, HUD_DIR)
 	_effects = Bf2Effects.new(self, EFFECTS_DIR)

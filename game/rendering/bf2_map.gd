@@ -11,6 +11,7 @@ const WATER_SHADER = preload("res://rendering/bf2_water.gdshader")
 const FOG_CLOUD_SHADER = preload("res://rendering/bf2_fog_cloud.gdshader")
 const ModelTemplates = preload("res://rendering/model_templates.gd")
 const RoomLights = preload("res://rendering/room_lights.gd")
+const BakedLights = preload("res://rendering/baked_lights.gd")
 const MAX_LAYERS := 8
 const LAYER_SIZE := 512
 # Battlefront draws its sky's models (a few meters across, or hundreds:
@@ -150,6 +151,7 @@ static func add_objects(parent: Node, prefix: String, cut := {}, loaded := {}) -
 				continue
 		if not models.has(model):
 			models[model] = _preloaded_model(dir.path_join(model), preloaded)
+			BakedLights.mark(models[model])
 		if models[model] == null:
 			continue
 		var node := (models[model] as Node3D).duplicate() as Node3D
@@ -196,6 +198,7 @@ static func add_objects(parent: Node, prefix: String, cut := {}, loaded := {}) -
 			if wreck_file != "" and wreck_file != model:
 				if not models.has(wreck_file):
 					models[wreck_file] = _preloaded_model(dir.path_join(wreck_file), preloaded)
+					BakedLights.mark(models[wreck_file])
 				if models[wreck_file] != null:
 					wreck = (models[wreck_file] as Node3D).duplicate() as Node3D
 					wreck.transform = node.transform

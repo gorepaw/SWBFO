@@ -157,6 +157,20 @@ doesn't respond to the sun at all.
   or lost the scorch marks.) Rooms are on render layer 8, which the sun,
   moon and street lamps skip. The lights cast no shadows, so one can show
   through a thin wall, as it does on people.
+- **Moving lights on Battlefront's maps** (`baked_lights.gd`): the same
+  lights on what Battlefront baked the light of, its ground
+  (`bf2_terrain_lights.gdshader`) and the buildings, props and capital ships
+  whose lighting is in their vertices' colors (`bf2_prop_lights.gdshaderinc`).
+  They were unshaded too, so a bolt lit the soldiers it passed and not the
+  floor. What a light reaches (the renderer's own index says what's in its
+  box, for 8 lights a frame, in turn) is drawn a second time, adding only
+  those lights, and once again a second after the last. Glowing parts, water
+  and what Godot already lights are left alone. The map's fog thins the
+  light. The lights cast no shadows here either.
+- **No stop at the first shot**: a shader is compiled the first time it's
+  drawn, a quarter of a second or more each. `BakedLights.warm` draws a speck
+  of each of these passes' shaders, the rooms' too, under the first loading
+  screen. A new pass for moving lights belongs in its list.
 - **A performer's pool of light** (`field_effects.gd`, `POOL_*`): an
   Entertainer's effects are sprites and light nothing, so a soft spot shines
   down on them, about 5 m across the floor each way, in the effects' colors.
@@ -268,9 +282,9 @@ the new Ultra when it loads (`Settings._carry_preset`).
 5. **Bolt Lights** (`Settings.bolt_lights`, `Lighting.bolt_lights`; on in
    High and Ultra, off in Low and Medium). The 24 bolts nearest the camera
    each carry a light of their colour (5 m, no shadow), moved to them each
-   frame (`Bf2Effects._light_bolts`). They light lit materials only: on
-   Galaxies the terrain, buildings inside and out, and people; on Battlefront's
-   maps, whose ground and props are baked, only the soldiers and vehicles.
+   frame (`Bf2Effects._light_bolts`). Lit materials take them as they are;
+   rooms, and Battlefront's baked ground and buildings, by their second
+   passes (above).
    Spectators' bolts and beams carry none.
 
 `game/tools/perf_probe.gd` measures each Lighting step, reflections and

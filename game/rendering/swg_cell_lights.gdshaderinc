@@ -22,9 +22,5 @@ void fragment() {
 	ALBEDO = mix(srgb / 12.92, pow((srgb + 0.055) / 1.055, vec3(2.4)), step(0.04045, srgb));
 }
 
-void light() {
-	// (Never the sun or moon: the rooms' own layer keeps them out too.)
-	if (!LIGHT_IS_DIRECTIONAL) {
-		DIFFUSE_LIGHT += max(dot(NORMAL, LIGHT), 0.0) * ATTENUATION * LIGHT_COLOR / PI;
-	}
-}
+// (Never the sun or moon: the rooms' own layer keeps them out too.)
+#include "res://rendering/moving_lights.gdshaderinc"

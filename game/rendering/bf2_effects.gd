@@ -106,47 +106,50 @@ func make_model(model_name: String) -> Node3D:
 	return tmpl.duplicate() as Node3D if tmpl != null else null
 
 
+# (An effect can be gone before its time: one on a vehicle that's destroyed.
+# So each is a Variant until it's known to be there. Assigning a freed node to
+# a typed variable stops the function, in a debug build.)
 func update(delta: float) -> void:
 	for i in range(_bursts.size() - 1, -1, -1):
 		var b: Dictionary = _bursts[i]
 		b["age"] = float(b["age"]) + delta
 		if float(b["age"]) >= float(b["duration"]):
-			var node: Node = b["node"]
+			var node: Variant = b["node"]
 			if is_instance_valid(node):
-				node.queue_free()
+				(node as Node).queue_free()
 			_bursts.remove_at(i)
 	for i in range(_flashes.size() - 1, -1, -1):
 		var f: Dictionary = _flashes[i]
 		f["age"] = float(f["age"]) + delta
 		var age := float(f["age"])
-		var node: Node3D = f["node"]
-		var light: OmniLight3D = f["light"]
+		var node: Variant = f["node"]
+		var light: Variant = f["light"]
 		if f.has("anchor") and is_instance_valid(node):
 			var anchor: Variant = f["anchor"]
 			if is_instance_valid(anchor) and (anchor as Node3D).is_inside_tree():
-				node.position = (anchor as Node3D).global_transform * (f["from_anchor"] as Vector3)
+				(node as Node3D).position = (anchor as Node3D).global_transform * (f["from_anchor"] as Vector3)
 		if is_instance_valid(node):
-			for child: Node in node.get_children():  # (its light fades on its own, below)
+			for child: Node in (node as Node3D).get_children():  # (its light fades on its own, below)
 				if child is Node3D and not child is Light3D:
 					(child as Node3D).visible = age < float(f["mesh_life"])
 		if is_instance_valid(light):
 			var lt := clampf(1.0 - age / maxf(0.01, float(f["light_life"])), 0.0, 1.0)
-			light.light_energy = float(f["light_energy"]) * lt
-			light.visible = lt > 0.01
+			(light as OmniLight3D).light_energy = float(f["light_energy"]) * lt
+			(light as OmniLight3D).visible = lt > 0.01
 		if age >= maxf(float(f["mesh_life"]), float(f["light_life"])):
 			if is_instance_valid(node):
-				node.queue_free()
+				(node as Node3D).queue_free()
 			if is_instance_valid(light):
-				light.queue_free()
+				(light as OmniLight3D).queue_free()
 			_flashes.remove_at(i)
 	for i in range(_scorches.size() - 1, -1, -1):
 		var s: Dictionary = _scorches[i]
 		s["age"] = float(s["age"]) + delta
 		var age := float(s["age"])
 		if age >= SCORCH_LIFE:
-			var node: Node = s["node"]
+			var node: Variant = s["node"]
 			if is_instance_valid(node):
-				node.queue_free()
+				(node as Node).queue_free()
 			_scorches.remove_at(i)
 		elif age > SCORCH_LIFE - SCORCH_FADE:
 			var decal: Variant = s["node"]
@@ -156,22 +159,22 @@ func update(delta: float) -> void:
 		var t: Dictionary = _trails[i]
 		t["age"] = float(t["age"]) + delta
 		if float(t["age"]) >= float(t["duration"]):
-			var node: Node = t["node"]
+			var node: Variant = t["node"]
 			if is_instance_valid(node):
-				node.queue_free()
+				(node as Node).queue_free()
 			_trails.remove_at(i)
 	for i in range(_beams.size() - 1, -1, -1):
 		var beam: Dictionary = _beams[i]
 		beam["age"] = float(beam["age"]) + delta
-		var node: Node3D = beam["node"]
+		var node: Variant = beam["node"]
 		var left := 1.0 - float(beam["age"]) / float(beam["duration"])
 		if left <= 0.0 or not is_instance_valid(node):
 			if is_instance_valid(node):
-				node.queue_free()
+				(node as Node3D).queue_free()
 			_beams.remove_at(i)
 			continue
 		for part: String in ["core", "glow"]:
-			var mesh := node.get_node_or_null(part.capitalize()) as Node3D
+			var mesh := (node as Node3D).get_node_or_null(part.capitalize()) as Node3D
 			if mesh != null:
 				var width := float(beam[part]) * sqrt(left)
 				mesh.scale = Vector3(width, width, mesh.scale.z)
