@@ -40,8 +40,8 @@ func _initialize() -> void:
 		return _fail("a standard heat gun run dry is on backup power: the infinity sign")
 	if BattleUI.ammo_readout(clip, 0, 0) != "":
 		return _fail("a standard clip gun run dry is on backup power: the infinity sign")
-	if BattleUI.ammo_readout(clip, 5, 0) != "0":
-		return _fail("a standard clip gun on its last clip reads 0 spare (the clip is the ticks)")
+	if BattleUI.ammo_readout(clip, 5, 0) != "5":
+		return _fail("a standard clip gun on its last clip reads the rounds in it")
 	if BattleUI.ammo_readout(heavy, 0, 0) != "0":
 		return _fail("a heavy launcher run dry should read 0, got " + BattleUI.ammo_readout(heavy, 0, 0))
 	if not BattleUI.on_backup_power(heat, 0, 0) or not BattleUI.on_backup_power(clip, 0, 0):
@@ -52,9 +52,9 @@ func _initialize() -> void:
 		return _fail("only a counted standard gun with nothing left is on backup power")
 	if BattleUI.ammo_readout(heat, 0, -1) != "":
 		return _fail("an uncounted gun should show the infinity sign")
-	if BattleUI.ammo_readout(clip, 30, 170) != "170":
-		return _fail("a clip gun with 200 rounds should read 170 (its spare; the clip is the ticks), got " + BattleUI.ammo_readout(clip, 30, 170))
-	if BattleUI.ammo_readout(clip, 30, 9969) != "9969":
+	if BattleUI.ammo_readout(clip, 30, 170) != "200":
+		return _fail("a clip gun with 200 rounds should read 200 (clip and spare together), got " + BattleUI.ammo_readout(clip, 30, 170))
+	if BattleUI.ammo_readout(clip, 30, 9969) != "9999":
 		return _fail("a clip gun with 9999 rounds should read its count")
 	if BattleUI.ammo_readout(clip, 30, 9970) != "":
 		return _fail("a clip gun with 10000 rounds should show the infinity sign")
