@@ -13,6 +13,7 @@ extends RefCounted
 const SwgBuilding = preload("res://rendering/swg_building.gd")
 const SwgParticles = preload("res://rendering/swg_particles.gd")
 const CantinaLights = preload("res://rendering/cantina_lights.gd")
+const CantinaLife = preload("res://rendering/cantina_life.gd")
 const Lighting = preload("res://rendering/lighting.gd")
 const PerfSwitches = preload("res://rendering/perf_switches.gd")
 const ViewDistance = preload("res://rendering/view_distance.gd")
@@ -99,6 +100,7 @@ static func add_objects(parent: Node, prefix: String, camera_collision := false,
 			node.add_to_group(TERMINALS_GROUP)
 		if object.get("building", false):
 			CantinaLights.hang(node, model)  # (a cantina's disco balls)
+			CantinaLife.hang(node, model, dir)  # (and its patrons)
 		count += 1
 		var template: String = object.get("template", "")
 		if int(object.get("inside", -1)) < 0 and (template.contains("shuttleport") or template.contains("landing_pad_shuttle")):

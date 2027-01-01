@@ -14,7 +14,7 @@ An audit of every cantina, casino and hotel bar in the towns, and a plan to make
 
 ### How the tables were made
 
-Buildings and furniture come from `game/imported_assets/terrain/<planet>.objects.json`. NPCs, vendors and services are every hub file `galaxy.ini` reaches, placed against each building's room floors (the `<room>_floor` meshes of its exported model). "Placed furniture" is only what Galaxies placed as separate objects. The bar, stage, booths and fixed tables are part of the room meshes (inferred from the room names and the disco balls over the stage; not looked at in game), so a building with no placed furniture is not an empty room.
+Buildings and furniture come from `game/imported_assets/terrain/<planet>.objects.json`. NPCs, vendors and services are every hub file `galaxy.ini` reaches, placed against each building's room floors (the `<room>_floor` meshes of its exported model). "Placed furniture" is only what Galaxies placed as separate objects. Of the fittings, only the bar counter and its tanks are part of the cantina's room meshes (looked at in Mos Eisley's, 2027-01-01): a cantina with no placed furniture has no tables, chairs or booths.
 
 "Crowd outside" is the count of a `[crowd]` whose circle covers the building. Crowds never come indoors: they only walk ground within about a metre of the terrain (`Hub::ground_point`).
 
@@ -252,6 +252,8 @@ Building: `tatooine.objects.json` object 1311. Room centres in ini coordinates (
 
 Pilot content: phase 1's table, about 16 patrons (seats in the alcoves, a few at the bar), two talking pairs, one argument, two dancers, the ambient loop, then the Biths and Wuher. Move or drop the present idle "Dancer". Judge it in game before writing layouts for anything else.
 
+*First part done (2027-01-01).* `game/rendering/cantina_life.gd` builds the patrons on each client from `game/cantinas/cantina.ini` (spots in the building's own space, which the three cantina skins share): 9 sitting at 4 tables, two at the bar, a pair talking, a pair arguing, two dancers, one who joins in when a player dances, and the room's ambience. Those standing turn to a player performing near them and clap. You walk through them and can't click them. They're built within 45 m of the building and drawn only from inside it: about 2.5 ms a frame in the debug editor. The south alcove has a Sabacc table and the idle "Dancer" is gone. No clip that holds one straight arm up and out is used, which rules out `tatooine_jazz`. Next: drinking, the Bith band and Wuher. `game/tests/cantina_life_test.gd`.
+
 ## 5. Decisions for the owner
 
 | # | Question | Recommended default |
@@ -269,7 +271,6 @@ Pilot content: phase 1's table, about 16 patrons (seats in the alcoves, a few at
 ## 6. Not checked
 
 - Nothing was built or run. No room was looked at in game.
-- Where the bar, seats and booths are inside the room meshes.
 - Indoor NPC routes, and props placed indoors.
 - That `export-people` draws the named Galaxies NPCs, and that borrowed social clips fit the non-human town models (`GigAudience` already skips bodies they don't fit).
 - The bytes a patron would add to a snapshot, and the frame cost of 20 scenery patrons.

@@ -70,6 +70,7 @@ const BodyVoices = preload("res://audio/body_voices.gd")  # who sounds like what
 const WorldAudio = preload("res://audio/world_audio.gd")
 const MusicPlayer = preload("res://audio/music_player.gd")  # the music, for the whole run
 const CantinaLights = preload("res://rendering/cantina_lights.gd")
+const CantinaLife = preload("res://rendering/cantina_life.gd")  # a cantina's patrons, client-only
 const Settings = preload("res://ui/settings.gd")
 const PauseMenu = preload("res://ui/pause_menu.gd")
 const HubUI = preload("res://scenes/hub_ui.gd")
@@ -819,6 +820,7 @@ func step_frame(delta: float) -> void:
 		_room_wait -= delta
 		if _room_wait <= 0.0:
 			_room_wait = ROOM_REFRESH
+			CantinaLife.hear(_client)
 			_room_lights.update(_near_rooms, _room_models(), _camera.global_position)
 			if _floor_plan == null and not _near_rooms.is_empty():
 				_floor_plan = FloorPlan.new()
@@ -6008,6 +6010,7 @@ func _room_models() -> Array[Node3D]:
 		var model: Variant = character.get("model")
 		if is_instance_valid(model) and model is Node3D:
 			out.append(model as Node3D)
+	out.append_array(CantinaLife.lit(get_tree()))
 	return out
 
 
