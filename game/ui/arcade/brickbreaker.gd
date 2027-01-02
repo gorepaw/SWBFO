@@ -1,11 +1,12 @@
 # Brickbreaker, the arcade's first game (arcade_game.gd has the rules all of
 # them keep). A wall of bricks, a paddle and a ball. Bricks broken before
 # the ball next touches the paddle are worth more and more. Riveted bricks
-# take two hits. Some bricks drop a capsule:
-#   W  a wider paddle for a while
-#   S  slower balls for a while
-#   M  every ball becomes three
-#   +  another ball in hand
+# take two hits. Some bricks drop a capsule, lettered in Aurebesh (CAPSULES;
+# core's name for its kind in brackets):
+#   Wesk  [W]  a wider paddle for a while
+#   Senth [S]  slower balls for a while
+#   Mern  [M]  every ball becomes three
+#   Esk   [+]  another ball in hand
 #
 # The rules are core's (core/arcade.h, SwbfoBrickbreaker), since the server
 # plays the same game to know its score; this is the player's hands, and
@@ -29,6 +30,15 @@ const WALL_BONUS := 250
 const PADDLE_SPEED := 170.0       # pixels a second, by the keys
 const DEMO_SECONDS := 12.0        # the title's own game, then each board
 const BOARD_SECONDS := 6.0
+const CAPSULE := 9                # a falling capsule, square
+# The letter on each kind of capsule: Aurebesh, after Galaxies' own lettering,
+# cut to 5 x 5 (ArcadeField.art's rows).
+const CAPSULES := {
+	"W": ["#####", "#...#", "#...#", "#...#", "#####"],  # Wesk
+	"S": ["#...#", ".#..#", "..#.#", "#..##", ".#..#"],  # Senth
+	"M": ["..###", "..#..", ".#...", "#....", "#####"],  # Mern
+	"+": ["#.###", "#.#.#", "#.#.#", "#.#.#", ".#..#"],  # Esk
+}
 const CUES := {
 	SwbfoBrickbreaker.HIT_WALL: &"wall", SwbfoBrickbreaker.HIT_PADDLE: &"paddle",
 	SwbfoBrickbreaker.BRICK: &"brick", SwbfoBrickbreaker.CRACK: &"crack",
@@ -71,8 +81,10 @@ func controls() -> Array:
 	return [["Mouse, A / D", "Move"], ["Space", "Launch, pause"]]
 
 
+# The side panel's key to the capsules: [letter, what it gives] rows.
 func capsules() -> Array:
-	return [["W", "Wide paddle"], ["S", "Slow balls"], ["M", "Three balls"], ["+", "Extra ball"]]
+	return [[CAPSULES["W"], "Wide paddle"], [CAPSULES["S"], "Slow balls"], [CAPSULES["M"], "Three balls"],
+			[CAPSULES["+"], "Extra ball"]]
 
 
 func playing() -> bool:
@@ -228,9 +240,9 @@ func paint(field: ArcadeField) -> void:
 			field.box(p.x, p.y, 1, 1)
 	for d: Array in sim.drops():
 		var p := Vector2i((d[1] as Vector2).round())
-		field.box(p.x, p.y, 9, 9, false)
-		field.outline(p.x, p.y, 9, 9)
-		field.text(d[0], p.x + (9 - ArcadeField.text_width(d[0])) / 2, p.y + 2)
+		field.box(p.x, p.y, CAPSULE, CAPSULE, false)
+		field.outline(p.x, p.y, CAPSULE, CAPSULE)
+		field.art(CAPSULES[d[0]], p.x + 2, p.y + 2)
 	for b in sim.balls():
 		field.box(roundi(b.x), roundi(b.y), BALL, BALL)
 	if phase != LOST and phase != OVER:

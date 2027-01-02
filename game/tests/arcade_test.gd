@@ -5,7 +5,8 @@
 #    its high scores, a game to its end.
 # 2. The steps the cabinet hands over are the game: played again from the
 #    same seed, they come to the same score.
-# 3. The capsules do what they say.
+# 3. The capsules do what they say, each lettered with its own Aurebesh
+#    letter, which fits inside it and is the one the side panel shows.
 # 4. The cabinet: asks for the boards, and for a play (once); starts the one
 #    the server gives; Space launches and pauses; leaving pauses, and coming
 #    back to that cabinet goes on with it, but not at another; no answer and
@@ -35,6 +36,7 @@ func _initialize() -> void:
 	if DisplayServer.get_name() == "headless" or OS.get_cmdline_user_args().is_empty():
 		_whole_game()
 		_capsules()
+		_lettering()
 	await _cabinet()
 	if _failed == 0:
 		print("arcade_test: all passed")
@@ -118,6 +120,25 @@ func _capsules() -> void:
 	var lives := game.sim.lives()
 	game.sim.caught("+")
 	_check(game.sim.lives() == lives + 1, "+ left %d" % game.sim.lives())
+
+
+func _lettering() -> void:
+	var kinds: Array = Brickbreaker.CAPSULES.keys()
+	_check(kinds == ["W", "S", "M", "+"], "the capsules lettered are %s" % [kinds])
+	var seen := {}
+	for kind: String in kinds:
+		var rows: Array = Brickbreaker.CAPSULES[kind]
+		# (Inside the capsule's rim, with a dark pixel between.)
+		_check(rows.size() <= Brickbreaker.CAPSULE - 4, "%s is too tall for its capsule" % kind)
+		for row: String in rows:
+			_check(row.length() == str(rows[0]).length() and row.length() <= Brickbreaker.CAPSULE - 4,
+					"%s doesn't fit its capsule" % kind)
+		_check(not "".join(rows) in seen, "%s looks like another" % kind)
+		seen["".join(rows)] = kind
+	var shown := Brickbreaker.new().capsules()
+	_check(shown.size() == kinds.size(), "the side panel shows %d capsules" % shown.size())
+	for i in mini(shown.size(), kinds.size()):
+		_check(shown[i][0] == Brickbreaker.CAPSULES[kinds[i]], "the side panel letters %s otherwise" % kinds[i])
 
 
 func _space(screen: ArcadeScreen) -> void:

@@ -312,7 +312,7 @@ func _paint() -> void:
 		text("gamefont_small", "Capsules", Vector2(x, y), "Left", ACCENT)
 		y += 24 * u
 		for row: Array in game.call("capsules"):
-			text("gamefont_tiny", row[0], Vector2(x + 6 * u, y), "Center", TEXT)
+			_pixels(row[0], Vector2(x + 6 * u, y + _line("gamefont_tiny") * 0.5))
 			text("gamefont_tiny", row[1], Vector2(x + 22 * u, y), "Left", DIM)
 			y += 18 * u
 	var go := Rect2(x, side.end.y - 50 * u, right - x, 38 * u)
@@ -327,6 +327,17 @@ func _paint() -> void:
 	elif game.waiting:
 		label = "One moment..."
 	button(go, label, "go", false, true)
+
+
+# A game's own lettering (ArcadeField.art's rows), centred on `at`, its
+# pixels whole ones so they stay sharp.
+func _pixels(rows: Array, at: Vector2) -> void:
+	var cell := maxf(1.0, roundf(2.0 * u))
+	var from := (at - Vector2(str(rows[0]).length(), rows.size()) * cell * 0.5).round()
+	for j in rows.size():
+		for i in str(rows[j]).length():
+			if rows[j][i] == "#":
+				draw_rect(Rect2(from + Vector2(i, j) * cell, Vector2(cell, cell)), ui(TEXT))
 
 
 # Both high score boards, as far as there's room (the title's screen has them
