@@ -287,7 +287,12 @@ Pilot content: phase 1's table, about 16 patrons (seats in the alcoves, a few at
 - Jabba's Palace has all four: the machines along the wall behind the arches, Sabacc at the table by them.
 - Chat bubbles are drawn under the HUD and the screens: the people at a wheel talked over the game being played.
 
-Left: player cities' cantinas, small quests. Also in the archives, checked to draw and animate, and used nowhere: the Tonnika sisters, BoShek and Muftak (Mos Eisley's cantina), 4-LOM, the RA-7 protocol droid, Wald and Kitster Banai (Mos Espa), Talon Karrde, Maul's probe droid, an Arcona, the Wookiee Life Day elder.
+*The regulars, done 2027-01-01 (the owner: "do the Mos Eisley regulars and the Mos Espa pair").* Galaxies' own bodies, their colours fixed (`colors`), in place of unnamed patrons, since both cantinas were at 20 people.
+
+- Mos Eisley: Brea and Senni Tonnika talking by the bar, BoShek at it, and Muftak the Talz at a table, looking for Kabe.
+- Mos Espa: Kitster Banai at the bar. Wald was in the game already, a quest giver in Watto's shop drawn as an unnamed Rodian; he has his own body there now (`game/hubs/mos_espa.ini`, `people_looks.ini`), and Kitster sends you to him.
+
+Left: player cities' cantinas, small quests. Also in the archives, checked to draw and animate, and used nowhere: 4-LOM, the RA-7 protocol droid, Talon Karrde, Maul's probe droid, an Arcona, the Wookiee Life Day elder.
 
 ## 5. Decisions for the owner
 
