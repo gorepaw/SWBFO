@@ -52,7 +52,10 @@ static func of(model_path: String) -> Dictionary:
 							entry[key] = ini.get_value(sub, key)
 						(mood[FIXTURES if sub.begins_with(section + ".fixture") else LAMPS] as Array).append(entry)
 				for model: Variant in mood.get("models", []):
-					_moods[str(model)] = mood
+					var own := mood.duplicate()  # (a lamp may be for only some of them)
+					own[LAMPS] = (mood[LAMPS] as Array).filter(func(lamp: Dictionary) -> bool:
+						return (lamp.get("models", mood["models"]) as Array).has(model))
+					_moods[str(model)] = own
 	return _moods.get(model_path.get_file().get_basename(), {})
 
 
@@ -95,7 +98,8 @@ static func apply(building: Node3D, layout: Dictionary, parts: Array[Dictionary]
 		var mesh := parts[i].get("mesh") as MeshInstance3D if i < parts.size() else null
 		if mesh != null:
 			for fixture: Dictionary in mood[FIXTURES]:
-				for at: Array in fittings(building, mesh, str(fixture["material"]), float(fixture.get("out", 0.3))):
+				for at: Array in fittings(building, mesh, str(fixture["material"]), float(fixture.get("out", 0.3)),
+						int(fixture.get("least", MIN_VERTICES))):
 					_add_light(cell, at[0], fixture, halos, at[1])
 	for lamp: Dictionary in mood[LAMPS]:
 		for cell: Dictionary in cells:
@@ -109,7 +113,8 @@ static func apply(building: Node3D, layout: Dictionary, parts: Array[Dictionary]
 # `mesh`, in the building's space: [[its light, `out` m before it; its
 # middle]]. Its vertices are grouped by nearness; it faces the way its
 # normals do on the whole (or, a fitting round all over, into the room).
-static func fittings(building: Node3D, mesh: MeshInstance3D, material: String, out: float) -> Array:
+static func fittings(building: Node3D, mesh: MeshInstance3D, material: String, out: float,
+		least := MIN_VERTICES) -> Array:
 	var xf := Transform3D.IDENTITY
 	var node: Node = mesh
 	while node != null and node != building:
@@ -143,7 +148,7 @@ static func fittings(building: Node3D, mesh: MeshInstance3D, material: String, o
 	var room := xf * mesh.get_aabb().get_center()
 	var out_list: Array = []
 	for group: Array in groups:
-		if int(group[2]) < MIN_VERTICES:
+		if int(group[2]) < least:
 			continue
 		var middle := (group[0] as AABB).get_center()
 		var facing: Vector3 = (group[1] as Vector3) / float(group[2])

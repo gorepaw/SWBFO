@@ -1,7 +1,9 @@
-# A cantina's scenery (docs/CANTINAS.md): patrons at tables and the bar, pairs
-# talking and arguing, dancers, their tables and chairs and the room's hubbub,
-# laid out in the building's own space (cantinas/cantina.ini). Each client
-# builds it for itself: no server entity, no collision, nothing to click.
+# The scenery of a cantina, a hotel's bar or a casino (docs/CANTINAS.md):
+# patrons at tables and the bar, pairs talking and arguing, dancers, their
+# tables and chairs and the room's hubbub, laid out in the building's own space
+# (cantinas/<venue>.ini, a file a venue, its spots mostly places named in
+# cantinas/plans/; cantinas/README.md). Each client builds it for itself: no server
+# entity, no collision, nothing to click.
 #
 # It's built while the camera is near the building and freed once it's far,
 # its models and clips loaded on a thread of their own, drawn (and animated)
@@ -9,11 +11,15 @@
 # per frame: one timer steps who does what, and the engine plays the clips.
 #
 # Also the house band on the stage and the barman (scenery too: he has nothing
-# to say).
+# to sell), and what they say: now and then someone near the camera has a line,
+# or a group a short talk, over their heads as chat bubbles (ui/chat_bubbles.gd;
+# never in the chat log).
 #
 #   CantinaLife.hang(building, model, dir)  # a town's building (swg_city.gd)
 #   CantinaLife.hear(client)                # who's performing (game_session.gd)
 #   CantinaLife.lit(tree)                   # what the room's lights light
+#   CantinaLife.take_said()                 # [[speaker, line]], once each
+#   CantinaLife.head(speaker)               # where its bubble points (null: gone)
 extends Node3D
 
 const WorkerTasks = preload("res://rendering/worker_tasks.gd")
@@ -22,7 +28,11 @@ const GigAudience = preload("res://rendering/gig_audience.gd")
 const ClientLists = preload("res://scenes/client_lists.gd")
 const Soldier = preload("res://rendering/soldier.gd")  # the instruments, and how they're held and played
 
-const LAYOUT := "res://cantinas/cantina.ini"
+const CantinaLights = preload("res://rendering/cantina_lights.gd")
+
+const LAYOUTS := "res://cantinas/"           # a venue a file
+const PLANS := "res://cantinas/plans/"       # and the places in each kind of building
+const FURNITURE := "res://imported_assets/terrain/tatooine_city"  # what a planet's own export lacks
 const AMBIENCE := "res://imported_assets/audio/swg/amb_cantina_medium_lp.wav"
 const GROUP := &"cantina_life"       # these nodes
 const CAP := 20                      # people built, at most
@@ -33,8 +43,10 @@ const AMBIENCE_DB := -12.0
 const HEAR := 16.0                   # m a patron notices a performer
 const SEAT_HIPS := 0.5               # m: the sit clip's hips for a full-sized body on a chair
 const SEAT_BACK := 0.08              # m a sitter is set back from its chair's origin
-const TABLE_MODEL := "thm_frn_table_s0%d"
+const TABLE_MODELS: Array = ["thm_frn_table_s01", "thm_frn_table_s02", "thm_frn_table_s03"]  # in turn
 const CHAIR_MODEL := "thm_frn_chair_s01"
+const TABLE_LAMP := "frn_all_glow_lantern_s2"  # on the tables that always stand (read_lamps)
+const TABLE_TOP := 0.75              # m: the tables' height
 const EMOTE := "all_b_emt_"
 # What a talker and one arguing do now and then (none raises a straight arm).
 const TALK: Array[String] = ["nod_head_multiple", "shrug_hands", "laugh", "nod_head_once", "belly_laugh",
@@ -43,6 +55,16 @@ const ARGUE: Array[String] = ["point_accusingly", "shake_head_no", "shrug_should
 const DANCES: Array[String] = ["all_b_dnc_bowie_loop", "all_b_dnc_tatooine_jazz_loop", "all_b_dnc_jazz1_loop"]
 # The barman's, now and then.
 const BARMAN: Array[String] = ["nod_head_once", "rub_chin_thoughtful", "shrug_shoulders", "shake_head_no"]
+# Someone at a machine's, now and then.
+const PLAY: Array[String] = ["nod_head_once", "shake_head_disgust", "rub_chin_thoughtful", "shrug_shoulders",
+		"laugh", "shake_head_no"]
+const WALK_SPEED := 1.1              # m/s along a route
+const SPEAK_NEAR := 11.0             # m from the camera someone's line is heard (shown)
+const SPEAK_FIRST := 4.0             # s in the room before the first
+const SPEAK_GAP := 13.0              # s between one's line (or a group's talk) and the next, and up to SPEAK_MORE more
+const SPEAK_MORE := 9.0
+const LINE_TIME := 2.6               # s before a talk's next line, and LINE_CHAR more a letter
+const LINE_CHAR := 0.055
 # Drinking: the glass held, and a sip (<species>_social.gltf). Sitting, its
 # arms and head over the sit clip's legs and back (a standing back leant a
 # sitter into the chair).
@@ -58,10 +80,12 @@ const CUP_MODEL := "edb_con_tato_cup_s1"      # on the table by the others (mode
 const CUP_REACH := 0.55                       # m from a sitter toward the table
 
 static var performing: Array = []    # [{at: Vector3, style: String}]: players performing now
-static var _layout: ConfigFile
+static var _venues: Array[Dictionary] = []  # {file, ini, plan}: the layouts, read once
+static var _said: Array = []         # [speaker, line]: for the chat bubbles
 
 var spots: Array[Dictionary] = []    # the layout's, each with its body once built
 var _building: Node3D
+var _venue: Dictionary               # its layout (_venues)
 var _dir := ""                       # the town export the models come from ("<bake>_city")
 var _holder: Node3D                  # what's built (null: not)
 var _rooms: Array[Node3D] = []       # under it, one a room: what RoomLights lights
@@ -72,34 +96,78 @@ var _loading := {}
 var _clock := 0.0
 var _next := {}                      # a group -> when it next gestures
 var _turn := {}                      # a group -> whose gesture it is
+var _speak_at := SPEAK_FIRST         # when someone next speaks
+var _spoken := {}                    # who or which talk -> when it was last said
+var _talk: Array = []                # the lines of a talk still to say: [spot, line]
 
 
-static func layout() -> ConfigFile:
-	if _layout == null:
-		_layout = ConfigFile.new()
-		if _layout.load(LAYOUT) != OK:
-			printerr("cannot read ", LAYOUT)
-	return _layout
+# Every venue's layout.
+static func venues() -> Array[Dictionary]:
+	if _venues.is_empty():
+		var plans := {}
+		for file: String in DirAccess.get_files_at(LAYOUTS):
+			var ini := ConfigFile.new()
+			if file.get_extension() != "ini" or ini.load(LAYOUTS + file) != OK or not ini.has_section_key("cantina", "model"):
+				continue  # (lighting.ini)
+			var plan := str(ini.get_value("cantina", "plan", ""))
+			if plan != "" and not plans.has(plan):
+				plans[plan] = ConfigFile.new()
+				if (plans[plan] as ConfigFile).load(PLANS + plan + ".ini") != OK:
+					printerr("cannot read ", PLANS + plan + ".ini")
+			_venues.append({"file": file, "ini": ini, "plan": plans.get(plan, ConfigFile.new())})
+	return _venues
 
 
-# Hangs it in `building` if the layout is for it (its model's file, the town it
+# The layout of the building of that `model` ("tatooine_city/thm_tato_cantina.gltf")
+# standing at `at` (the world's x z), {} if none's for it.
+static func venue_of(model: String, city: String, at: Vector2) -> Dictionary:
+	for venue in venues():
+		var ini: ConfigFile = venue["ini"]
+		if model.get_file().get_basename() == str(ini.get_value("cantina", "model", "")) \
+				and city == str(ini.get_value("cantina", "bake", "?")) + "_city" \
+				and Vector2(-at.x, at.y).distance_to(ini.get_value("cantina", "at", Vector2.INF)) < 5.0:
+			return venue  # (the layout's x z are the hub inis': x the other way round)
+	return {}
+
+
+# Hangs it in `building` if a layout is for it (its model's file, the town it
 # stands in and where). As add_objects has them: `model` is the export's file
 # ("tatooine_city/thm_tato_cantina.gltf"), `dir` the folder it's named from.
 static func hang(building: Node3D, model: String, dir: String) -> void:
-	var ini := layout()
 	var city := dir.path_join(model).get_base_dir()
-	if model.get_file().get_basename() != str(ini.get_value("cantina", "model", "")) \
-			or city.get_file() != str(ini.get_value("cantina", "bake", "?")) + "_city":
-		return
-	# (The layout's x z are the hub inis': x the other way round.)
-	var at: Vector2 = ini.get_value("cantina", "at", Vector2.ZERO)
-	if Vector2(-building.position.x, building.position.z).distance_to(at) > 5.0:
+	var venue := venue_of(model, city.get_file(), Vector2(building.position.x, building.position.z))
+	if venue.is_empty():
 		return
 	var life: Node3D = (load("res://rendering/cantina_life.gd") as GDScript).new()
 	life.name = "cantina_life"
 	life._building = building
+	life._venue = venue
 	life._dir = city if city.is_absolute_path() else "res://" + city
 	building.add_child(life)
+	if read_spots(venue).any(func(spot: Dictionary) -> bool: return spot["role"] == "band"):
+		building.set_meta(CantinaLights.CANTINA, true)  # (its music's the cantina band's)
+
+
+# What's been said since it was last asked: [speaker, line], a speaker a number
+# no entity has.
+static func take_said() -> Array:
+	var out := _said
+	_said = []
+	return out
+
+
+# Over a speaker's head, null once it's gone or not drawn.
+static func head(speaker: int) -> Variant:
+	var body := instance_from_id(-speaker) as Node3D
+	if body == null or not body.is_visible_in_tree():
+		return null
+	var skeletons := body.find_children("*", "Skeleton3D", true, false)
+	if not skeletons.is_empty():
+		var skeleton := skeletons[0] as Skeleton3D
+		var bone := skeleton.find_bone("head")
+		if bone >= 0:
+			return skeleton.global_transform * skeleton.get_bone_global_pose(bone).origin + Vector3.UP * 0.45
+	return body.global_position + Vector3.UP * 1.9
 
 
 # Who's performing and where, for the patrons to notice.
@@ -170,6 +238,7 @@ func step(delta: float) -> void:
 		_sound(inside)
 	if inside:
 		_act()
+		_speak(eye)
 
 
 # Within a room's bounds: over the bar, say, there's no floor for room_at, and a
@@ -192,32 +261,114 @@ func free_scenery() -> void:
 	_rooms.clear()
 	spots.clear()
 	_next.clear()
+	_talk.clear()
 
 
 func is_built() -> bool:
 	return _done
 
 
-# The layout's spots, people past CAP left out.
-static func read_spots() -> Array[Dictionary]:
-	var ini := layout()
+# A venue's spots, people past CAP left out. A spot's `place` is its plan's
+# (its keys there, those of its own over them).
+static func read_spots(venue: Dictionary) -> Array[Dictionary]:
+	var ini: ConfigFile = venue["ini"]
+	var plan: ConfigFile = venue["plan"]
 	var out: Array[Dictionary] = []
 	var people := 0
+	var floor_y := float(ini.get_value("cantina", "floor", plan.get_value("plan", "floor", 0.0)))
 	var names := Array(ini.get_sections())
 	names.sort()
 	for section: String in names:
 		if not section.begins_with("spot"):
 			continue
-		var spot := {"id": section, "role": str(ini.get_value(section, "role", "stand")),
-				"at": ini.get_value(section, "at", Vector2.ZERO), "face": ini.get_value(section, "face", Vector2.ZERO),
-				"group": str(ini.get_value(section, "group", "")), "look": str(ini.get_value(section, "look", "")),
-				"drink": bool(ini.get_value(section, "drink", false)),
-				"instrument": str(ini.get_value(section, "instrument", ""))}
+		var place := str(ini.get_value(section, "place", ""))
+		if place != "" and not plan.has_section(place):
+			printerr("%s: no place %s (%s)" % [venue["file"], place, section])
+			continue
+		var value := func(key: String, default: Variant) -> Variant:
+			return ini.get_value(section, key, plan.get_value(place, key, default) if place != "" else default)
+		var spot := {"id": section, "role": str(value.call("role", "stand")),
+				"at": value.call("at", Vector2.ZERO), "face": value.call("face", Vector2.ZERO),
+				"group": str(value.call("group", "")), "look": str(value.call("look", "")),
+				"drink": bool(value.call("drink", false)),
+				"instrument": str(value.call("instrument", "")),
+				"table": str(value.call("table", "")), "chair": bool(value.call("chair", true)),
+				"seat": float(value.call("seat", ini.get_value("cantina", "seat", SEAT_HIPS))),
+				"route": value.call("route", []), "pause": float(value.call("pause", 4.0)),
+				"says": value.call("says", []), "floor": floor_y}
+		if spot["at"] is Vector3:  # (a room whose floor isn't the layout's)
+			spot["floor"] = (spot["at"] as Vector3).y
+			spot["at"] = Vector2((spot["at"] as Vector3).x, (spot["at"] as Vector3).z)
 		if str(spot["look"]) != "":
 			if people >= CAP:
 				continue
 			people += 1
 		out.append(spot)
+	# The plan's tables that stand in every such building, a chair at each side
+	# of those nobody sits at.
+	for table: String in _always(venue):
+		if out.any(func(spot: Dictionary) -> bool: return spot["table"] == table):
+			continue
+		for side: String in ["_w", "_e"]:
+			var chair := {"id": table + side, "role": "chair", "at": plan.get_value(table + side, "at"),
+					"face": plan.get_value(table + side, "face"), "group": "", "look": "", "drink": false,
+					"instrument": "", "table": table, "chair": true, "seat": SEAT_HIPS, "route": [],
+					"pause": 4.0, "says": [], "floor": floor_y}
+			if chair["at"] is Vector3:
+				chair["floor"] = (chair["at"] as Vector3).y
+				chair["at"] = Vector2((chair["at"] as Vector3).x, (chair["at"] as Vector3).z)
+			out.append(chair)
+	return out
+
+
+# The tables that always stand, a lamp on each (the plan's `always`; none
+# where Galaxies furnished the building: the venue's `furnished`).
+static func _always(venue: Dictionary) -> Array:
+	if (venue["ini"] as ConfigFile).get_value("cantina", "furnished", false):
+		return []
+	return (venue["plan"] as ConfigFile).get_value("plan", "always", [])
+
+
+# Its lamps: [[model, where it stands]]. The light each gives is the building's
+# own (cantinas/lighting.ini), so it lights the walls too. The plan's [lamps]
+# (but the venue's `without`), the venue's, and one on each table that always
+# stands.
+static func read_lamps(venue: Dictionary) -> Array:
+	var out: Array = []
+	var ini: ConfigFile = venue["ini"]
+	var plan: ConfigFile = venue["plan"]
+	for from: ConfigFile in [plan, ini]:
+		if from.has_section("lamps"):
+			for lamp: String in from.get_section_keys("lamps"):
+				if not (ini.get_value("cantina", "without", []) as Array).has(lamp):
+					out.append(from.get_value("lamps", lamp))
+	for table: String in _always(venue):
+		var at: Variant = ini.get_value("tables", table, plan.get_value("tables", table))
+		if at is Vector2:
+			at = Vector3(at.x, float(ini.get_value("cantina", "floor", plan.get_value("plan", "floor", 0.0))), at.y)
+		out.append([TABLE_LAMP, (at as Vector3) + Vector3(0.0, TABLE_TOP, 0.0)])
+	return out
+
+
+# The tables its spots sit at (and those it has of its own): name -> where.
+static func read_tables(venue: Dictionary, of_spots: Array[Dictionary]) -> Dictionary:
+	var out := {}
+	var plan: ConfigFile = venue["plan"]
+	var ini: ConfigFile = venue["ini"]
+	if ini.has_section("tables"):
+		for table: String in ini.get_section_keys("tables"):
+			out[table] = ini.get_value("tables", table)
+	for spot in of_spots:
+		var table: String = spot["table"]
+		if table != "" and not out.has(table):
+			if not plan.has_section_key("tables", table):
+				printerr("%s: no table %s (%s)" % [venue["file"], table, spot["id"]])
+				continue
+			out[table] = plan.get_value("tables", table)
+	for table: String in out:
+		if out[table] is Vector2:
+			out[table] = Vector3(out[table].x, float(ini.get_value("cantina", "floor",
+					plan.get_value("plan", "floor", 0.0))), out[table].y)
 	return out
 
 
@@ -241,6 +392,8 @@ static func _wanted_clips(spot: Dictionary) -> Dictionary:
 		out[clip_file(look, "_social")] = [HOLD, SIP]
 	if spot["role"] == "barman":
 		emotes = BARMAN.duplicate()
+	if spot["role"] == "play":
+		emotes = PLAY.duplicate()
 	if spot["role"] == "band":
 		var perform := str(Soldier.instrument_of(spot["instrument"])[1])
 		out[clip_file(look, "")] = [str(Soldier.MUSIC_CLIPS.get(perform, Soldier.MUSIC))]
@@ -261,7 +414,7 @@ static func _wanted_clips(spot: Dictionary) -> Dictionary:
 # already on them: on the main thread that stalled a frame), the furniture and
 # the ambience.
 func _load() -> void:
-	spots = read_spots()
+	spots = read_spots(_venue)
 	var looks := {}
 	var clips := {}
 	for spot in spots:
@@ -277,17 +430,19 @@ func _load() -> void:
 				clips[file] = {}
 			for clip: String in wanted[file]:
 				clips[file][clip] = true
-	var furniture := [CHAIR_MODEL, GLASS_MODEL, CUP_MODEL]
+	var furniture := [_chair(), GLASS_MODEL, CUP_MODEL]
+	for lamp: Array in read_lamps(_venue):
+		if not furniture.has(lamp[0]):
+			furniture.append(lamp[0])
 	var instruments := {}  # an instrument's item id -> its model's file
 	for spot in spots:
 		var id: String = spot["instrument"]
 		if id != "":
 			instruments[id] = "res://imported_assets/" + str(Soldier.instrument_of(id)[0])
-	var tables: Array = layout().get_section_keys("tables")
-	for i in tables.size():
-		var model := TABLE_MODEL % (i % 3 + 1)
-		if not furniture.has(model):
-			furniture.append(model)
+	var tables := _table_models()
+	for i in mini(tables.size(), read_tables(_venue, spots).size()):
+		if not furniture.has(tables[i]):
+			furniture.append(tables[i])
 	_loading = {}
 	var holder := _loading
 	var dir := _dir
@@ -300,7 +455,8 @@ func _load() -> void:
 			people[look] = session._load_person_file(look, bake)
 		var props := {}
 		for name: String in furniture:
-			props[name] = _load_gltf(dir.path_join(name + ".gltf"))
+			var own := dir.path_join(name + ".gltf")
+			props[name] = _load_gltf(own if FileAccess.file_exists(own) else FURNITURE.path_join(name + ".gltf"))
 		for id: String in instruments:
 			props[id] = _load_gltf(instruments[id])
 		var found := {}
@@ -316,6 +472,14 @@ func _load() -> void:
 		holder["people"] = people
 		holder["props"] = props
 		holder["wav"] = wav)
+
+
+func _chair() -> String:
+	return str((_venue["ini"] as ConfigFile).get_value("cantina", "chair", CHAIR_MODEL))
+
+
+func _table_models() -> Array:
+	return (_venue["ini"] as ConfigFile).get_value("cantina", "tables", TABLE_MODELS)
 
 
 static func _load_gltf(path: String) -> Node3D:
@@ -359,8 +523,7 @@ func _drop_loaded() -> void:
 
 # One person a frame: all at once stalled a frame for a tenth of a second.
 func _build() -> void:
-	var ini := layout()
-	var floor_y := float(ini.get_value("cantina", "floor", 0.0))
+	var ini: ConfigFile = _venue["ini"]
 	var props: Dictionary = _loading.get("props", {})
 	var people: Dictionary = _loading.get("people", {})
 	_holder = Node3D.new()
@@ -368,23 +531,30 @@ func _build() -> void:
 	_holder.visible = false
 	_holder.process_mode = Node.PROCESS_MODE_DISABLED
 	add_child(_holder)
-	var tables: Array = ini.get_section_keys("tables")
-	for i in tables.size():
-		var at: Vector2 = ini.get_value("tables", tables[i])
-		var table: Node3D = props.get(TABLE_MODEL % (i % 3 + 1))
+	var tables := read_tables(_venue, spots)
+	var models := _table_models()
+	var n := 0
+	for name: String in tables:
+		var table: Node3D = props.get(models[n % models.size()])
+		n += 1
 		if table != null:
-			_place(table.duplicate() as Node3D, Vector3(at.x, floor_y, at.y), 0.0)
+			_place(table.duplicate() as Node3D, tables[name], 0.0)
+	for lamp: Array in read_lamps(_venue):
+		var model: Node3D = props.get(lamp[0])
+		if model != null:
+			_place(model.duplicate() as Node3D, lamp[1], 0.0)
 	var seed_value := 101
 	var mine := _holder
 	for spot in spots:
 		var at: Vector2 = spot["at"]
 		var face: Vector2 = spot["face"]
 		var yaw := atan2(face.x - at.x, face.y - at.y)  # (models face +z)
+		var floor_y: float = spot["floor"]
 		var spot_at := Vector3(at.x, floor_y, at.y)
 		spot["yaw"] = yaw
 		if spot["role"] == "sit" or spot["role"] == "chair":
-			var chair: Node3D = props.get(CHAIR_MODEL)
-			if chair != null:
+			var chair: Node3D = props.get(_chair())
+			if chair != null and spot["chair"]:  # (false: on one of the building's own)
 				spot["chair"] = _place(chair.duplicate() as Node3D, spot_at, yaw)
 		var loaded: Dictionary = people.get(spot["look"], {})
 		if loaded.get("model") == null:
@@ -404,7 +574,7 @@ func _build() -> void:
 				base = SEATED_HOLD
 				sip = SEATED_SIP
 			spot_at -= Vector3(sin(yaw), 0.0, cos(yaw)) * SEAT_BACK
-			spot_at.y += SEAT_HIPS - _hips_height(player, base)
+			spot_at.y += float(spot["seat"]) - _hips_height(player, base)
 		elif spot["role"] == "dance":
 			base = _dance(player, int(seed_value / 977))
 		elif spot["drink"] and player.has_animation(HOLD):
@@ -429,24 +599,27 @@ func _build() -> void:
 		if sip != "" and player.has_animation(sip):
 			spot["sip"] = sip
 			spot["glass"] = _give_glass(body, player, props.get(GLASS_MODEL))
-		elif spot["role"] == "sit":
+		elif spot["role"] == "sit" and str(spot["table"]) != "":
 			var cup: Node3D = props.get(CUP_MODEL)
 			if cup != null:
 				_place(cup.duplicate() as Node3D, Vector3(at.x + sin(yaw) * CUP_REACH, floor_y,
 						at.y + cos(yaw) * CUP_REACH), 0.0)
+		if spot["role"] == "walk":
+			_walk(spot)
 		if spot["instrument"] != "":
 			spot["held"] = _give_instrument(body, spot["instrument"], props.get(spot["instrument"]))
 		await get_tree().process_frame
 		if _holder != mine:
 			return
 	var wav: AudioStreamWAV = _loading.get("wav")
-	if wav != null:
+	var loud := float(ini.get_value("cantina", "ambience", AMBIENCE_DB))
+	if wav != null and loud > -60.0:
 		wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
 		wav.loop_end = int(wav.get_length() * wav.mix_rate)
 		_ambience = AudioStreamPlayer.new()
 		_ambience.stream = wav
 		_ambience.bus = &"SFX" if AudioServer.get_bus_index("SFX") >= 0 else &"Master"
-		_ambience.volume_db = AMBIENCE_DB
+		_ambience.volume_db = loud
 		add_child(_ambience)
 		if _holder.visible:
 			_sound(true)
@@ -642,10 +815,11 @@ func _act() -> void:
 		if role == "band":
 			_rest(spot, spot["play"] if playing else "idle")
 			continue
-		if role == "barman":
-			if _clock >= float(spot.get("move", 4.0)):
-				var turn := int(spot.get("turn", 0))
-				_gesture(spot, EMOTE + BARMAN[turn % BARMAN.size()])
+		if role == "barman" or role == "play":
+			if _clock >= float(spot.get("move", 4.0 + float(i % 5))):
+				var moves := BARMAN if role == "barman" else PLAY
+				var turn := int(spot.get("turn", i))
+				_gesture(spot, EMOTE + moves[turn % moves.size()])
 				spot["turn"] = turn + 1
 				spot["move"] = _clock + 9.0 + float(turn % 3) * 3.0
 			continue
@@ -708,6 +882,90 @@ func _act() -> void:
 		var length := player.get_animation(clip).length if player.has_animation(clip) else 2.0
 		_turn[group] = turn + 1
 		_next[group] = _clock + length + (0.2 if argue else 1.5 + float(turn % 3))
+
+
+# Back and forth along its route, stopping at each end and corner. (Tweens:
+# nothing of ours runs while it walks.)
+func _walk(spot: Dictionary) -> void:
+	var body: Node3D = spot["body"]
+	var player: AnimationPlayer = spot["player"]
+	var under := (body.get_parent() as Node3D).position
+	var points: Array = [spot["at"]]
+	points.append_array(spot["route"])
+	for i in range(points.size() - 2, 0, -1):
+		points.append(points[i])
+	if points.size() < 2:
+		return
+	if player.has_animation("walk"):
+		player.get_animation("walk").loop_mode = Animation.LOOP_LINEAR
+	var tween := body.create_tween().set_loops()
+	for i in points.size():
+		var from: Vector2 = points[i]
+		var to: Vector2 = points[(i + 1) % points.size()]
+		tween.tween_interval(float(spot["pause"]))
+		tween.tween_callback(_turn_to.bind(spot, atan2(to.x - from.x, to.y - from.y)))
+		tween.tween_interval(0.4)
+		tween.tween_callback(_rest.bind(spot, "walk"))
+		tween.tween_property(body, "position", Vector3(to.x - under.x, body.position.y, to.y - under.z),
+				from.distance_to(to) / WALK_SPEED)
+		tween.tween_callback(_rest.bind(spot, "idle"))
+
+
+# Who says what now: someone within SPEAK_NEAR of `eye` has one of its lines
+# (`says`), or a group its talk ([talk*]: `group`, `lines`, said in turn), the
+# one not heard for longest. One bubble at a time, with quiet between.
+func _speak(eye: Vector3) -> void:
+	if _clock < _speak_at or not _done:
+		return
+	if _talk.is_empty():
+		_talk = _next_lines(eye)
+		if _talk.is_empty():
+			_speak_at = _clock + 2.0
+			return
+	var line: Array = _talk.pop_front()
+	var text := str(line[1])
+	_said.append([-(line[0]["body"] as Node3D).get_instance_id(), text])
+	_speak_at = _clock + LINE_TIME + LINE_CHAR * text.length()
+	if _talk.is_empty():
+		_speak_at += SPEAK_GAP + randf() * SPEAK_MORE
+
+
+func _next_lines(eye: Vector3) -> Array:
+	var best: Array = []
+	var oldest := INF
+	var near := func(spot: Dictionary) -> bool:
+		return spot.has("body") and (spot["body"] as Node3D).global_position.distance_to(eye) < SPEAK_NEAR
+	for spot in spots:
+		var says: Array = spot["says"]
+		var last := float(_spoken.get(spot["id"], -1000.0 - randf() * 100.0))
+		if not says.is_empty() and last < oldest and near.call(spot):
+			oldest = last
+			var n := int(spot.get("line", randi() % says.size()))
+			best = [[spot, says[n % says.size()]]]
+	var ini: ConfigFile = _venue["ini"]
+	var talk := ""
+	for section: String in ini.get_sections():
+		if not section.begins_with("talk"):
+			continue
+		var last := float(_spoken.get(section, -1000.0 - randf() * 100.0))
+		var group := str(ini.get_value(section, "group", ""))
+		var members := spots.filter(func(s: Dictionary) -> bool: return s["group"] == group and near.call(s))
+		if last < oldest and members.size() >= 2:
+			oldest = last
+			talk = section
+			best = []
+			var lines: Array = ini.get_value(section, "lines", [])
+			for i in lines.size():
+				best.append([members[i % members.size()], lines[i]])
+	if best.is_empty():
+		return best
+	if talk != "":
+		_spoken[talk] = _clock
+	else:
+		var spot: Dictionary = best[0][0]
+		_spoken[spot["id"]] = _clock
+		spot["line"] = (spot["says"] as Array).find(best[0][1]) + 1
+	return best
 
 
 # The band plays with the cantina's music: while one of its pieces is on, and

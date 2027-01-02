@@ -1,5 +1,7 @@
-# A cantina's scenery (cantinas/cantina.ini, rendering/cantina_life.gd): the
-# layout's people all have looks that are exported, no more than the cap; it
+# The cantinas' scenery (cantinas/*.ini, rendering/cantina_life.gd): every
+# venue's building stands where its file says, its places, tables and talks
+# all resolve, its people have looks that are exported, no more than the cap,
+# and each of its lamps gives light (cantinas/lighting.ini). Then Mos Eisley's: it
 # hangs in Mos Eisley's cantina and no other; it's built near, drawn only from
 # in one of the rooms, its people lit by their rooms, and freed once far;
 # sitters are at chair height; a player performing is turned to and applauded
@@ -10,6 +12,8 @@ extends SceneTree
 
 const CantinaLife = preload("res://rendering/cantina_life.gd")
 const SwgBuilding = preload("res://rendering/swg_building.gd")
+const RoomMood = preload("res://rendering/room_mood.gd")
+const ROLES: Array[String] = ["sit", "stand", "chair", "bar", "dance", "watch", "band", "barman", "play", "walk"]
 const CITY := "res://imported_assets/terrain/tatooine_city"
 # (As game_session.gd gives add_objects the world: its folder, the models named
 # from it.)
@@ -32,15 +36,8 @@ func _check(ok: bool, what: String) -> void:
 
 
 func _initialize() -> void:
-	var spots := CantinaLife.read_spots()
-	var people := 0
-	for spot in spots:
-		var look: String = spot["look"]
-		if look == "":
-			continue
-		people += 1
-		_check(FileAccess.file_exists(CITY + "/people/" + look + ".gltf"), "no person exported for " + look)
-	_check(people >= 14 and people <= CantinaLife.CAP, "people: %d" % people)
+	_check_venues()
+	_check_hotel()
 	_building = SwgBuilding.load_lit(ProjectSettings.globalize_path(CITY + "/thm_tato_cantina.gltf"))
 	# (The town's object: its basis as the export gives it.)
 	_building.transform = Transform3D(Basis(Vector3(0.7870544, 0, 0.6168836), Vector3(0, 1, 0),
@@ -75,6 +72,70 @@ func current() -> Dictionary: return track
 	_camera = Camera3D.new()
 	root.add_child(_camera)
 	_camera.make_current()
+
+
+# Every venue's file, without building it.
+func _check_venues() -> void:
+	var looks := {}  # every look some planet has (game_session.gd borrows)
+	for city in DirAccess.get_directories_at("res://imported_assets/terrain"):
+		for file in DirAccess.get_files_at("res://imported_assets/terrain/" + city + "/people"):
+			if file.get_extension() == "gltf":
+				looks[file.get_basename()] = true
+	var objects := {}
+	var venues := CantinaLife.venues()
+	_check(venues.size() >= 45, "only %d venues" % venues.size())
+	for venue: Dictionary in venues:
+		var ini: ConfigFile = venue["ini"]
+		var file: String = venue["file"]
+		var bake := str(ini.get_value("cantina", "bake"))
+		var model := str(ini.get_value("cantina", "model"))
+		var at: Vector2 = ini.get_value("cantina", "at")
+		if not objects.has(bake):
+			objects[bake] = JSON.parse_string(FileAccess.get_file_as_string(
+					"res://imported_assets/terrain/" + bake + ".objects.json"))["objects"]
+		_check((objects[bake] as Array).any(func(o: Dictionary) -> bool:
+			return str(o["model"]).get_file() == model + ".gltf" and Vector2(-float(o["position"][0]),
+					float(o["position"][2])).distance_to(at) < 5.0), file + ": no such building there")
+		var spots := CantinaLife.read_spots(venue)
+		var groups := {}
+		var ids := {}
+		var people := 0
+		for spot in spots:
+			ids[spot["id"]] = true
+			_check(ROLES.has(spot["role"]), "%s %s: role %s" % [file, spot["id"], spot["role"]])
+			if spot["look"] != "":
+				people += 1
+				groups[spot["group"]] = int(groups.get(spot["group"], 0)) + 1
+				_check(looks.has(spot["look"]), "%s: no person exported for %s" % [file, spot["look"]])
+			for line: String in spot["says"]:
+				_check(line.length() <= 90, file + ": a long line: " + line)
+		_check(people >= 5 and people <= CantinaLife.CAP, "%s: people: %d" % [file, people])
+		var tables := CantinaLife.read_tables(venue, spots)
+		for section in ini.get_sections():
+			if section.begins_with("spot"):
+				_check(ids.has(section), "%s %s: dropped" % [file, section])
+			elif section.begins_with("talk"):
+				_check(int(groups.get(ini.get_value(section, "group"), 0)) >= 2, "%s %s: nobody to say it" % [file, section])
+				for line: String in ini.get_value(section, "lines"):
+					_check(line.length() <= 90, file + ": a long line: " + line)
+		for spot in spots:
+			_check(spot["table"] == "" or tables.has(spot["table"]), "%s %s: no table" % [file, spot["id"]])
+		var lights: Array = RoomMood.of(model).get(RoomMood.LAMPS, [])
+		_check(not RoomMood.of(model).is_empty(), file + ": no lighting for " + model)
+		for lamp: Array in CantinaLife.read_lamps(venue):
+			var stands: Vector3 = lamp[1]
+			_check(lights.any(func(l: Dictionary) -> bool: return (l["at"] as Vector3).distance_to(
+					Vector3(stands.x, (l["at"] as Vector3).y, stands.z)) < 0.3), "%s: a lamp at %s lights nothing" % [file, stands])
+
+
+# A hotel's band brings the cantinas' music with it.
+func _check_hotel() -> void:
+	var hotel := Node3D.new()
+	hotel.position = Vector3(462.0, 28.0, -4673.0)
+	CantinaLife.hang(hotel, "corellia_city/mun_corl_hotel_s01.gltf", WORLD)
+	_check(hotel.get_node_or_null("cantina_life") != null, "not hung in Coronet's hotel")
+	_check(hotel.has_meta(CantinaLife.CantinaLights.CANTINA), "Coronet's hotel has a band and no cantina music")
+	hotel.free()
 
 
 func _look(local: Vector3, at: Vector3) -> void:

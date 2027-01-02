@@ -1,6 +1,6 @@
 # Cantinas
 
-An audit of every cantina, casino and hotel bar in the towns, and a plan to make them feel alive. Nothing here is built yet. Written 2026-12-31 against the working tree of that day.
+An audit of every cantina, casino and hotel bar in the towns, and a plan to make them feel alive. The audit (section 1) was written 2026-12-31, before anything was built; section 4 says what is built. How the files work: `game/cantinas/README.md`.
 
 ## 1. What the audit found
 
@@ -252,13 +252,27 @@ Building: `tatooine.objects.json` object 1311. Room centres in ini coordinates (
 
 Pilot content: phase 1's table, about 16 patrons (seats in the alcoves, a few at the bar), two talking pairs, one argument, two dancers, the ambient loop, then the Biths and Wuher. Move or drop the present idle "Dancer". Judge it in game before writing layouts for anything else.
 
-*First part done (2027-01-01).* `game/rendering/cantina_life.gd` builds the patrons on each client from `game/cantinas/cantina.ini` (spots in the building's own space, which the three cantina skins share): 9 sitting at 4 tables, two at the bar, a pair talking, a pair arguing, two dancers, one who joins in when a player dances, and the room's ambience. Those standing turn to a player performing near them and clap. You walk through them and can't click them. They're built within 45 m of the building and drawn only from inside it: about 2.5 ms a frame in the debug editor. The south alcove has a Sabacc table and the idle "Dancer" is gone. The dances are bowie, `tatooine_jazz` and jazz1. `game/tests/cantina_life_test.gd`.
+*First part done (2027-01-01).* `game/rendering/cantina_life.gd` builds the patrons on each client from `game/cantinas/cantina.ini` (now `mos_eisley_cantina.ini`; spots in the building's own space, which the three cantina skins share): 9 sitting at 4 tables, two at the bar, a pair talking, a pair arguing, two dancers, one who joins in when a player dances, and the room's ambience. Those standing turn to a player performing near them and clap. You walk through them and can't click them. They're built within 45 m of the building and drawn only from inside it: about 2.5 ms a frame in the debug editor. The south alcove has a Sabacc table and the idle "Dancer" is gone. The dances are bowie, `tatooine_jazz` and jazz1. `game/tests/cantina_life_test.gd`.
 
 *Second part done (2027-01-01).* Figrin D'an and three Biths play on the stage while the cantina's music plays, and stop for a player who performs. Wuher tends the bar. Some patrons, sitting and standing, hold a glass and sip from it: Galaxies' own drinking clips, exported as `<species>_social.gltf` (`swgtool export-species --social`). Spots moved so that more people are in sight of the way in; 20 are built at most, all of them still scenery. Cost measured at 1.8 to 2.5 ms a frame in the debug editor. The main room is dim because of its own lights, which are as dark on players and the server's people. The owner wants it dim, as in Episode IV. To judge before the other cantinas: the sound by ear.
 
 *Third part done (2027-01-01).* A performer has a pool of colored light on the floor round them, and fights light the rooms too: see "Moving lights in rooms" and "A performer's pool of light" in docs/LIGHTING.md.
 
 *Dimmer (2027-01-01, admin report 401).* In game the main room was lit flat and bright: Galaxies' own even fill. The three cantinas are dim now, lit by the bar's lights under its canopy, the round lamps on the walls (each with a halo and a pool of light) and the alcoves' lamps and small wall lights; corners far from any of them are dark. The stage has a lamp over the band. Set in `game/cantinas/lighting.ini` (see "Dim rooms" in docs/LIGHTING.md); another building takes a section there.
+
+### The other venues
+
+*Done 2027-01-01 (the owner: "now bring the other cantinas to life too").* 45 venues have people, 660 in all, 5 to 20 each: the 17 cantinas, 23 hotels, both Lucky Despots and the 3 military messes. Jabba's Palace and player cities' cantinas don't yet.
+
+- A file a venue, its people chosen for its town (the table in section 3), with a barman and a band (the messes have neither), and lines of its own: about one every 13 to 22 seconds near you, in a chat bubble over whoever says it, never in the chat log. Groups talk in turns.
+- Places are named once a kind of building (`plans/`): cantina, hotel, mess. The hotels Galaxies furnished (Tatooine's three, Nym's) and the Despots use its own chairs and couches.
+- New: people at the gaming machines, and droids and waiters that walk a route.
+- Four tables always stand in a cantina and seven in an unfurnished hotel, each with a lantern and its light.
+- Hotels, Despots and messes are dim as the cantinas are. The hotels had no light fittings, so lamps of Galaxies' stand on the bar and by the walls.
+- The cantinas' music plays in any venue with a band.
+- A Sabacc table in every one of the 45 that had none (39), all in the planet's pool as decided (decisions 1 and 9).
+
+Left: Jabba's court with Max Rebo's band and the robot bartender (both need new exports), player cities' cantinas, small quests.
 
 ## 5. Decisions for the owner
 
@@ -276,7 +290,6 @@ Pilot content: phase 1's table, about 16 patrons (seats in the alcoves, a few at
 
 ## 6. Not checked
 
-- Nothing was built or run. No room was looked at in game.
 - Indoor NPC routes, and props placed indoors.
 - That `export-people` draws the named Galaxies NPCs, and that borrowed social clips fit the non-human town models (`GigAudience` already skips bodies they don't fit).
 - The bytes a patron would add to a snapshot, and the frame cost of 20 scenery patrons.

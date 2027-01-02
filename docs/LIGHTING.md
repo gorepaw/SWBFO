@@ -185,7 +185,7 @@ doesn't respond to the sun at all.
   401: "its really bright in here for a cantina"): Galaxies lit every room
   with an ambient and three parallel lights that reach every wall alike, so
   a cantina's far corners were as bright as its bar. A building named in
-  lighting.ini (Galaxies' three cantinas, which share one layout) has that
+  lighting.ini (first Galaxies' three cantinas, which share one layout) has that
   fill and ambient turned down, its own point lights made to end (a
   quadratic falloff added), its glowing parts glow (the bar canopy's bulbs
   and ceiling panels: the texture's alpha, as Galaxies' emissive shaders had
@@ -201,7 +201,11 @@ doesn't respond to the sun at all.
   same list, with more ambient on them than on the walls (`people_ambient`)
   so a face turned from the lamps isn't black. A cell's shader takes up to
   16 point lights now. Other buildings are lit as Galaxies lit them. `SWBFO_ROOM_MOOD=0` turns it off
-  for comparison shots. `game/tests/room_mood_test.gd`.
+  for comparison shots. The hotels, the Lucky Despot and the military
+  outposts' mess have sections too. Lamps the crowd's scenery brings (the
+  lanterns on tables, the hotels' standing and bar lamps:
+  `game/cantinas/plans/`) have their light here, as `[<section>.lamp*]` at the
+  same places, and each Despot strip and mess ceiling panel is a fitting. `game/tests/room_mood_test.gd`.
 - **People in rooms** (`room_lights.gd`): anyone standing in a room (us,
   players, NPCs, creatures, and what they carry) is lit by that room's
   Galaxies lights, as its walls are, not by the sun and sky. Before this

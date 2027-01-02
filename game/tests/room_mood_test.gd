@@ -85,13 +85,13 @@ func _process(_delta: float) -> bool:
 		_check(_sum(main, "parallel") < _sum(was, "parallel") * 0.3, file + ": the even fill turned well down")
 		_check(_sum(main, "ambient") < _sum(was, "ambient"), file + ": its ambient dimmer")
 		# The bar's three lights stay, and the four round fittings on the
-		# main room's walls each light it now.
-		_check(_count(main, "point") == _count(was, "point") + 4,
-				file + ": the wall fittings lit (%d lights, Galaxies had %d)" % [_count(main, "point"), _count(was, "point")])
-		# Under the canopy, by the bar, is much brighter than the far west
-		# wall, where there's no fitting; Galaxies had them alike.
+		# main room's walls and its four tables' lanterns each light it now.
+		_check(_count(main, "point") == _count(was, "point") + 8,
+				file + ": the wall fittings and the tables' lanterns lit (%d lights, Galaxies had %d)" % [_count(main, "point"), _count(was, "point")])
+		# Under the canopy, by the bar, is much brighter than the west of the
+		# room, between the tables; Galaxies had them alike.
 		var bar := Vector3(1.7, -0.9, 6.0)
-		var far := Vector3(-17.0, -0.9, -8.0)
+		var far := Vector3(-20.0, -0.9, 1.0)
 		_check(_floor_light(main, bar) > 2.0 * _floor_light(main, far),
 				file + ": the bar's floor %.2f, the far corner's %.2f" % [_floor_light(main, bar), _floor_light(main, far)])
 		_check(_floor_light(was, far) > 0.5 * _floor_light(was, bar), file + ": (Galaxies lit them alike)")
@@ -124,6 +124,39 @@ func _process(_delta: float) -> bool:
 				fill = float(light[RoomMood.PEOPLE][2]) / maxf(float(light["color"][2]), 0.0001)
 		_check(fill > 1.5, file + ": people's ambient above the walls' (x%.1f)" % fill)
 		rig.free()
+		building.queue_free()
+
+	# The hotels, the Lucky Despot and the military outposts' mess: the even
+	# fill down, lights and halos at their fittings, and the main light where it
+	# should be: [building, room, by its lamps, far from them].
+	for venue: Array in [
+			["tatooine_city/mun_tato_hotel_s01.gltf", "r6", Vector3(20.5, 1.6, 9.0), Vector3(17.0, 1.0, -5.0)],
+			["corellia_city/mun_corl_hotel_s01.gltf", "r6", Vector3(20.5, 1.6, 9.0), Vector3(17.0, 1.0, -5.0)],
+			["naboo_city/mun_nboo_hotel_s01.gltf", "r5", Vector3(-23.0, 1.283, -5.0), Vector3(-20.0, 1.283, 12.5)],
+			["tatooine_city/thm_tato_lucky_despot.gltf", "cafe", Vector3(14.0, 7.01, 0.0), Vector3(1.0, 7.01, 9.0)],
+			["dantooine_city/mun_all_military_storage_shed_impl_s01.gltf", "room2", Vector3.ZERO, Vector3.ZERO]]:
+		var file: String = venue[0]
+		var path := TERRAIN + file
+		if not FileAccess.file_exists(path):
+			_check(false, file + " exported")
+			continue
+		var raw := _sidecar(path)
+		var building := SwgBuilding.load_lit(path)
+		root.add_child(building)
+		var layout: Dictionary = building.get_meta(SwgBuilding.LAYOUT)
+		var room := _cell(layout, venue[1])
+		var was := _cell(raw, venue[1])
+		_check(_sum(room, "parallel") < _sum(was, "parallel") * 0.4, file + ": the even fill turned down")
+		_check(_count(room, "point") > _count(was, "point"), file + ": its fittings give light (%d lights, Galaxies had %d)"
+				% [_count(room, "point"), _count(was, "point")])
+		if venue[2] != venue[3]:
+			_check(_floor_light(room, venue[2]) > 1.3 * _floor_light(room, venue[3]), file + ": by its lamps %.2f, away %.2f"
+					% [_floor_light(room, venue[2]), _floor_light(room, venue[3])])
+		for cell: Dictionary in layout["cells"]:
+			_check(_count(cell, "point") <= RoomMood.MAX_POINTS, "%s: %s within the shader's lights" % [file, cell.get("name", "")])
+		var halos := building.get_node_or_null(RoomMood.HALOS) as MultiMeshInstance3D
+		_check(halos != null and halos.multimesh.instance_count >= 6, file + ": halos hung (%d)"
+				% (halos.multimesh.instance_count if halos != null else 0))
 		building.queue_free()
 
 	# Another building is lit as Galaxies lit it.

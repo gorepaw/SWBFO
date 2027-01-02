@@ -637,6 +637,8 @@ func step_frame(delta: float) -> void:
 		_chat.tick(delta)
 		if _chat_bubbles != null:
 			_chat_bubbles.add(said)
+			for line: Array in CantinaLife.take_said():  # (a cantina's patrons: bubbles only, no chat line)
+				_chat_bubbles.add([{"kind": "say", "entity": line[0], "text": line[1]}])
 			_chat_bubbles.tick(delta, _camera, _bubble_anchors())
 		# Gambling: the chat docks, full height, at the right (as wide as the
 		# room left: the tables are 780-820 across) and the table is centered
@@ -4833,6 +4835,11 @@ func _bubble_anchors() -> Dictionary:
 		return out
 	var feet := _entity_positions()
 	for entity: int in speakers:
+		if entity < 0:
+			var head: Variant = CantinaLife.head(entity)
+			if head != null:
+				out[entity] = head
+			continue
 		if not feet.has(entity):
 			continue
 		var model: Variant = (_remotes.get(entity, {}) as Dictionary).get("model")
