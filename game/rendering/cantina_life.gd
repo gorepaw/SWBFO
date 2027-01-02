@@ -357,6 +357,20 @@ static func read_lamps(venue: Dictionary) -> Array:
 	return out
 
 
+# Its gaming machines: [[model, where it stands, the way it faces in degrees
+# (0: +z)]], the plan's [machines] (but the venue's `without`) and the venue's.
+# Only the models: what each plays is a [service] of the town's hub file there.
+static func read_machines(venue: Dictionary) -> Array:
+	var out: Array = []
+	var without: Array = (venue["ini"] as ConfigFile).get_value("cantina", "without", [])
+	for from: ConfigFile in [venue["plan"], venue["ini"]]:
+		if from.has_section("machines"):
+			for machine: String in from.get_section_keys("machines"):
+				if not without.has(machine):
+					out.append(from.get_value("machines", machine))
+	return out
+
+
 # The tables its spots sit at (and those it has of its own): name -> where.
 static func read_tables(venue: Dictionary, of_spots: Array[Dictionary]) -> Dictionary:
 	var out := {}
@@ -440,9 +454,9 @@ func _load() -> void:
 			for clip: String in wanted[file]:
 				clips[file][clip] = true
 	var furniture := [_chair(), GLASS_MODEL, CUP_MODEL]
-	for lamp: Array in read_lamps(_venue):
-		if not furniture.has(lamp[0]):
-			furniture.append(lamp[0])
+	for thing: Array in read_lamps(_venue) + read_machines(_venue):
+		if not furniture.has(thing[0]):
+			furniture.append(thing[0])
 	var instruments := {}  # an instrument's item id -> its model's file
 	for spot in spots:
 		var id: String = spot["instrument"]
@@ -552,6 +566,10 @@ func _build() -> void:
 		var model: Node3D = props.get(lamp[0])
 		if model != null:
 			_place(model.duplicate() as Node3D, lamp[1], 0.0)
+	for machine: Array in read_machines(_venue):
+		var model: Node3D = props.get(machine[0])
+		if model != null:
+			_place(model.duplicate() as Node3D, machine[1], deg_to_rad(float(machine[2])))
 	var seed_value := 101
 	var mine := _holder
 	for spot in spots:

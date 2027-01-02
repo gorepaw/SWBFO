@@ -1,7 +1,8 @@
 # The cantinas' scenery (cantinas/*.ini, rendering/cantina_life.gd): every
 # venue's building stands where its file says, its places, tables and talks
 # all resolve, its people have looks that are exported, no more than the cap,
-# and each of its lamps gives light (cantinas/lighting.ini). Then Mos Eisley's: it
+# each of its lamps gives light (cantinas/lighting.ini), and every game is there
+# to play, each at the machine drawn for it. Then Mos Eisley's: it
 # hangs in Mos Eisley's cantina and no other; it's built near, drawn only from
 # in one of the rooms, its people lit by their rooms, and freed once far;
 # sitters are at chair height; a player performing is turned to and applauded
@@ -82,6 +83,7 @@ func _check_venues() -> void:
 			if file.get_extension() == "gltf":
 				looks[file.get_basename()] = true
 	var objects := {}
+	var games := _games()
 	var venues := CantinaLife.venues()
 	_check(venues.size() >= 46, "only %d venues" % venues.size())
 	for venue: Dictionary in venues:
@@ -126,6 +128,51 @@ func _check_venues() -> void:
 			var stands: Vector3 = lamp[1]
 			_check(lights.any(func(l: Dictionary) -> bool: return (l["at"] as Vector3).distance_to(
 					Vector3(stands.x, (l["at"] as Vector3).y, stands.z)) < 0.3), "%s: a lamp at %s lights nothing" % [file, stands])
+		# (The messes have no room for a wheel.)
+		var near: Array = games.filter(func(g: Array) -> bool: return (g[1] as Vector2).distance_to(at) < 60.0)
+		for game: String in ["Sabacc", "Slot", "Arcade"] + ([] if file.contains("mess") else ["Roulette"]):
+			_check(near.any(func(g: Array) -> bool: return str(g[0]).begins_with(game)), "%s: no %s" % [file, game])
+		for building: Dictionary in objects[bake]:
+			if str(building["model"]).get_file() == model + ".gltf" and Vector2(-float(building["position"][0]),
+					float(building["position"][2])).distance_to(at) < 5.0:
+				_check_machines(venue, building, near)
+
+
+# Every gambling service of the hub files: [name, ini x z, height].
+func _games() -> Array:
+	var out: Array = []
+	for file in DirAccess.get_files_at("res://hubs"):
+		if file.get_extension() != "ini":
+			continue
+		for section in FileAccess.get_file_as_string("res://hubs/" + file).replace("\r", "").split("\n["):
+			if not section.contains("\nType = gambling"):
+				continue
+			var keys := {}
+			for line in section.split("\n"):
+				if line.contains(" = "):
+					keys[line.get_slice(" = ", 0)] = line.get_slice(" = ", 1)
+			var at: PackedFloat64Array = str(keys["Position"]).split_floats(" ")
+			out.append([keys["Name"], Vector2(at[0], at[1]), float(keys["Height"])])
+	return out
+
+
+# The machines a player uses (slot1, arcade, wheel): each one's game is where it
+# stands.
+func _check_machines(venue: Dictionary, building: Dictionary, games: Array) -> void:
+	var m: Array = building["basis"]
+	var wanted := {"slot1": "Slot", "arcade": "Arcade", "wheel": "Roulette"}
+	for from: ConfigFile in [venue["plan"], venue["ini"]]:
+		for name: String in wanted:
+			if not from.has_section_key("machines", name) or \
+					((venue["ini"] as ConfigFile).get_value("cantina", "without", []) as Array).has(name):
+				continue
+			var at: Vector3 = from.get_value("machines", name)[1]
+			var world: Array = []
+			for r in 3:
+				world.append(float(building["position"][r]) + m[3 * r] * at.x + m[3 * r + 1] * at.y + m[3 * r + 2] * at.z)
+			_check(games.any(func(g: Array) -> bool: return str(g[0]).begins_with(wanted[name]) \
+					and (g[1] as Vector2).distance_to(Vector2(-world[0], world[2])) < 0.1 and absf(g[2] - world[1]) < 0.1),
+					"%s: nothing to play at its %s" % [venue["file"], name])
 
 
 # A hotel's band brings the cantinas' music with it.

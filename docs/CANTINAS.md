@@ -160,7 +160,7 @@ Sizes: S = up to about 150 lines or a data-only change, M = 150 to 500, L = more
 
 - A Sabacc table wherever there is none: all 17 cantinas, the 3 military sheds and the 20 hotels. The service needs no model of its own; each one needs a spot picked beside a table in the room (that every one of these rooms has a table in its mesh is unchecked).
 - Names decide who can play whom (read in `server_sabacc.cpp`): a player waiting at a table can be taken on by anyone on the planet at a table of the same name, however far apart. Tatooine's five tables are all "Sabacc Table", so they are one pool today. Default: keep the shared name, so that few players online still find each other. A name per town would make an opponent always someone in the room (decision 9).
-- Slots and roulette only where a machine or wheel model stands. A town with a hotel already has them.
+- Slots and roulette wherever there is none: a machine or wheel where Galaxies put one, else one of ours (section 4).
 - Files: the town inis in `game/hubs`. Wait for the sessions that have these files dirty.
 - Test: `swbfo_hub_audit --planet <name>`; walk up to each table in a hosted solo game.
 
@@ -280,6 +280,13 @@ Pilot content: phase 1's table, about 16 patrons (seats in the alcoves, a few at
 - The robot bartender tends the bar in the hotels of Coronet, Nashal, Theed (east) and Bestine, and in Mos Entha's Lucky Despot. It sells nothing, like the other barmen.
 - `swgtool export-people` 10: a body whose skeleton has no clips of its own moves by the table its appearance names. Ephant Mon, the Gungans, IG-88, the Dark Troopers and the LE repair droids stood in their bind pose before. Probe droids and the bartender idle.
 
+*Every game in every venue, done 2027-01-01 (the owner: "did we only add sabacc tables to cantinas, as in we missed roulette, slots, and arcade?").* Decision 2's default had left them to the hotels.
+
+- The 16 cantinas that had only Sabacc have a roulette wheel, a slot machine and a Brickbreaker cabinet in the fifth alcove, which was empty in all of them, with one or more regulars at most. The machines are Galaxies' own models, the ones in its hotels (`[machines]` in `game/cantinas/plans/cantina.ini`); you walk through them, as through the scenery's tables.
+- The 3 messes have a slot machine and a cabinet beside their Sabacc table. A wheel is 1.8 m across and fits none of their rooms without standing in a doorway.
+- Jabba's Palace has all four: the machines along the wall behind the arches, Sabacc at the table by them.
+- Chat bubbles are drawn under the HUD and the screens: the people at a wheel talked over the game being played.
+
 Left: player cities' cantinas, small quests. Also in the archives, checked to draw and animate, and used nowhere: the Tonnika sisters, BoShek and Muftak (Mos Eisley's cantina), 4-LOM, the RA-7 protocol droid, Wald and Kitster Banai (Mos Espa), Talon Karrde, Maul's probe droid, an Arcona, the Wookiee Life Day elder.
 
 ## 5. Decisions for the owner
@@ -287,7 +294,7 @@ Left: player cities' cantinas, small quests. Also in the archives, checked to dr
 | # | Question | Recommended default |
 |---|---|---|
 | 1 | Sabacc in every cantina, shed and hotel without it? | Yes. It adds places to earn town reputation through emblems; the daily taper limits it. |
-| 2 | Slots and roulette in cantinas that have no machine models, by placing props? | No. Hotels carry them. Placing props indoors is untested. |
+| 2 | Slots and roulette in cantinas that have no machine models, by placing props? | Yes (the owner, 2027-01-01). Done; see section 4. |
 | 3 | Scenery patrons that you can walk through and can't click? | Yes. It costs the server nothing. |
 | 4 | Do bartenders sell anything? | Nothing new. Junk buying only. |
 | 5 | Should NPC listeners count toward an Entertainer's Inspiration, tips or gig pay? | No. Only players. |

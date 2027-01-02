@@ -27,10 +27,11 @@ Also in `[cantina]`, all optional:
 | `floor` | The floor's height, if not the plan's |
 | `ambience` | The crowd's sound in dB (-12) |
 | `furnished` | `true`: Galaxies furnished this one, so the plan's `always` tables stay out |
-| `without` | The plan's lamps left out here |
+| `without` | The plan's lamps and machines left out here |
 | `middle` | Where its crowd is, if the building's own middle is far off (Jabba's palace): it's built from 45 m of this |
 
-`[tables]` moves a table of the plan's or adds one; `[lamps]` adds lamps.
+`[tables]` moves a table of the plan's or adds one; `[lamps]` adds lamps, and
+`[machines]` gaming machines.
 
 ## A person: `[spot*]`
 
@@ -60,6 +61,15 @@ Named places, `[tables]`, and `[lamps]` (`name=["model", Vector3(x, y, z)]`).
 lantern on each and a chair at each side if nobody sits there. A lamp is only
 the model: its light is a `[<section>.lamp*]` at the same place in
 `lighting.ini`. The test checks that each has one.
+
+`[machines]` (`name=["model", Vector3(x, y, z), 90]`, the last the way it faces
+in degrees, 0 being +z) are the slot machines, game cabinet and roulette wheel
+where Galaxies put none. They too are only models: each game is a `[service]` of
+the town's hub file at the same place, `slot1` a "Slot Machine", `arcade` an
+"Arcade: Brickbreaker" and `wheel` a "Roulette Wheel". The test checks that, and
+that every venue has each game (the messes have no room for a wheel). `slot2`
+plays nothing: a regular stands at it. A cabinet's own high scores go by where
+it stands, so moving its service empties them.
 
 ## Adding a look
 

@@ -6300,6 +6300,7 @@ func _setup_scene() -> void:
 	_npc_specials = NpcSpecials.new(self, _action_looks)
 	_chat_bubbles = ChatBubbles.new(_battle_ui.art())
 	layer.add_child(_chat_bubbles)
+	layer.move_child(_chat_bubbles, 0)  # (under the HUD and every screen: patrons talk beside the gaming tables)
 	_group_hud = GroupHud.new(_battle_ui.art())
 	_group_hud.settings = _settings
 	_group_hud.visible = false
