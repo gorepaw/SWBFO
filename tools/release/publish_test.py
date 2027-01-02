@@ -1,12 +1,18 @@
-"""publish.py's server side against an in-memory update server (python -I tools/release/publish_test.py).
+"""publish.py's server side (python -I tools/release/publish_test.py).
 
-The fake keeps the Worker's rules (tools/release/worker/src/index.js): prune
-refuses anything a live latest.json names, retire only in the private bucket.
+stable: against an in-memory update server that keeps the Worker's rules
+(tools/release/worker/src/index.js): prune refuses anything a live
+latest.json names, retire only in the private bucket.
+portable: against the VPS's own store script (server/deploy/swbfo-updates.py)
+on a temporary folder, run as publish.py runs it over ssh.
 """
 import hashlib
+import io
 import json
 import os
+import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 
@@ -14,6 +20,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import publish  # noqa: E402
 
 GB = 10**9
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+STORE_SCRIPT = os.path.join(ROOT, "server", "deploy", "swbfo-updates.py")
 
 
 class FakeServer:
@@ -115,55 +123,6 @@ class PublishTest(unittest.TestCase):
         for f in files:
             self.assertIn(blob_key(f["sha256"]), server.objects)
 
-    def test_portable_retires_the_live_release_before_uploading(self):
-        s = FakeServer("private", budget=10000)
-        old = self.run_publish(s, "portable", "1", {"a": b"A" * 3000, "shared": b"S" * 1000})
-        s.calls.clear()
-        # 3000 + 1000 live, 4500 new: both at once would be 8500 + manifests (over), one at a time fits.
-        s.budget = 8000
-        new = self.run_publish(s, "portable", "2", {"b": b"B" * 4500, "shared": b"S" * 1000})
-        self.assert_live(s, "portable", "2", new)
-        kinds = [c[0] for c in s.calls]
-        self.assertEqual(kinds[0], "retire")
-        self.assertLess(kinds.index("prune"), kinds.index("put"))
-        self.assertEqual(s.calls[-1], ("put", "channels/portable/latest.json"))
-        self.assertNotIn(blob_key(old[0]["sha256"]), s.objects)  # the old release's own blob
-        self.assertNotIn("channels/portable/1.json", s.objects)  # and its manifest
-        self.assertLess(s.peak, 8000)
-
-    def test_portable_refuses_before_deleting_anything_if_it_cannot_fit(self):
-        s = FakeServer("private", budget=100_000)
-        self.run_publish(s, "portable", "1", {"a": b"A" * 3000})
-        before = dict(s.objects)
-        s.calls.clear()
-        s.budget = 6000
-        with self.assertRaises(SystemExit) as e:
-            self.run_publish(s, "portable", "2", {"b": b"B" * 7000})
-        self.assertIn("even with the live portable retired", str(e.exception))
-        self.assertEqual(s.calls, [])
-        self.assertEqual(s.objects, before)
-
-    def test_portable_counts_the_other_buckets(self):
-        s = FakeServer("private", budget=10000, others=6000)
-        self.run_publish(s, "portable", "1", {"a": b"A" * 3000})
-        s.calls.clear()
-        with self.assertRaises(SystemExit):
-            self.run_publish(s, "portable", "2", {"b": b"B" * 4500})
-        self.assertEqual(s.calls, [])
-
-    def test_portable_rerun_after_a_failed_publish(self):
-        s = FakeServer("private", budget=100_000)
-        self.run_publish(s, "portable", "1", {"a": b"A" * 3000})
-        s.retire("portable")  # a publish that retired, pruned and then failed
-        new = self.run_publish(s, "portable", "2", {"b": b"B" * 4000})
-        self.assert_live(s, "portable", "2", new)
-        self.assertEqual(sorted(k for k in s.objects if k.startswith("blobs/")), [blob_key(new[0]["sha256"])])
-
-    def test_portable_first_publish(self):
-        s = FakeServer("private", budget=100_000)
-        new = self.run_publish(s, "portable", "1", {"a": b"A" * 3000})
-        self.assert_live(s, "portable", "1", new)
-
     def test_stable_keeps_the_live_release_while_the_new_one_uploads(self):
         s = FakeServer("public", budget=100_000)
         v1 = self.run_publish(s, "stable", "1", {"a": b"A" * 3000})
@@ -188,10 +147,11 @@ class PublishTest(unittest.TestCase):
         self.assertNotIn("retire", [c[0] for c in s.calls])
 
     def test_keep_old_deletes_nothing(self):
-        s = FakeServer("private", budget=100_000)
-        old = self.run_publish(s, "portable", "1", {"a": b"A" * 3000})
+        s = FakeServer("public", budget=100_000)
+        old = self.run_publish(s, "stable", "1", {"a": b"A" * 3000})
+        self.run_publish(s, "stable", "2", {"b": b"B" * 3000})
         s.calls.clear()
-        self.run_publish(s, "portable", "2", {"b": b"B" * 3000}, keep_old=True)
+        self.run_publish(s, "stable", "3", {"c": b"C" * 3000}, keep_old=True)
         self.assertEqual({c[0] for c in s.calls}, {"put"})
         self.assertIn(blob_key(old[0]["sha256"]), s.objects)
 
@@ -201,6 +161,132 @@ class PublishTest(unittest.TestCase):
         keys.append("channels/stable/1.json")
         self.assertEqual(publish.old_manifests(keys, "portable", {"2"}),
                          ["channels/portable/1.json", "channels/portable/1.json.sig"])
+
+
+class RecordingStore(publish.VpsStore):
+    """The VPS's store on a local folder; remembers what each publish uploaded."""
+
+    def __init__(self, root):
+        super().__init__([sys.executable, "-I", STORE_SCRIPT, "--root", root])
+        self.root = root
+        self.uploaded = []
+
+    def receive(self, items):
+        self.uploaded += [h for h, _ in items]
+        super().receive(items)
+
+    def path(self, key):
+        return os.path.join(self.root, "private", *key.split("/"))
+
+
+class PortableVpsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.stage = os.path.join(self.tmp.name, "stage")
+        self.store = RecordingStore(os.path.join(self.tmp.name, "srv"))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    release = PublishTest.release
+
+    def run_publish(self, version, contents, keep_old=False, channel="portable"):
+        files, body, sig = self.release(channel, version, contents)
+        self.store.uploaded = []
+        publish.publish_vps(self.store, channel, version, files, body, sig, self.stage, keep_old=keep_old, threads=3)
+        return files, body
+
+    def live(self, channel="portable"):
+        with open(self.store.path("channels/%s/latest.json" % channel), "rb") as f:
+            return f.read()
+
+    def has_blob(self, h):
+        return os.path.exists(self.store.path(blob_key(h)))
+
+    def test_first_publish(self):
+        files, body = self.run_publish("1", {"a": b"A" * 3000, "b": b"B" * 10, "c": b"C" * 7})
+        self.assertEqual(self.live(), body)
+        with open(self.store.path("channels/portable/latest.json.sig"), "rb") as f:
+            self.assertEqual(f.read(), b"0" * 128 + b"\n")  # as swbfo_sign writes it
+        self.assertTrue(os.path.exists(self.store.path("channels/portable/1.json")))
+        for f in files:
+            self.assertTrue(self.has_blob(f["sha256"]))
+        self.assertEqual(sorted(self.store.uploaded), sorted(f["sha256"] for f in files))
+
+    def test_only_missing_blobs_go_up(self):
+        self.run_publish("1", {"shared": b"S" * 500, "a": b"A" * 300})
+        files, _ = self.run_publish("2", {"shared": b"S" * 500, "b": b"B" * 300})
+        self.assertEqual(self.store.uploaded, [hashlib.sha256(b"B" * 300).hexdigest()])
+
+    def test_keeps_the_live_release_and_the_one_before(self):
+        v1, _ = self.run_publish("1", {"a": b"A" * 100, "shared": b"S" * 50})
+        v2, _ = self.run_publish("2", {"b": b"B" * 100, "shared": b"S" * 50})
+        v3, body = self.run_publish("3", {"c": b"C" * 100, "shared": b"S" * 50})
+        self.assertEqual(self.live(), body)
+        self.assertFalse(self.has_blob(v1[0]["sha256"]))  # release 1's own blob
+        self.assertFalse(os.path.exists(self.store.path("channels/portable/1.json")))
+        self.assertFalse(os.path.exists(self.store.path("channels/portable/1.json.sig")))
+        self.assertTrue(self.has_blob(v2[0]["sha256"]))  # the one before: a launcher partway through it
+        self.assertTrue(os.path.exists(self.store.path("channels/portable/2.json")))
+        self.assertTrue(all(self.has_blob(f["sha256"]) for f in v3))
+
+    def test_another_channels_blobs_are_never_pruned(self):
+        other, _ = self.run_publish("1", {"x": b"X" * 100}, channel="test")
+        for v in ("1", "2", "3"):
+            self.run_publish(v, {"a": v.encode() * 100})
+        self.assertTrue(self.has_blob(other[0]["sha256"]))
+
+    def test_keep_old_deletes_nothing(self):
+        v1, _ = self.run_publish("1", {"a": b"A" * 100})
+        self.run_publish("2", {"b": b"B" * 100})
+        self.run_publish("3", {"c": b"C" * 100}, keep_old=True)
+        self.assertTrue(self.has_blob(v1[0]["sha256"]))
+
+    def test_a_manifest_whose_blobs_are_missing_is_refused(self):
+        _, body1 = self.run_publish("1", {"a": b"A" * 100})
+        files, body, sig = self.release("portable", "2", {"b": b"B" * 100})
+        with self.assertRaises(RuntimeError) as e:
+            self.store.manifest("portable", "2", body, sig)
+        self.assertIn("aren't uploaded", str(e.exception))
+        self.assertEqual(self.live(), body1)
+
+    def test_a_corrupted_blob_is_refused(self):
+        data = b"not what the name says"
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as tar:
+            info = tarfile.TarInfo(blob_key("ab" + "0" * 62))
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+        r = subprocess.run(self.store.command + ["receive"], input=buf.getvalue(), capture_output=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(b"corrupted", r.stderr)
+        self.assertEqual(self.store.list()["blobs"], {})
+
+    def test_nothing_but_blobs_is_received(self):
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as tar:
+            info = tarfile.TarInfo("channels/portable/latest.json")
+            info.size = 2
+            tar.addfile(info, io.BytesIO(b"{}"))
+        r = subprocess.run(self.store.command + ["receive"], input=buf.getvalue(), capture_output=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse(os.path.exists(self.store.path("channels/portable/latest.json")))
+
+    def test_refuses_to_fill_the_disk(self):
+        old = publish.DISK_FLOOR
+        publish.DISK_FLOOR = 1e18
+        try:
+            with self.assertRaises(SystemExit) as e:
+                self.run_publish("1", {"a": b"A" * 100})
+        finally:
+            publish.DISK_FLOOR = old
+        self.assertIn("floor", str(e.exception))
+        self.assertEqual(self.store.uploaded, [])
+
+    def test_bootstraps_point_at_the_vps(self):
+        self.assertIn("url = https://play.swbfo.com/private\n",
+                      publish.launcher_cfg("portable", "https://swbfo-updates.example.workers.dev", "private"))
+        self.assertIn("url = https://u.example/public\n", publish.launcher_cfg("stable", "https://u.example", "public"))
 
 
 if __name__ == "__main__":

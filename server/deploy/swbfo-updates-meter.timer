@@ -1,0 +1,10 @@
+[Unit]
+Description=Count the portable update channel's bytes every 5 minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

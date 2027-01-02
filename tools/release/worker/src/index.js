@@ -1,10 +1,14 @@
-// The update server (docs/DISTRIBUTION.md): serves release manifests and
-// content-addressed blobs from two R2 buckets, and takes uploads from
-// tools/release/publish.py.
+// The update server (docs/DISTRIBUTION.md): serves the stable channel's
+// release manifests and content-addressed blobs from R2, and takes uploads
+// from tools/release/publish.py.
 //
 //   GET|HEAD /public/<key>     the player build's channel: anyone
-//   GET|HEAD /private/<key>    the portable build's (it holds game assets): PORTABLE_TOKEN
-//   PUT      /<area>/<key>     upload: PUBLISH_TOKEN
+//   GET|HEAD /private/<key>    the portable build's (it holds game assets): PORTABLE_TOKEN. It lives on
+//                              the game server's VPS since 2027-01-01 (R2's free 10 GB is the whole
+//                              account's): a 302 to PORTABLE_URL/<key>, where nginx checks the same
+//                              token (WinHTTP, the launcher's, resends it on redirects). So a portable
+//                              install whose launcher.cfg still names this Worker keeps updating.
+//   PUT      /public/<key>     upload: PUBLISH_TOKEN. Not /private: publish.py uploads it to the VPS
 //   GET      /<area>/list?cursor=...&prefix=blobs/|channels/
 //                              keys and sizes, 1000 at a time: PUBLISH_TOKEN
 //   POST     /<area>/prune     {"keys": [...]}, up to 1000 blobs or old releases' manifests
@@ -21,13 +25,10 @@
 // that bucket), or names a latest.json or the live release's own versioned
 // copy: whatever the publisher sends, a live release keeps every file.
 //
-// Retire is how the portable build fits: its ~5 GB can't sit in the bucket
-// twice (the live release beside the next), so a portable publish retires the
-// live release first, prunes everything the new one doesn't use, then uploads
-// it (publish.py). Until the new manifest lands, the channel has none: a
-// portable launcher then can't check for updates and plays what it has. Only
-// in the private bucket: stable keeps the overlap, so players always have a
-// working release, even partway through a publish.
+// Retire took a private channel's live release down so /prune could empty it:
+// how the portable build once fitted, and how its R2 copy was removed when it
+// moved to the VPS. Only in the private bucket: stable keeps the overlap, so
+// players always have a working release, even partway through a publish.
 //
 // The game server's database backups (docs/BACKEND.md), in their own bucket:
 //
@@ -216,6 +217,16 @@ export default {
       return retire(request, env, bucket);
     }
     if (!KEY.test(key)) return text(404, "not found");
+
+    if (area === "private" && env.PORTABLE_URL) {
+      if (request.method === "PUT") return text(410, "gone: the portable channel is uploaded to the VPS (publish.py)");
+      if (request.method !== "GET" && request.method !== "HEAD") return text(405, "method not allowed");
+      if (!publisher && !tokenIs(token, env.PORTABLE_TOKEN)) return text(401, "unauthorized");
+      return new Response(null, {
+        status: 302,
+        headers: { Location: `${env.PORTABLE_URL}/${key}`, "Cache-Control": "private, no-store" },
+      });
+    }
 
     if (request.method === "PUT") {
       if (!publisher) return text(401, "unauthorized");

@@ -24,7 +24,7 @@ Out of scope for now: multiple shards, zone handoff between processes, paid anyt
   Player's PC                         Cloudflare (free plan)                   VPS (paid)
   ───────────                         ──────────────────────                   ──────────
   launcher ── sign in, server list ──▶ Worker  /api/*  ──── D1 (accounts)
-     │                                  │      /public, /private (updates; exists)
+     │                                  │      /public (updates), /private (302 → VPS)
      │                                  └──── Pages (website)   Turnstile, Email
      │  join token (signed, 10 min)
      ▼
@@ -32,6 +32,7 @@ Out of scope for now: multiple shards, zone handoff between processes, paid anyt
                                                                           battle servers
                                                                           Postgres (characters)
                                                                           backups ──▶ R2 swbfo-backups
+  launcher (portable) ── HTTPS, token ─────────────────────────────────▶ nginx play.swbfo.com/private
 ```
 
 The split is deliberate: **everything about accounts lives on Cloudflare; everything about characters lives on the VPS**, and they're joined by a signed token, not a network call. The website and sign-in stay up when the game server is down or being redeployed, and the game server never needs to reach the account database while a player joins.
@@ -131,10 +132,10 @@ The website's galaxy page (`/galaxy.html`: server status, faction balance, chara
 **Rule: an outage beats an excess charge.** Every metered service has a hardcoded budget below what the plan includes, enforced on our side, failing closed:
 
 - **Workers requests and CPU**: Cloudflare Spend Management, a $0.01 overage limit with *Block usage* on (Workers and Durable Objects). Over it, every Worker on the account is refused (error 1103) until the next billing period. The limit is account-wide, so the account's other projects count too.
-- **R2** (not covered by Spend Management): the update Worker's usage guard (`tools/release/worker/src/guard.js`). Every 10 minutes it asks the GraphQL Analytics API for the account's R2 usage over the last 31 days, every bucket included; uploads and backups stop short of 10 GB stored (the whole free allowance, since 2027-01-01: other projects' buckets count too) or at 800,000 Class A operations, downloads at 8,000,000 Class B (80% of the free allowance); no fresh verdict (two hours) closes everything. `publish.py` checks `/guard` and refuses an upload that would cross a budget. Its own reads and writes are a few thousand a month.
+- **R2** (not covered by Spend Management): the update Worker's usage guard (`tools/release/worker/src/guard.js`). Every 10 minutes it asks the GraphQL Analytics API for the account's R2 usage over the last 31 days, every bucket included; uploads and backups stop short of 10 GB stored (the whole free allowance, since 2027-01-01: other projects' buckets count too) or at 800,000 Class A operations, downloads at 8,000,000 Class B (80% of the free allowance); no fresh verdict (two hours) closes everything. `publish.py` checks `/guard` and refuses an upload that would cross a budget. Its own reads and writes are a few thousand a month. Only `stable` and the backups are in R2 now: the ~6 GB portable channel moved to the VPS (2027-01-01) because R2's free storage is shared with the account's other projects.
 - **Workers Logs**: 1% sampling, far below the included events even at the request cap.
 - **D1, email** (with accounts): budgets in the same change that adds them.
-- **The VPS** is a fixed price with unlimited traffic.
+- **The VPS** is a fixed price with unlimited traffic (Contabo: unlimited in and out, under a fair-use policy that may throttle, never bill). It serves the portable update channel since 2027-01-01 (docs/DISTRIBUTION.md, "The portable channel"), capped anyway at 1 TB a month (`swbfo-updates-meter.timer` closes it with a 503 past that) and 24 connections at 2 MB/s each, so downloads can't crowd out the game.
 
 | Item | Cost |
 |---|---|

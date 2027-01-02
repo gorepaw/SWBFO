@@ -1,0 +1,11 @@
+[Unit]
+Description=Count the portable update channel's bytes sent; close it past its monthly budget
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/swbfo-updates/swbfo-updates-meter.py
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/log/swbfo-updates /var/lib/swbfo-updates /srv/swbfo-updates /run
+ProtectHome=yes
+PrivateTmp=yes

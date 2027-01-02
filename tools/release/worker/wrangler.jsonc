@@ -12,11 +12,14 @@
   "observability": { "enabled": true, "head_sampling_rate": 0.01 },
   // The usage guard measures R2 usage every 10 minutes.
   "triggers": { "crons": ["*/10 * * * *"] },
+  // The portable channel lives on the game server's VPS (server/deploy/setup-updates.sh):
+  // /private/<key> answers with a redirect there.
+  "vars": { "PORTABLE_URL": "https://play.swbfo.com/private" },
   "r2_buckets": [
     // The player build's channel (no game assets).
     { "binding": "PUBLIC", "bucket_name": "swbfo-public" },
-    // The portable build's channel: holds game assets, never public. Also the
-    // usage guard's verdict (guard/state.json, not servable).
+    // The portable build's channel until 2027-01-01 (it's on the VPS now):
+    // holds the usage guard's verdict (guard/state.json, not servable).
     { "binding": "PRIVATE", "bucket_name": "swbfo-private" },
     // The game server's database backups: write-only for the server.
     { "binding": "BACKUPS", "bucket_name": "swbfo-backups" }

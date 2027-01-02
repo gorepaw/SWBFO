@@ -5,34 +5,34 @@
   python -I tools/release/publish.py --stage E:\\swbfo_stage\\portable --channel portable --version ...
 
 stable    the player build: game, tools, recipe, launcher; never imported_assets.
-          Served from the Worker's /public area.
+          Served from the Worker's /public area (R2).
 portable  the developer's portable build: the same plus game/imported_assets.
-          Served from /private, only with the portable token. Never public.
+          Served from the game server's VPS (https://play.swbfo.com/private,
+          server/deploy/setup-updates.sh), only with the portable token. Never
+          public. Uploaded over ssh (swbfo-updates on the VPS): R2's 10 GB
+          free allowance is shared by the whole Cloudflare account, and the
+          portable's ~6 GB no longer fits beside the rest; the VPS's disk and
+          traffic are already paid for.
 
 Every file becomes a blob named by its SHA-256 (uploaded once, ever); the
 channel's manifest lists path, hash and size, is signed with the release key
 (swbfo_sign), and goes up last, so a half-finished publish is never live.
 
-Old releases are deleted as part of every publish, so the buckets stay within
-the 10 GB storage budget (the Worker's /prune, which refuses anything a live
-manifest names):
+Old releases are deleted as part of every publish:
 
-stable    keeps the overlap: before uploading, the blobs neither the live
-          release nor this one uses, and older releases' versioned manifests,
-          are deleted. The live release keeps all its files while this one
-          uploads, and after it (a player partway through updating to it still
-          finds them) until the next publish, so players always have a working
-          release.
-portable  has no overlap: two copies of its ~5 GB don't fit. If this release
-          fits once the live one is gone (checked first; nothing is deleted
-          otherwise), the live release is retired (the Worker's /retire deletes
-          its latest.json and .sig, private bucket only), then every blob and
-          manifest this release doesn't use is pruned, then it uploads. Until
-          its manifest goes up the channel has no release: a portable launcher
-          reports it can't check for updates and plays what it has installed.
-          If the publish fails partway, run it again.
+stable    keeps the overlap within R2's storage budget (the Worker's /prune,
+          which refuses anything a live manifest names): before uploading, the
+          blobs neither the live release nor this one uses, and older
+          releases' versioned manifests, are deleted. The live release keeps
+          all its files while this one uploads, and after it (a player partway
+          through updating to it still finds them) until the next publish, so
+          players always have a working release.
+portable  uploads only its missing blobs (refused if the VPS would be left
+          with under 20 GB free: it holds the game's database), makes the
+          release live (the VPS refuses a manifest whose blobs aren't all
+          there), then keeps the last 2 releases and deletes the rest.
 
---keep-old skips the deleting (and, for portable, the retiring).
+--keep-old skips the deleting.
 
 Also
 writes, next to the stage folder, what players download: for stable,
@@ -48,6 +48,8 @@ import json
 import os
 import subprocess
 import sys
+import tarfile
+import threading
 import urllib.error
 import urllib.request
 import zipfile
@@ -58,10 +60,13 @@ DEFAULT_KEY = os.path.join(os.path.expanduser("~"), ".swbfo", "release_ed25519.k
 DEFAULT_SIGN = r"E:\swbfo_build\release\launcher\Release\swbfo_sign.exe"
 AREAS = {"stable": "public", "portable": "private"}
 BUCKETS = {"public": "swbfo-public", "private": "swbfo-private"}  # tools/release/worker/wrangler.jsonc
-# Channels whose live release is retired (deleted) before the new one uploads:
-# the portable build is too big for two releases in the storage budget. Never
-# stable: players must always have a working release (the Worker refuses it too).
-RETIRED = {"portable"}
+# Channels served from the VPS, not R2 (the Worker's /private redirects there).
+VPS_CHANNELS = {"portable"}
+PORTABLE_URL = os.environ.get("SWBFO_PORTABLE_URL", "https://play.swbfo.com")  # + /private
+PORTABLE_HOST = os.environ.get("SWBFO_PORTABLE_HOST", "ops@31.132.63.135")
+SSH_KEY = os.path.join(os.path.expanduser("~"), ".ssh", "swbfo_vps_ed25519")
+KEEP_RELEASES = 2
+DISK_FLOOR = 20e9  # what a publish leaves free on the VPS at least (the game's database lives there)
 
 # Never published: per-install state, local databases, the bootstrap-only files.
 SKIP_TOP = {"state", "launcher.cfg", "portable.flag", "portable.token", "launcher.old.exe"}
@@ -212,30 +217,11 @@ def publish(server, area, channel, version, files, body, sig, stage, keep_old=Fa
 
     live = None
     if not keep_old and not sized:
-        if channel in RETIRED:
-            sys.exit("the update server doesn't give blob sizes, so the live %s can't be retired: "
-                     "deploy tools/release/worker" % channel)
         print("(the update server doesn't give blob sizes: not deleting old blobs; deploy tools/release/worker)")
     elif not keep_old:
         live = server.live_manifest(channel)
-        if channel in RETIRED:
-            # The bucket once the live release is gone: what this release
-            # reuses, plus its uploads. Checked before anything is deleted.
-            reused = sum(s for k, s in stored.items() if k.rsplit("/", 1)[-1] in by_hash)
-            after = others + reused + size + 2 * (len(body) + len(sig))
-            if after >= budgets["storage_bytes"]:
-                sys.exit("refusing: R2 storage would reach %.2f GB even with the live %s retired, over its %.2f GB "
-                         "budget" % (after / 1e9, channel, budgets["storage_bytes"] / 1e9))
-            check_writes()
-            if live:
-                print("retiring the live %s %s: its files are deleted before this release uploads (the channel has "
-                      "no release until this one's manifest goes up; if this publish fails, run it again)"
-                      % (channel, live["version"]), flush=True)
-            server.retire(channel)  # also clears a lone latest.json.sig
-            live = None
-
-        # Old releases' blobs out first: what neither the live manifest (if
-        # any is left) nor this one names, and their manifests (the launcher
+        # Old releases' blobs out first: what neither the live manifest nor
+        # this one names, and their manifests (the launcher
         # reads only latest.json).
         keep = set(by_hash) | ({f["sha256"] for f in live["files"]} if live else set())
         old = sorted(k for k in stored if k.rsplit("/", 1)[-1] not in keep)
@@ -284,7 +270,90 @@ def publish(server, area, channel, version, files, body, sig, stage, keep_old=Fa
     print("published %s %s" % (channel, version))
 
 
+class VpsStore:
+    """The portable channel's store on the VPS: server/deploy/swbfo-updates.py, run over ssh.
+
+    `command` runs it: ssh to the VPS, or (tests) the script on a local folder."""
+
+    def __init__(self, command):
+        self.command = command
+
+    @classmethod
+    def ssh(cls, host=PORTABLE_HOST, key=SSH_KEY):
+        return cls(["ssh", "-i", key, "-o", "BatchMode=yes", "-o", "ConnectTimeout=20",
+                    "-o", "ServerAliveInterval=30", host, "swbfo-updates"])
+
+    def _run(self, args, data=b""):
+        r = subprocess.run(self.command + args, input=data, capture_output=True)
+        if r.returncode != 0:
+            raise RuntimeError("swbfo-updates %s failed: %s" % (args[0], (r.stderr or r.stdout).decode().strip()))
+        return r.stdout.decode()
+
+    def list(self):
+        """{"blobs": {hash: size}, "channels": {key: size}, "free": bytes}"""
+        return json.loads(self._run(["list"]))
+
+    def receive(self, items):
+        """Uploads [(hash, path)] as one tar stream; each blob goes in place once it checks out."""
+        proc = subprocess.Popen(self.command + ["receive"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE)
+        out = {}
+        drain = threading.Thread(target=lambda: out.update(stdout=proc.stdout.read(), stderr=proc.stderr.read()))
+        drain.start()
+        try:
+            with tarfile.open(fileobj=proc.stdin, mode="w|", format=tarfile.GNU_FORMAT) as tar:
+                for h, path in items:
+                    info = tar.gettarinfo(path, arcname="blobs/%s/%s" % (h[:2], h))
+                    info.mode, info.uid, info.gid, info.uname, info.gname = 0o644, 0, 0, "", ""
+                    with open(path, "rb") as f:
+                        tar.addfile(info, f)
+            proc.stdin.close()
+        except (BrokenPipeError, OSError):
+            pass  # the far end stopped: its error says why
+        rc = proc.wait()
+        drain.join()
+        if rc != 0:
+            raise RuntimeError("swbfo-updates receive failed: %s" % out.get("stderr", b"").decode().strip())
+
+    def manifest(self, channel, version, body, sig):
+        return self._run(["manifest", channel, version, sig.decode().strip()], body)
+
+    def prune(self, channel, keep):
+        return self._run(["prune", channel, str(keep)])
+
+
+def publish_vps(store, channel, version, files, body, sig, stage, keep_old=False, threads=8):
+    """The portable channel: missing blobs, then the manifest, then old releases out (the module docstring)."""
+    listing = store.list()
+    by_hash = {}
+    for f in files:
+        by_hash.setdefault(f["sha256"], os.path.join(stage, *f["path"].split("/")))
+    missing = [(h, p) for h, p in by_hash.items() if listing["blobs"].get(h) != os.path.getsize(p)]
+    size = sum(os.path.getsize(p) for _, p in missing)
+    if listing["free"] - size < DISK_FLOOR:
+        sys.exit("refusing: the VPS would have %.1f GB free after this upload, under its %.0f GB floor"
+                 % ((listing["free"] - size) / 1e9, DISK_FLOOR / 1e9))
+    print("uploading %d new blobs (%.0f MB) to the VPS; %d already there"
+          % (len(missing), size / 1e6, len(by_hash) - len(missing)), flush=True)
+    # A few parallel streams, balanced by size (one ssh stream rarely fills the line).
+    streams = [[] for _ in range(max(1, min(4, threads, len(missing))))]
+    loads = [0] * len(streams)
+    for h, p in sorted(missing, key=lambda x: -os.path.getsize(x[1])):
+        i = loads.index(min(loads))
+        streams[i].append((h, p))
+        loads[i] += os.path.getsize(p)
+    with concurrent.futures.ThreadPoolExecutor(len(streams)) as pool:
+        list(pool.map(store.receive, [s for s in streams if s]))
+    print(store.manifest(channel, version, body, sig).strip(), flush=True)
+    if not keep_old:
+        print(store.prune(channel, KEEP_RELEASES).strip())
+    print("published %s %s" % (channel, version))
+
+
 def launcher_cfg(channel, url, area):
+    """launcher.cfg for a bootstrap: a VPS channel's URL is the VPS's, whatever `url` is."""
+    if channel in VPS_CHANNELS:
+        url, area = PORTABLE_URL, AREAS[channel]
     return "# SWBFO launcher\nchannel = %s\nurl = %s/%s\n" % (channel, url.rstrip("/"), area)
 
 
@@ -328,12 +397,14 @@ def bootstrap_zip(stage, channel, url, area):
 def full_zip(stage, channel, url, area, rels, body):
     """The whole build in one zip, assets included (portable: never public).
 
-    Unzipped, it plays and updates as is: its state/installed.json is the
-    manifest just published, so the launcher counts every file as installed and
-    later downloads only what changes (a fresh install from the channel would
-    be one Worker request per file, ~35k), and portable.token is in it. The zip
-    holds the assets that token guards, so it adds little exposure; keep the
-    zip private, and if it leaks, rotate PORTABLE_TOKEN (wrangler secret put).
+    Unzipped, it plays and updates as is (from the VPS, launcher_cfg): its
+    state/installed.json is the manifest just published, so the launcher counts
+    every file as installed and later downloads only what changes (a fresh
+    install from the channel would be one request per file, ~35k), and
+    portable.token is in it. The zip holds the assets that token guards, so it
+    adds little exposure; keep the zip private, and if it leaks, rotate the
+    token: ~/.swbfo/portable.token, the Worker's PORTABLE_TOKEN (wrangler
+    secret put) and the VPS's (server/deploy/setup-updates.sh, token.map).
     """
     token_file = os.path.join(os.path.expanduser("~"), ".swbfo", "portable.token")
     if not os.path.exists(token_file):
@@ -364,8 +435,9 @@ def main():
     ap.add_argument("--min-launcher", type=int, default=1)
     ap.add_argument("--threads", type=int, default=8)
     ap.add_argument("--dry-run", action="store_true", help="hash and list, upload nothing")
-    ap.add_argument("--keep-old", action="store_true",
-                    help="delete nothing: don't retire the live portable release or prune old blobs")
+    ap.add_argument("--keep-old", action="store_true", help="delete no old releases")
+    ap.add_argument("--vps-host", default=PORTABLE_HOST, help="ssh target for the portable channel's store")
+    ap.add_argument("--vps-key", default=SSH_KEY)
     ap.add_argument("--full-zip", action="store_true",
                     help="also write SWBFO-<channel>-full.zip: the whole build, ready to play (portable only)")
     args = ap.parse_args()
@@ -379,7 +451,8 @@ def main():
     if with_assets and not os.path.isdir(os.path.join(stage, "game", "imported_assets")):
         sys.exit("the portable channel needs game/imported_assets in the stage (stage.py --assets)")
     token = os.environ.get("SWBFO_PUBLISH_TOKEN", "")
-    if not args.dry_run and (not token or not args.url):
+    vps = args.channel in VPS_CHANNELS
+    if not args.dry_run and not vps and (not token or not args.url):
         sys.exit("set SWBFO_PUBLISH_TOKEN and --url (or SWBFO_UPDATE_URL)")
 
     rels = files_to_publish(stage, with_assets)
@@ -408,8 +481,12 @@ def main():
         print("dry run: manifest and signature in", out_dir)
         return
 
-    publish(Server(args.url, AREAS[args.channel], token), AREAS[args.channel], args.channel, args.version,
-            files, body, sig, stage, args.keep_old, args.threads)
+    if vps:
+        publish_vps(VpsStore.ssh(args.vps_host, args.vps_key), args.channel, args.version, files, body, sig, stage,
+                    args.keep_old, args.threads)
+    else:
+        publish(Server(args.url, AREAS[args.channel], token), AREAS[args.channel], args.channel, args.version,
+                files, body, sig, stage, args.keep_old, args.threads)
     if args.channel == "stable":
         print("setup:", setup_exe(stage, args.channel, args.url, AREAS[args.channel]))
     else:

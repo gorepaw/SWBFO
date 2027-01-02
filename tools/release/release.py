@@ -22,11 +22,12 @@ any other, so they ship from the same commit, together:
   3. deploy_server.py deploys the commit to the game server (it rolls back on
      its own if the new server doesn't come up); if that fails, nothing is
      published
-  4. publish.py publishes `stable` and `portable`: launchers (portable copies
-     too) update on their next start, fetching only the files that changed;
-     each publish deletes the old release, so both fit the storage budget
-     every time: stable keeps its live release until the new one is up,
-     portable retires its live release before uploading (publish.py)
+  4. publish.py publishes `stable` (to R2, through the update Worker) and
+     `portable` (to the game server's VPS over ssh, served at
+     https://play.swbfo.com/private): launchers (portable copies too) update
+     on their next start, fetching only the files that changed; each publish
+     deletes old releases: stable keeps its live release until the new one is
+     up, portable keeps the last 2 (publish.py)
   5. the website's wiki (swbfo.com/wiki/) is rebuilt from the commit's game
      data (tools/wiki/build_wiki.py) and the site deployed (wrangler, in
      web/api), unless web/ has uncommitted changes: the deploy sends web/ as
@@ -46,7 +47,8 @@ clients' manifests switching is just the uploads of step 4.
 --no-server publishes the clients only: for when the server already runs this
 commit's protocol. Secrets come from %USERPROFILE%\\.swbfo (publish.token,
 portable.token, release_ed25519.key) unless SWBFO_PUBLISH_TOKEN is set; the
-update URL from SWBFO_UPDATE_URL, else the last stable bootstrap zip.
+update URL from SWBFO_UPDATE_URL, else the last stable bootstrap zip; the
+portable channel's ssh key is ~/.ssh/swbfo_vps_ed25519 (publish.py --vps-key).
 """
 import argparse
 import datetime
