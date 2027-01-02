@@ -13,10 +13,10 @@
 // Secrets: CF_ACCOUNT_ID, CF_ANALYTICS_TOKEN (an API token with Account
 // Analytics: Read only).
 
-// Hard budgets, below R2's free monthly allowance (10 GB-month storage,
+// Hard budgets, at or below R2's free monthly allowance (10 GB-month storage,
 // 1M Class A operations, 10M Class B operations).
 export const BUDGETS = {
-  storage_bytes: 8e9,
+  storage_bytes: 10e9,  // the owner, 2027-01-01: "raise our hardcoded guard to 10gb" (R2 bills 10 GB-month free; uploads stop short of it)
   class_a: 800_000,
   class_b: 8_000_000,
 };

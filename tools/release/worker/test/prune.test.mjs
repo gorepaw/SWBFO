@@ -92,7 +92,7 @@ test("prune takes blobs and old manifests only, and only from the publisher", as
 });
 
 test("prune works with the storage budget spent, not with operations spent", async () => {
-  const env = setup({ class_a: 0, class_b: 0, storage_bytes: 9e9 });
+  const env = setup({ class_a: 0, class_b: 0, storage_bytes: 11e9 });
   assert.equal((await call(env, "POST", "/private/prune", { keys: [blob("b")] })).status, 200);
 });
 
@@ -147,7 +147,7 @@ test("retire never touches the public bucket, and is the publisher's only", asyn
 });
 
 test("retire works with the storage budget spent", async () => {
-  const env = setup({ class_a: 0, class_b: 0, storage_bytes: 9e9 });
+  const env = setup({ class_a: 0, class_b: 0, storage_bytes: 11e9 });
   assert.equal((await call(env, "POST", "/private/retire", { channel: "portable" })).status, 200);
 });
 

@@ -14,7 +14,7 @@ channel's manifest lists path, hash and size, is signed with the release key
 (swbfo_sign), and goes up last, so a half-finished publish is never live.
 
 Old releases are deleted as part of every publish, so the buckets stay within
-the 8 GB storage budget (the Worker's /prune, which refuses anything a live
+the 10 GB storage budget (the Worker's /prune, which refuses anything a live
 manifest names):
 
 stable    keeps the overlap: before uploading, the blobs neither the live
