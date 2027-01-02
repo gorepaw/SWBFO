@@ -8,6 +8,7 @@
 #include "swbfo_arcade.h"
 #include "swbfo_info.h"
 #include "swbfo_net.h"
+#include "swbfo_overhead.h"
 #include "swbfo_pose.h"
 #include "swbfo_store.h"
 #include "swbfo_terrain.h"
@@ -27,6 +28,7 @@ void initialize_swbfo(godot::ModuleInitializationLevel level) {
     GDREGISTER_CLASS(swbfo::godot_bindings::SwbfoTerrain);
     GDREGISTER_CLASS(swbfo::godot_bindings::SwbfoBoneAimer);
     GDREGISTER_CLASS(swbfo::godot_bindings::SwbfoNoiseSynth);
+    GDREGISTER_CLASS(swbfo::godot_bindings::SwbfoOverheadStack);
     // Melee weapons' combos, for predicting swings as the server runs them
     // (core/melee_combo.h).
     const godot::String combos =
@@ -36,7 +38,11 @@ void initialize_swbfo(godot::ModuleInitializationLevel level) {
         reinterpret_cast<const char8_t*>(utf8.get_data()), size_t(utf8.length()))));
 }
 
-void uninitialize_swbfo(godot::ModuleInitializationLevel) {}
+void uninitialize_swbfo(godot::ModuleInitializationLevel level) {
+    if (level == godot::MODULE_INITIALIZATION_LEVEL_SCENE) {
+        swbfo::godot_bindings::clear_overhead_stack();
+    }
+}
 
 } // namespace
 

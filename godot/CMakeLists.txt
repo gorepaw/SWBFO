@@ -4,6 +4,7 @@ add_library(swbfo_godot SHARED
   src/swbfo_arcade.cpp
   src/swbfo_info.cpp
   src/swbfo_net.cpp
+  src/swbfo_overhead.cpp
   src/swbfo_pose.cpp
   src/swbfo_store.cpp
   src/swbfo_terrain.cpp)

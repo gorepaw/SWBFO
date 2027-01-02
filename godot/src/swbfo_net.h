@@ -597,6 +597,17 @@ private:
     mutable int remote_cache_generation_ = -1;
     mutable uint64_t remote_cache_epoch_ = ~uint64_t(0);
     mutable uint64_t remote_cache_pass_ = 0;
+    // get_quests' answer as last built, and what it was built from.
+    mutable std::optional<core::net::QuestSync> quests_kept_;
+    mutable godot::Dictionary quests_value_;
+    // How each bolt in flight looks, by its id (get_bolts).
+    struct BoltLook {
+        const core::WeaponDef* weapon = nullptr;
+        uint64_t pass = 0;
+        godot::Dictionary value;
+    };
+    mutable std::unordered_map<uint32_t, BoltLook> bolt_looks_;
+    mutable uint64_t bolt_pass_ = 0;
     uint64_t remotes_epoch_ = 0;  // what an entry's weapon fields read changed: set_loadout(), set_battlefield()
     bool remote_cache_on_ = true;
     godot::Dictionary build_remote(const core::GameClient::Remote& remote, bool ghost) const;

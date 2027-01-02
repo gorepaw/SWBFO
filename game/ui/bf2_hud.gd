@@ -23,12 +23,20 @@
 #
 #   var hud := Bf2Hud.new()
 #   hud.load_layout("res://imported_assets/hud")   # false if not exported
-#   hud.bindings["player1.health"] = true ...      # each frame, then queue_redraw()
+#   hud.bindings["player1.health"] = true ...      # each frame, then refresh()
+#
+# The layout is gone through an element of its top level (a "unit") at a
+# time, and what each unit draws is kept: it's gone through again only when
+# one of its own events, or what else it's drawn from, has changed (_mark),
+# or when something in it moves by itself (_until: a pulse, an arc fading, a
+# message going). refresh() redraws only when a unit has (admin report 258:
+# the walk was 3-4.5 ms of every frame, for a HUD that mostly stood still).
 extends Control
 
 const Bf2Art = preload("res://ui/bf2_art.gd")
 const CaptureDisplay = preload("res://ui/capture_display.gd")
 const FloorPlan = preload("res://ui/floor_plan.gd")
+const PerfSwitches = preload("res://rendering/perf_switches.gd")  # admin report 258's A/B
 
 const MESH_UNIT := 0.2
 const WEAPON_PROFILE_WIDTH := 2.6  # HUD units a held weapon's profile spans in its panel (ASSUMPTION, by eye)
@@ -132,7 +140,44 @@ var _energy_fraction := 0.0
 var skin: RefCounted = null
 var _panels := {}  # weapon panel ("player1weapon1") -> its backdrop's screen rect, where its held weapon goes
 var _discs := {}  # weapon panel -> its infinite-ammo disc's element (what its count centers on)
-var _draws: Array = []    # collected each redraw: [{z, order, call}]
+var _draws: Array = []    # the unit being gone through's: [[its place in the order, call]]
+# A top-level element of the layout, and what it last came to.
+class Unit:
+	var node: Dictionary
+	var order := 0        # its first draw's, among draws of one z
+	var has_map := false  # drawn from the radar's fields, not from events alone
+	var has_target := false
+	var has_messages := false
+	var held := false     # its draws are still right
+	var until := INF      # s: gone through again from then, whatever's changed
+	var walks := 0
+	var draws: Array = []
+	var health := Rect2()
+	var energy := Rect2()
+	var health_fraction := 0.0
+	var energy_fraction := 0.0
+	var top := INF
+
+
+const UNIT_ORDER := 1000  # draws a unit may have
+const Z_ORDER := 1e7      # a z's step in a draw's place: over every unit's order
+const SHOWN_GAP := 0.25   # s off the screen after which an arc comes back as it stands, not fading there
+var _units: Array[Unit] = []
+var _by_event := {}       # event -> [the units drawn from it]
+var _walking: Unit = null
+var _until := INF         # the unit being gone through's `until`
+var _sorted: Array = []   # every unit's draws, in order
+var _shown_at := -INF     # s: when it was last on the screen
+var _panels_moved := false
+# What the units were last marked by (_mark).
+var _seen_bindings := {}
+var _seen_look: Array = []
+var _seen_over: Array = []
+var _seen_map: Array = []
+var _seen_markers: Array = []
+var _seen_target := {}
+var _seen_message: Variant = null
+var _seen_messages := 0
 
 
 func load_layout(dir: String, layout := "1playerhud") -> bool:
@@ -148,6 +193,7 @@ func load_layout(dir: String, layout := "1playerhud") -> bool:
 	for node: Dictionary in data["layouts"].get("hudtransforms", []):
 		_collect_tables(node)
 	_center_team_counts()
+	_make_units()
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return true
@@ -198,19 +244,144 @@ func _process(delta: float) -> void:
 		message["age"] = float(message["age"]) + delta
 
 
+func _make_units() -> void:
+	_units.clear()
+	_by_event.clear()
+	_seen_look = []
+	for node: Dictionary in _layout:
+		var unit := Unit.new()
+		unit.node = node
+		unit.order = _units.size() * UNIT_ORDER
+		_units.append(unit)
+		_note_events(node, unit)
+
+
+# Files `unit` under every event `node` and what's under it are drawn from.
+func _note_events(node: Dictionary, unit: Unit) -> void:
+	match str(node.get("keyword", "")):
+		"Map": unit.has_map = true
+		"Target": unit.has_target = true
+		MESSAGE_LIST: unit.has_messages = true
+	for child: Dictionary in node.get("children", []):
+		if child.has("children"):
+			_note_events(child, unit)
+		elif str(child.get("keyword", "")).begins_with("Event"):
+			var event := str(child.get("text", ""))
+			for name: String in [event, event + ".suffix", event + ".suffixColor"]:
+				if not _by_event.has(name):
+					_by_event[name] = []
+				if not unit in _by_event[name]:
+					(_by_event[name] as Array).append(unit)
+
+
+# Each frame, once its fields are set: drawn again if anything it shows has
+# changed, else left as it stands.
+func refresh() -> void:
+	if _mark():
+		queue_redraw()
+	elif is_visible_in_tree():
+		_shown_at = Time.get_ticks_msec() / 1000.0
+
+
+# Marks the units to go through again for what's changed since the last call
+# (held = false); whether anything's to be drawn again.
+func _mark() -> bool:
+	if not PerfSwitches.hud_hold:
+		for unit: Unit in _units:
+			unit.held = false
+		_seen_look = []  # (on again: all of them gone through once)
+		return true
+	var changed := false
+	# (The skin's colour scheme changes in place: options, UI colour.)
+	var look := [size, Bf2Art.ui_factor, skin, str(skin.scheme) if skin != null else ""]
+	if _seen_look.is_empty() or _seen_look[0] != look[0] or _seen_look[1] != look[1] \
+			or not is_same(_seen_look[2], look[2]) or _seen_look[3] != look[3] or _seen_look[4] != nudges:
+		look.append(nudges.duplicate())
+		_seen_look = look
+		for unit: Unit in _units:
+			unit.held = false
+		changed = true
+	if bindings != _seen_bindings:
+		for event: String in bindings:
+			if not _seen_bindings.has(event) or not is_same(bindings[event], _seen_bindings[event]):
+				for unit: Unit in _by_event.get(event, []):
+					unit.held = false
+		for event: String in _seen_bindings:
+			if not bindings.has(event):
+				for unit: Unit in _by_event.get(event, []):
+					unit.held = false
+		_seen_bindings = bindings.duplicate()
+		changed = true
+	# What's drawn over the units: the shield's and Force's bars, the
+	# tactical ring, the perks and the capture display.
+	var over := [shield_fraction, force_fraction, tactical_recharge, tactical_seconds, perks, capture]
+	if over != _seen_over:
+		_seen_over = over.duplicate(true)
+		changed = true
+	# The radar's: its structures and floor plan by which list they are (a
+	# town's are hundreds), the rest, made anew each frame, by what's in them.
+	var map := [map_player, map_range, minimap, map_structures, map_cities, map_plan]
+	var map_same: bool = _seen_map.size() == map.size() and map_player == _seen_map[0] and map_range == _seen_map[1] \
+			and is_same(minimap, _seen_map[2]) \
+			and (is_same(map_structures, _seen_map[3]) or (map_structures.is_empty() and _seen_map[3].is_empty())) \
+			and (is_same(map_plan, _seen_map[5]) or (map_plan.is_empty() and _seen_map[5].is_empty())) \
+			and map_cities == _seen_map[4] and map_markers == _seen_markers
+	if not map_same:
+		_seen_map = map
+		_seen_markers = map_markers.duplicate()
+	var target_same := locked_target == _seen_target
+	if not target_same:
+		_seen_target = locked_target.duplicate()
+	var message: Variant = messages[-1] if not messages.is_empty() else null
+	var messages_same := messages.size() == _seen_messages and is_same(message, _seen_message)
+	_seen_messages = messages.size()
+	_seen_message = message
+	var now := Time.get_ticks_msec() / 1000.0
+	for unit: Unit in _units:
+		if unit.held and (now >= unit.until or (unit.has_map and not map_same)
+				or (unit.has_target and not target_same) or (unit.has_messages and not messages_same)):
+			unit.held = false
+		changed = changed or not unit.held
+	return changed
+
+
 func _draw() -> void:
-	_draws.clear()
+	_mark()  # (drawn for another reason than refresh's: resized, shown)
+	var screen := size
 	_health_rect = Rect2()
 	_energy_rect = Rect2()
 	_stack_top = INF
-	var screen := size
-	for node: Dictionary in _layout:
-		_element(node, Transform2D(), Color.WHITE, 128.0, true, screen)
+	_panels_moved = false
+	var health := Rect2()
+	var energy := Rect2()
+	var top := INF
+	_sorted = []
+	for unit: Unit in _units:
+		if not unit.held:
+			_walk(unit, screen)
+		_sorted.append_array(unit.draws)
+		if unit.health.size.x > 0.0:
+			health = unit.health
+			_health_fraction = unit.health_fraction
+		if unit.energy.size.x > 0.0:
+			energy = unit.energy
+			_energy_fraction = unit.energy_fraction
+		top = minf(top, unit.top)
+	if _panels_moved:
+		# (A weapon's profile goes by its panel's place, which may come after
+		# it in the layout: every unit again next time, by the new places.)
+		for unit: Unit in _units:
+			unit.held = false
+	_health_rect = health
+	_energy_rect = energy
+	_stack_top = top
+	_draws = []
+	_order = _units.size() * UNIT_ORDER
 	_add_stat_panel()
-	_draws.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		return a["z"] > b["z"] if a["z"] != b["z"] else a["order"] < b["order"])
-	for entry: Dictionary in _draws:
-		(entry["call"] as Callable).call()
+	_sorted.append_array(_draws)
+	_sorted.sort()  # (by their places, no two the same)
+	for entry: Array in _sorted:
+		(entry[1] as Callable).call()
 	draw_set_transform_matrix(Transform2D())
 	if shield_fraction >= 0.0:
 		_draw_shield_bar(screen)
@@ -221,6 +392,28 @@ func _draw() -> void:
 	if not perks.is_empty():
 		_draw_perks(screen)
 	CaptureDisplay.paint(self, art, screen, capture)
+	_shown_at = Time.get_ticks_msec() / 1000.0
+
+
+# Goes through `unit`, keeping what it draws and the places it gives.
+func _walk(unit: Unit, screen: Vector2) -> void:
+	_walking = unit
+	unit.walks += 1
+	_draws = []
+	_order = unit.order
+	_until = INF
+	_health_rect = Rect2()
+	_energy_rect = Rect2()
+	_stack_top = INF
+	_element(unit.node, Transform2D(), Color.WHITE, 128.0, true, screen)
+	unit.draws = _draws
+	unit.until = _until
+	unit.health = _health_rect
+	unit.energy = _energy_rect
+	unit.health_fraction = _health_fraction
+	unit.energy_fraction = _energy_fraction
+	unit.top = _stack_top
+	unit.held = true
 
 
 # The bottom-left stack of the player's own status, as last drawn (pixels): the health bar's x and
@@ -495,6 +688,7 @@ func _color(node: Dictionary) -> Color:
 	if pulse > 0.0:
 		var t := Time.get_ticks_msec() / 1000.0
 		color.a *= lerpf(PULSE_LOW, 1.0, 0.5 + 0.5 * cos(TAU * pulse * t))
+		_until = 0.0
 	return color
 
 
@@ -650,7 +844,10 @@ func _model(node: Dictionary, xf: Transform2D, color: Color, z: float, screen: V
 		var box: AABB = (model["mesh"] as ArrayMesh).get_aabb()
 		var corner := placed * Vector2(box.position.x, box.position.y)
 		var far := placed * Vector2(box.end.x, box.end.y)
-		_panels[text.trim_suffix("backdrop")] = Rect2(corner, far - corner).abs()
+		var panel := Rect2(corner, far - corner).abs()
+		if _panels.get(text.trim_suffix("backdrop")) != panel:
+			_panels[text.trim_suffix("backdrop")] = panel
+			_panels_moved = true
 		_stack_top = minf(_stack_top, minf(corner.y, far.y))
 	elif text.ends_with("ammoInfinite"):
 		# The infinite-ammo disc sat a little left of its panel's backdrop:
@@ -835,29 +1032,43 @@ func _segment_bar(node: Dictionary, xf: Transform2D, color: Color, z: float, scr
 	var now := Time.get_ticks_msec() / 1000.0
 	var bar: Dictionary = _segment_bars.get(bar_name, {})
 	var shown: Array = [fraction, bindings.get(bar_name.left(bar_name.find("weapon") + 7) + ".name")]
-	if bar.is_empty() or now - float(bar["drawn"]) > 0.25 or (bar["lit"] as PackedFloat32Array).size() != count:
+	# (On the screen up to now: in its unit's last walk, which has stood since.)
+	var walk := _walking.walks if _walking != null else 0
+	if bar.is_empty() or int(bar["walk"]) < walk - 1 or now - _shown_at > SHOWN_GAP \
+			or (bar["lit"] as PackedFloat32Array).size() != count:
 		# (Not on the screen till now: as it stands, at once.)
 		var fresh := PackedFloat32Array()
 		fresh.resize(count)
 		for i in count:
 			fresh[i] = 1.0 if i < lit else 0.0
-		bar = {"value": shown, "since": now, "drawn": now, "lit": fresh}
+		bar = {"value": shown, "since": now, "drawn": now, "lit": fresh, "walk": walk}
 		_segment_bars[bar_name] = bar
 	if bar["value"] != shown:
 		bar["value"] = shown
 		bar["since"] = now
-	var step := now - float(bar["drawn"])
+	var step := now - maxf(float(bar["drawn"]), _shown_at)
 	bar["drawn"] = now
+	bar["walk"] = walk
 	var fade_in := maxf(0.001, float(_value(segment, "FadeInTime", 0, 0.0)))
 	var fade_out := maxf(0.001, float(_value(segment, "FadeOutTime", 0, 0.0)))
 	var levels: PackedFloat32Array = bar["lit"]
 	var any := false
+	var moving := false
 	for i in count:
 		levels[i] = minf(1.0, levels[i] + step / fade_in) if i < lit else maxf(0.0, levels[i] - step / fade_out)
 		any = any or levels[i] > 0.0
+		moving = moving or levels[i] != (1.0 if i < lit else 0.0)
 	bar["lit"] = levels
-	var whole := bar_fade(now - float(bar["since"]), float(_value(node, FADE_HOLD, 0, 0.0)),
-			float(_value(node, "ReminderFlashingTotal", 0, 0.0)), float(_value(node, "FadeOutTime", 0, 0.0)))
+	var hold := float(_value(node, FADE_HOLD, 0, 0.0))
+	var reminder := float(_value(node, "ReminderFlashingTotal", 0, 0.0))
+	var fade := float(_value(node, "FadeOutTime", 0, 0.0))
+	var idle := now - float(bar["since"])
+	var whole := bar_fade(idle, hold, reminder, fade)
+	# It stands still till it starts to go, and once it's gone.
+	if moving or (hold > 0.0 and idle >= hold and whole > 0.0):
+		_until = 0.0
+	elif hold > 0.0 and idle < hold:
+		_until = minf(_until, float(bar["since"]) + hold)
 	if not any or whole <= 0.0:
 		return
 	# Turned half round its upright (Rotation 0 180 0, the refire's right half):
@@ -896,6 +1107,9 @@ func _message_list(node: Dictionary, xf: Transform2D, color: Color, z: float, sc
 	var room := maxf(80.0, (screen.x - 16.0 - xf.origin.x) / maxf(0.01, xf.get_scale().x))
 	var rows: Array = []  # [text, color]
 	for message: Dictionary in messages.slice(maxi(0, messages.size() - lines)):
+		# (Gone through again once one starts to fade.)
+		_until = minf(_until, Time.get_ticks_msec() / 1000.0 + maxf(0.0, 13.0 - float(message["age"])) \
+				if float(message["age"]) < 14.0 else INF)
 		var fade := clampf(14.0 - float(message["age"]), 0.0, 1.0)  # out over the last second of 15
 		var line_color: Color = message.get("color", color * _color(format))
 		line_color.a *= fade
@@ -1313,8 +1527,13 @@ func _target(node: Dictionary, z: float, screen: Vector2) -> void:
 			draw_texture_rect(texture, Rect2(-size * 0.5, size), false, color))
 
 
+# A draw at `z` (a higher one further back; those of one z in the layout's order).
+var _order := 0
+
+
 func _add(z: float, call: Callable) -> void:
-	_draws.append({"z": z, "order": _draws.size(), "call": call})
+	_draws.append([-z * Z_ORDER + _order, call])
+	_order += 1
 
 
 # A size property (BitmapRect, Rect): [w, h, horizontal align, vertical align,

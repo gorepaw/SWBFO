@@ -53,6 +53,16 @@ static var vehicle_labels := _on(&"vehicle_labels")
 # frame (vehicles.gd's update).
 static var far_vehicles := _on(&"far_vehicles")
 
+# Round 3 (2027-01-01):
+# Battlefront's HUD keeping what each element of its layout draws until what
+# it's drawn from changes, and not drawn again while nothing has (bf2_hud's
+# _mark).
+static var hud_hold := _on(&"hud_hold")
+# Whether the map hides each overhead icon looked at again 5 times a second,
+# twice a second past 120 m, not as often as 8 a frame gets round to it
+# (team_tags).
+static var icon_looks := _on(&"icon_looks")
+
 
 static func _on(switch: StringName) -> bool:
 	return not OS.get_environment("SWBFO_PERF_OFF").split(",", false).has(str(switch))
@@ -62,7 +72,8 @@ static func _on(switch: StringName) -> bool:
 static func names() -> Array[StringName]:
 	return [&"people_anim", &"people_shadow", &"screen_sync", &"far_gate",
 			&"room_shadow", &"item_lookup", &"aim_list", &"remote_cache", &"people_skip", &"far_icons",
-			&"shot_owners", &"vehicle_labels", &"far_vehicles"]
+			&"shot_owners", &"vehicle_labels", &"far_vehicles",
+			&"hud_hold", &"icon_looks"]
 
 
 static func is_on(switch: StringName) -> bool:
@@ -80,6 +91,8 @@ static func is_on(switch: StringName) -> bool:
 		&"shot_owners": return shot_owners
 		&"vehicle_labels": return vehicle_labels
 		&"far_vehicles": return far_vehicles
+		&"hud_hold": return hud_hold
+		&"icon_looks": return icon_looks
 	return false
 
 
@@ -98,3 +111,5 @@ static func set_on(switch: StringName, on: bool) -> void:
 		&"shot_owners": shot_owners = on
 		&"vehicle_labels": vehicle_labels = on
 		&"far_vehicles": far_vehicles = on
+		&"hud_hold": hud_hold = on
+		&"icon_looks": icon_looks = on

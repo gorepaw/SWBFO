@@ -1073,7 +1073,7 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 	if not client.is_spawned():
 		_keep_target({})
 		_forget_part_tag()
-		_bf2_hud.queue_redraw()
+		_bf2_hud.refresh()
 		return
 	var own: Dictionary = client.get_presented()
 	var team := int(own["team"])
@@ -1234,7 +1234,7 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 		_update_capture_ring(own, team, game)
 	_update_minimap(client, team, game)
 	_bf2_hud.apply_tables()
-	_bf2_hud.queue_redraw()
+	_bf2_hud.refresh()
 
 
 func _update_screens(client: Object, pause_visible: bool, terminal_open: bool, bot_mode: String,

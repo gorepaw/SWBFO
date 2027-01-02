@@ -247,15 +247,31 @@ func text_width(font_name: String, text: String, scale := 1.0) -> float:
 	return _bf2_width(font_name, text, scale)
 
 
+const WIDTHS_KEPT := 2000  # texts a font's widths are kept for, then begun again
+
+
 # How wide text is in Battlefront's font (the UI skin's text is never wider:
 # SwgSkin.squeeze).
+# Kept by text (unscaled): the HUD asks for the same few dozen every frame,
+# and each was added up glyph by glyph.
 func _bf2_width(font_name: String, text: String, scale: float) -> float:
-	var glyphs: Dictionary = _fonts.get(font_name, {}).get("glyphs", {})
+	var font: Dictionary = _fonts.get(font_name, {})
+	if font.is_empty():
+		return 0.0
+	var widths: Variant = font.get("widths")
+	if widths == null or (widths as Dictionary).size() > WIDTHS_KEPT:
+		widths = {}
+		font["widths"] = widths
+	var held: Variant = (widths as Dictionary).get(text)
+	if held != null:
+		return float(held) * scale
+	var glyphs: Dictionary = font.get("glyphs", {})
 	var width := 0.0
 	for c in text:
 		var glyph: Array = glyphs.get(c.unicode_at(0), [])
-		width += (float(glyph[2]) if not glyph.is_empty() else 0.0) * scale
-	return width
+		width += float(glyph[2]) if not glyph.is_empty() else 0.0
+	(widths as Dictionary)[text] = width
+	return width * scale
 
 
 # Text in a Battlefront font, its line's top at `at.y`; aligned on `at.x`

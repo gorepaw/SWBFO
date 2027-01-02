@@ -50,6 +50,13 @@ const MAX_SIZE := 1.4
 # landmark.
 const CROWD_WIDTH := 1.0
 const RAYS_PER_FRAME := 8
+# s between two looks at one icon (up to three rays each, most of a town's to
+# icons hundreds of metres off): near, and past FAR_STEP_FROM. One not looked
+# at for that long (just come into view, or new) is looked at straight away
+# (admin report 258: icon_looks).
+const LOOK_NEAR := 0.2
+const LOOK_FAR := 0.5
+const LOOKED := &"looked"  # a tag's: when it last was (_time)
 const RAY_SCAN := 96           # icons a frame looked through at most for ones in view to send those rays to
 const VIEW_MARGIN := 0.2       # radians past the view's corner an icon is still kept up (its own width, and a turn's)
 const BLOCK_SLACK := 2.5       # m: a hit this near the icon is what it stands over, not in the way
@@ -277,6 +284,7 @@ func show(id: int, model: Node3D, side: String, friend: bool, alive: bool, heigh
 	if not is_equal_approx(float(tag.get("height", -1.0)), height):
 		tag["height"] = height  # (a cloning facility's comes down into its room)
 		tag["blocked"] = false
+		tag.erase(LOOKED)
 	OverheadStack.hold(model, tag["pivot"], OverheadStack.SLOT_INSIGNIA + stack, height, _upright.has(id))
 
 
@@ -425,6 +433,10 @@ func update(camera: Camera3D, delta: float, raycast: Callable) -> void:
 		var distance_squared := to.length_squared()
 		if distance_squared > far or (distance_squared > 1.0 and to.dot(ahead) < sqrt(distance_squared) * cos_view):
 			continue
+		if PerfSwitches.icon_looks and _time - float(tag.get(LOOKED, -INF)) \
+				< (LOOK_FAR if distance_squared > FAR_STEP_FROM * FAR_STEP_FROM else LOOK_NEAR):
+			continue
+		tag[LOOKED] = _time
 		# What it's over: a body's middle (half its height over the feet), a
 		# vehicle's or starfighter's own middle.
 		var anchor := pivot.get_parent() as Node3D

@@ -247,6 +247,7 @@ const core::Loadout& SwbfoClient::loadout_of(int team, int index) const {
 godot::Error SwbfoClient::set_battlefield(const godot::String& path) {
     ++step_;
     ++remotes_epoch_;
+    bolt_looks_.clear();
     return load_battlefield_file(battlefield_, path);
 }
 
@@ -2840,6 +2841,16 @@ godot::Dictionary SwbfoClient::get_quests() const {
         return out;
     }
     const core::net::QuestSync& sync = client()->quests();
+    // As last built, while nothing the server said of them has changed (every
+    // quest, done ones and collections too, built anew every frame was half
+    // a millisecond of a town's). Not with one against the clock: its time
+    // left is worked out at each call.
+    const auto timed = [](const core::net::QuestInfo& q) { return q.time_left > 0; };
+    const bool keeps = std::none_of(sync.active.begin(), sync.active.end(), timed) &&
+                       std::none_of(sync.collection_objects.begin(), sync.collection_objects.end(), timed);
+    if (keeps && quests_kept_ && *quests_kept_ == sync) {
+        return quests_value_.duplicate();
+    }
     out["revision"] = int64_t(sync.revision);
     godot::Array active, completed, offers;
     const double age = client()->quests_age();
@@ -2898,6 +2909,11 @@ godot::Dictionary SwbfoClient::get_quests() const {
     godot::PackedStringArray badges;
     for (const std::string& badge : sync.badges) badges.push_back(godot::String::utf8(badge.c_str()));
     out["badges"] = badges;
+    quests_kept_.reset();
+    if (keeps) {
+        quests_kept_ = sync;
+        quests_value_ = out.duplicate();
+    }
     return out;
 }
 
@@ -3709,6 +3725,7 @@ godot::Error SwbfoClient::start(const godot::String& server, const godot::String
 godot::Error SwbfoClient::set_loadout(const godot::String& path) {
     ++step_;
     ++remotes_epoch_;
+    bolt_looks_.clear();
     return load_loadout_file(loadout_, path);
 }
 
@@ -3856,6 +3873,7 @@ godot::Array SwbfoClient::get_bolts() const {
         std::optional<std::vector<core::GameClient::Remote>> remotes;
         const std::vector<core::net::BoltState>& sent = client()->sent_bolts();
         const std::vector<core::net::BoltState> moved = client()->bolts(now());
+        ++bolt_pass_;
         for (size_t index = 0; index < moved.size(); ++index) {
             const core::net::BoltState& bolt = moved[index];
             godot::Dictionary entry;
@@ -3890,7 +3908,18 @@ godot::Array SwbfoClient::get_bolts() const {
                             : bolt.kind == core::Projectile::saber   ? "saber"  // (thrown: J5c)
                                                                      : "grenade";
             const core::WeaponDef* weapon = core::weapon_in_slot(*owner_def, slot);
-            add_bolt_look(entry, weapon != nullptr ? *weapon : core::WeaponDef{});
+            // (How it looks and sounds, two dozen entries: made once for each
+            // one in flight, and copied with the rest put right.)
+            BoltLook& look = bolt_looks_[bolt.id];
+            if (look.pass == 0 || look.weapon != weapon) {
+                look.weapon = weapon;
+                look.value = godot::Dictionary();
+                add_bolt_look(look.value, weapon != nullptr ? *weapon : core::WeaponDef{});
+            }
+            look.pass = bolt_pass_;
+            godot::Dictionary whole = look.value.duplicate();
+            whole.merge(entry, true);
+            entry = whole;
             if (weapon != nullptr && weapon->beam_time > 0 && index < sent.size()) {
                 // A beam: where it was sent (first, its gun's), not moved on
                 // (at its pace, a frame's guess is metres out).
@@ -3898,6 +3927,7 @@ godot::Array SwbfoClient::get_bolts() const {
             }
             out.push_back(entry);
         }
+        std::erase_if(bolt_looks_, [this](const auto& kept) { return kept.second.pass != bolt_pass_; });  // (landed)
     }
     return out;
 }
@@ -4273,6 +4303,16 @@ godot::Dictionary SwbfoClient::build_remote(const core::GameClient::Remote& remo
     return entry;
 }
 
+// Whether `now` is `last` but for where it is and how it's moving, which
+// `last` is given either way (the caller puts the rest right if not).
+static bool only_moved(core::GameClient::Remote& last, const core::GameClient::Remote& now) {
+    last.state.position = now.state.position;
+    last.state.velocity = now.state.velocity;
+    last.state.yaw = now.state.yaw;
+    last.state.pitch = now.state.pitch;
+    return last == now;
+}
+
 godot::Array SwbfoClient::get_remotes() const {
     godot::Array out;
     if (!client()) {
@@ -4297,7 +4337,20 @@ godot::Array SwbfoClient::get_remotes() const {
     for (const core::GameClient::Remote& remote : client()->remotes()) {
         const bool ghost = ghost_of(*client(), remote.id);
         RemoteEntry& entry = remote_cache_[remote.id];
-        if (entry.pass == 0 || entry.ghost != ghost || !(entry.state == remote)) {
+        const bool kept = entry.pass != 0 && entry.ghost == ghost;
+        if (kept && entry.state == remote) {
+            // (As it was.)
+        } else if (kept && only_moved(entry.state, remote)) {
+            // On the move, and nothing else new: the last one copied, with
+            // where it is now (its sixty other entries, a dozen of them
+            // strings, aren't made again).
+            entry.value = entry.value.duplicate();
+            entry.value["position"] = to_godot(remote.state.position);
+            entry.value["velocity"] = to_godot(remote.state.velocity);
+            entry.value["yaw"] = double(remote.state.yaw);
+            entry.value["pitch"] = double(remote.state.pitch);
+            entry.value.make_read_only();
+        } else {
             entry.value = build_remote(remote, ghost);
             entry.value.make_read_only();  // (shared with the last call's callers: duplicate() to change one)
             entry.state = remote;

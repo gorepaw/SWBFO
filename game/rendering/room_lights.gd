@@ -187,20 +187,30 @@ func clear() -> void:
 # release only; the dev build prints "BUG, indexing did not unpair
 # geometries from light"). Hidden, it's unpaired under its old layers;
 # shown, paired again under its new ones.
+#
+# (What's drawn is found by the engine, not by going through every node here:
+# a model's are mostly its bones' attachments, and everyone aboard a ship or
+# in a room is gone through a few times a second.)
 static func set_layers(node: Node, layer: int) -> void:
 	if node is VisualInstance3D:
-		var visual := node as VisualInstance3D
-		if visual.layers & MOVABLE:
-			var want := (visual.layers & ~MOVABLE) | layer
-			if want != visual.layers:
-				var shown := visual.is_visible_in_tree()
-				if shown:
-					RenderingServer.instance_set_visible(visual.get_instance(), false)
-				visual.layers = want
-				if shown:
-					RenderingServer.instance_set_visible(visual.get_instance(), true)
-	for child in node.get_children():
-		set_layers(child, layer)
+		_set_layer(node as VisualInstance3D, layer)
+	for visual: VisualInstance3D in node.find_children("*", "VisualInstance3D", true, false):
+		_set_layer(visual, layer)
+
+
+static func _set_layer(visual: VisualInstance3D, layer: int) -> void:
+	var layers := visual.layers
+	if layers & MOVABLE == 0:
+		return
+	var want := (layers & ~MOVABLE) | layer
+	if want == layers:
+		return
+	var shown := visual.is_visible_in_tree()
+	if shown:
+		RenderingServer.instance_set_visible(visual.get_instance(), false)
+	visual.layers = want
+	if shown:
+		RenderingServer.instance_set_visible(visual.get_instance(), true)
 
 
 # The rooms of buildings no longer near (or gone with their world) lose their

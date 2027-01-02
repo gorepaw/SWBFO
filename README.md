@@ -249,26 +249,38 @@ What we measured:
   - scripts skip work that's off screen or far away;
   - the C++ getters stopped rebuilding large Dictionaries every call;
   - the two hottest per-frame scripts moved to GDExtension C++ (`godot/src/swbfo_pose.cpp`: the soldier's bone aiming, and the weather's sound synthesis).
-- On the developer's machine, towns now run at about 35-45 fps and busy city battles at about 25-35 fps. We'd like both well over 60.
+- A fourth round in January 2027 took Mos Eisley from about 32 ms a frame to about 23 ms (medians over four views, the old and new builds run alternately), and its script time under the profiler from about 20 ms to about 10 ms:
+  - the HUD (`bf2_hud`) keeps what each element of its layout draws until something it shows changes, instead of walking the whole layout every frame (3-6 ms in town);
+  - the layout of everything over people's heads moved to C++ (`godot/src/swbfo_overhead.cpp`; 4.1 ms to 0.3 ms in a test with 271 icons and names);
+  - `get_quests`, `get_remotes` and `get_bolts` reuse what they last built for whatever hasn't changed;
+  - distant overhead icons are checked for cover twice a second instead of about five times, and text widths are remembered.
+- On the developer's machine, with other work running on it, Mos Eisley now runs at about 40-48 fps. **Battles barely gained from the fourth round**: a 12-a-side Kamino battle still runs at about 20-30 fps, and the difference was too small to tell from noise. We'd like both well over 60.
 
-What's still costly each frame, largest first:
+What's still costly each frame, measured with the script profiler (which slows scripts down somewhat):
 
-- positioning and posing the people and soldiers around you (`game_session.gd`'s `_update_remotes` and `rendering/soldier.gd`, about 3 ms);
-- the HUD's layout walk (`bf2_hud`, about 3-4.5 ms);
-- the town update in `hub_ui.gd` (holograms and quest markers, about 4 ms);
-- name tags and overhead icons (`team_tags`, `overhead_stack`, about 2-3 ms together);
-- the client's list getters (`SwbfoClient.get_remotes` and friends), which still hand GDScript arrays of Dictionaries.
+In a battle (12 a side on Kamino):
+
+- positioning and posing the soldiers (`game_session.gd`'s `_update_remotes`, 8.6 ms, of which `_pose` and `rendering/soldier.gd` are 4.3 ms);
+- bolts in flight and their effects (`_update_bolts` and `rendering/bf2_effects.gd`, about 4 ms);
+- the battle HUD's fields and drawing (`battle_ui.gd`'s `_update_bf2_hud` and `bf2_hud`, about 3 ms);
+- the client's list getters (`SwbfoClient.get_remotes` and friends, about 1 ms), which still hand GDScript arrays of Dictionaries. Reading those Dictionaries is part of every cost above.
+
+In a town (Mos Eisley):
+
+- the town update in `hub_ui.gd` (about 4 ms: overhead icons in `team_tags` 1.7 ms, quest markers 0.9 ms, placing holograms 0.5 ms);
+- the people around you (`_update_remotes` and `_animate_people`, about 2.8 ms);
+- the town HUD (`hub_hud`, about 1 ms), which is still redrawn whole every frame.
 
 Help that would make a real difference:
 
-- moving hot per-frame GDScript into the GDExtension (`godot/src/`);
+- moving hot per-frame GDScript into the GDExtension (`godot/src/`): the soldiers' per-frame update is the best candidate now;
 - replacing Dictionary-based data between C++ and GDScript with typed or packed data;
 - restructuring the big per-frame scripts so they only update what changed.
 
 The tools are in the repo:
 
 - `game/tools/perf_probe.gd` measures a town or a battle as played, with A/B toggles.
-- `game/rendering/perf_switches.gd` holds a switch for every optimisation already made, so each one can be measured with it turned off.
+- `game/rendering/perf_switches.gd` holds a switch for most of the optimisations already made, so each one can be measured with it turned off. Straight ports to C++ have none.
 - The commit messages that mention "admin report 258" and "interpreter's time" record each round's before-and-after numbers.
 
 If this is your kind of problem, say hello on [Discord](https://discord.gg/phyKtzWT9) first, so we can point you at a current profile and make sure nobody else is mid-change on the same script.
