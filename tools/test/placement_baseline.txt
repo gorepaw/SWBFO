@@ -1,0 +1,221 @@
+# The placement gate's known leftovers (tools/test/placement_gate.py --update writes it).
+# <planet> | <audit mode> | <kind> | <what> | <how many>; TOTAL is a run's own problem count.
+# A key seen more often than this fails the release check. Fix what's real, then --update.
+# e.g. ROOM NOT WALKED TO: dining (163 m2) at 3331 5348 (floor 301.8)
+Corellia | --caves | ROOM NOT WALKED TO | shared_association_hall_civilian_corellia / dining (# m2) | 2
+Corellia | --caves | TOTAL |  | 2
+Corellia | --clone-bays | TOTAL |  | 0
+Corellia | --indoor-camps | TOTAL |  | 0
+Corellia | --kills | TOTAL |  | 0
+Corellia | --objects | TOTAL |  | 0
+# e.g. LEDGE TRAP: camp Tomi Jinsin's Bunker (basement) at -530 -5060 (height -9.7): walked to from -560 -5060, no way back out
+Corellia | --placements | LEDGE TRAP | camp Tomi Jinsin's Bunker (basement) | 1
+# e.g. LEDGE TRAP: camp Tomi Jinsin's Bunker (rooms) at -526 -5068 (height -2.7): walked to from -556 -5068, no way back out
+Corellia | --placements | LEDGE TRAP | camp Tomi Jinsin's Bunker (rooms) | 1
+# e.g. LEDGE TRAP: person Shipwright Tamsk at 6692 -5518 (height 316.4): walked to from 6707 -5492, no way back out
+Corellia | --placements | LEDGE TRAP | person Shipwright Tamsk | 1
+Corellia | --placements | TOTAL |  | 3
+Corellia | --quests | TOTAL |  | 0
+Corellia | --shuttleports | TOTAL |  | 0
+Corellia | --terminals | TOTAL |  | 0
+Corellia | people | TOTAL |  | 1
+# e.g. UNREACHABLE Menchi Lerann at -3443 3031 (Kor Vella): closest 1.9 m away at -3444.8 3031.8
+Corellia | people | UNREACHABLE | Menchi Lerann | 1
+Dantooine | --caves | TOTAL |  | 0
+Dantooine | --clone-bays | TOTAL |  | 0
+Dantooine | --indoor-camps | TOTAL |  | 0
+Dantooine | --kills | TOTAL |  | 0
+Dantooine | --objects | TOTAL |  | 0
+Dantooine | --placements | TOTAL |  | 0
+Dantooine | --quests | TOTAL |  | 0
+Dantooine | --shuttleports | TOTAL |  | 0
+Dantooine | --terminals | TOTAL |  | 0
+Dantooine | people | TOTAL |  | 1
+# e.g. UNREACHABLE Imperial Sympathizer at -4088 5966 (out in the country, 4898 m from Mining Outpost): shut in
+Dantooine | people | UNREACHABLE | Imperial Sympathizer | 1
+Dathomir | --caves | TOTAL |  | 0
+Dathomir | --clone-bays | TOTAL |  | 0
+Dathomir | --indoor-camps | TOTAL |  | 0
+Dathomir | --kills | TOTAL |  | 0
+Dathomir | --objects | TOTAL |  | 0
+Dathomir | --placements | TOTAL |  | 0
+Dathomir | --quests | TOTAL |  | 0
+Dathomir | --shuttleports | TOTAL |  | 0
+Dathomir | --terminals | TOTAL |  | 0
+Dathomir | people | TOTAL |  | 0
+Endor | --caves | TOTAL |  | 0
+Endor | --clone-bays | TOTAL |  | 0
+Endor | --indoor-camps | TOTAL |  | 0
+Endor | --kills | TOTAL |  | 0
+Endor | --objects | TOTAL |  | 0
+Endor | --placements | TOTAL |  | 0
+Endor | --quests | TOTAL |  | 0
+Endor | --shuttleports | TOTAL |  | 0
+Endor | --terminals | TOTAL |  | 0
+Endor | people | TOTAL |  | 2
+# e.g. UNREACHABLE King Terak at -4567 -2272 (out in the country, 4860 m from Gondula Ewok Fishing Village): shut in
+Endor | people | UNREACHABLE | King Terak | 1
+# e.g. UNREACHABLE Maygo at -4697 -2285 (out in the country, 4959 m from Gondula Ewok Fishing Village): shut in
+Endor | people | UNREACHABLE | Maygo | 1
+# e.g. ROOF OUT OF THE GROUND: 8 of 132 spots in 2 rooms, up to 22.5 m over it, e.g. lobby at 472 4792: its roof at 36.5, the ground at 14.0 (taken away)
+Lok | --caves | ROOF OUT OF THE GROUND | shared_nym_stronghold / # of # spots in # rooms, up to # m over it | 1
+Lok | --caves | TOTAL |  | 1
+Lok | --clone-bays | TOTAL |  | 0
+Lok | --indoor-camps | TOTAL |  | 0
+Lok | --kills | TOTAL |  | 0
+Lok | --objects | TOTAL |  | 0
+Lok | --placements | TOTAL |  | 0
+Lok | --quests | TOTAL |  | 0
+Lok | --shuttleports | TOTAL |  | 0
+Lok | --terminals | TOTAL |  | 0
+Lok | people | TOTAL |  | 0
+# e.g. ROOM NOT WALKED TO: dining (163 m2) at 4915 -1353 (floor 361.8)
+Naboo | --caves | ROOM NOT WALKED TO | shared_association_hall_civilian_naboo / dining (# m2) | 1
+Naboo | --caves | TOTAL |  | 1
+Naboo | --clone-bays | TOTAL |  | 0
+Naboo | --indoor-camps | TOTAL |  | 0
+Naboo | --kills | TOTAL |  | 0
+Naboo | --objects | TOTAL |  | 0
+# e.g. LEDGE TRAP: camp Crimson Vaighn at -4482 3732 (height -6.3): walked to from -4512 3732, no way back out
+Naboo | --placements | LEDGE TRAP | camp Crimson Vaighn | 1
+# e.g. LEDGE TRAP: camp Darkwalker Cave (west chamber) at 5156 -1979 (height 214.6): walked to from 5182 -1964, no way back out
+Naboo | --placements | LEDGE TRAP | camp Darkwalker Cave (west chamber) | 1
+# e.g. LEDGE TRAP: camp Mummer Bunker (anteroom) at -4522 3690 (height -1.0): walked to from -4552 3690, no way back out
+Naboo | --placements | LEDGE TRAP | camp Mummer Bunker (anteroom) | 1
+# e.g. LEDGE TRAP: camp Mummer Bunker (computer room) at -4522 3715 (height -5.0): walked to from -4552 3715, no way back out
+Naboo | --placements | LEDGE TRAP | camp Mummer Bunker (computer room) | 1
+# e.g. LEDGE TRAP: camp Mummer Bunker (power room) at -4505 3681 (height -1.0): walked to from -4535 3681, no way back out
+Naboo | --placements | LEDGE TRAP | camp Mummer Bunker (power room) | 1
+# e.g. LEDGE TRAP: camp Ultragungan Lair (basement) at -1880 -5604 (height -8.7): walked to from -1910 -5604, no way back out
+Naboo | --placements | LEDGE TRAP | camp Ultragungan Lair (basement) | 1
+# e.g. LEDGE TRAP: legacy_3_bring_terror step 4 (Biochemical Bomb) at -4522 3646 (height 11.0): walked to from -4552 3646, no way back out
+Naboo | --placements | LEDGE TRAP | legacy_3_bring_terror step 4 (Biochemical Bomb) | 7
+# e.g. LEDGE TRAP: legacy_3_tap_the_communication step 6 (Antenna Control Panel) at -4530 3647 (height 10.2): walked to from -4560 3647, no way back out
+Naboo | --placements | LEDGE TRAP | legacy_3_tap_the_communication step 6 (Antenna Control Panel) | 1
+# e.g. LEDGE TRAP: legacy_5_scattered_artifact step 1 (Piece of a Gungan Artifact) at -4523 3725 (height -5.5): walked to from -4553 3725, no way back out
+Naboo | --placements | LEDGE TRAP | legacy_5_scattered_artifact step 1 (Piece of a Gungan Artifact) | 1
+# e.g. LEDGE TRAP: person Darth Vader at 2387 -3888 (height 292.1): walked to from 2360 -3872, no way back out
+Naboo | --placements | LEDGE TRAP | person Darth Vader | 1
+# e.g. LEDGE TRAP: person Shipwright Brisa at 4911 -4775 (height 5.3): walked to from 4881 -4775, no way back out
+Naboo | --placements | LEDGE TRAP | person Shipwright Brisa | 1
+Naboo | --placements | TOTAL |  | 17
+Naboo | --quests | TOTAL |  | 0
+Naboo | --shuttleports | TOTAL |  | 0
+Naboo | --terminals | TOTAL |  | 0
+Naboo | people | TOTAL |  | 2
+# e.g. UNREACHABLE Kidnapped Noble at -1506 -1728 (out in the country, 4351 m from Lake Retreat): shut in
+Naboo | people | UNREACHABLE | Kidnapped Noble | 1
+# e.g. UNREACHABLE The Emperor at 2396 -3958 (out in the country, 2540 m from Moenia): shut in
+Naboo | people | UNREACHABLE | The Emperor | 1
+Rori | --caves | TOTAL |  | 0
+Rori | --clone-bays | TOTAL |  | 0
+Rori | --indoor-camps | TOTAL |  | 0
+Rori | --kills | TOTAL |  | 0
+Rori | --objects | TOTAL |  | 0
+Rori | --placements | TOTAL |  | 0
+Rori | --quests | TOTAL |  | 0
+Rori | --shuttleports | TOTAL |  | 0
+Rori | --terminals | TOTAL |  | 0
+Rori | people | TOTAL |  | 0
+Talus | --caves | TOTAL |  | 0
+Talus | --clone-bays | TOTAL |  | 0
+Talus | --indoor-camps | TOTAL |  | 0
+Talus | --kills | TOTAL |  | 0
+Talus | --objects | TOTAL |  | 0
+# e.g. LEDGE TRAP: camp Major Dare Nekor at -3499 -3261 (height -1.3): walked to from -3529 -3261, no way back out
+Talus | --placements | LEDGE TRAP | camp Major Dare Nekor | 1
+# e.g. LEDGE TRAP: camp Rebel Bunker (Talus) (the bottom) at -3499 -3271 (height -1.3): walked to from -3529 -3271, no way back out
+Talus | --placements | LEDGE TRAP | camp Rebel Bunker (Talus) (the bottom) | 1
+# e.g. LEDGE TRAP: camp Rebel Bunker (Talus) (the foyer) at -3498 -3286 (height -1.3): walked to from -3528 -3286, no way back out
+Talus | --placements | LEDGE TRAP | camp Rebel Bunker (Talus) (the foyer) | 1
+# e.g. LEDGE TRAP: imp_death_star_destruction step 3 (Information Server) at -3494 -3257 (height -1.3): walked to from -3524 -3257, no way back out
+Talus | --placements | LEDGE TRAP | imp_death_star_destruction step 3 (Information Server) | 1
+# e.g. LEDGE TRAP: person Imperial Operative at 4520 5236: walked to from 4493 5251, no way back out
+Talus | --placements | LEDGE TRAP | person Imperial Operative | 1
+Talus | --placements | TOTAL |  | 5
+Talus | --quests | TOTAL |  | 0
+Talus | --shuttleports | TOTAL |  | 0
+Talus | --terminals | TOTAL |  | 0
+Talus | people | TOTAL |  | 6
+# e.g. UNREACHABLE Entertainer Mission Terminal at 4235 5298 (Nashal): closest 5.4 m away at 4240.8 5296.8
+Talus | people | UNREACHABLE | Entertainer Mission Terminal | 1
+# e.g. UNREACHABLE Imperial Mission Terminal at -2283 2296 (Imperial Outpost): closest 2.8 m away at -2281.2 2298.2
+Talus | people | UNREACHABLE | Imperial Mission Terminal | 2
+# e.g. UNREACHABLE Mort at 684 -3048 (Dearic): closest 1.5 m away at 684.8 -3046.8
+Talus | people | UNREACHABLE | Mort | 1
+# e.g. UNREACHABLE Rebel Mission Terminal at 604 -2947 (Dearic): closest 3.4 m away at 600.2 -2946.8
+Talus | people | UNREACHABLE | Rebel Mission Terminal | 2
+# e.g. ROOM NOT WALKED TO: r21 (96 m2) at -3990 6237 (floor 59.3)
+Tatooine | --caves | ROOM NOT WALKED TO | shared_fort_tusken / r21 (# m2) | 1
+# e.g. ROOM NOT WALKED TO: r22 (62 m2) at -3982 6235 (floor 60.3)
+Tatooine | --caves | ROOM NOT WALKED TO | shared_fort_tusken / r22 (# m2) | 1
+# e.g. ROOM NOT WALKED TO: r23 (59 m2) at -4001 6235 (floor 60.3)
+Tatooine | --caves | ROOM NOT WALKED TO | shared_fort_tusken / r23 (# m2) | 1
+Tatooine | --caves | TOTAL |  | 3
+Tatooine | --clone-bays | TOTAL |  | 0
+Tatooine | --indoor-camps | TOTAL |  | 0
+Tatooine | --kills | TOTAL |  | 0
+Tatooine | --objects | TOTAL |  | 0
+# e.g. LEDGE TRAP: hot_hermit step 1 (Squill Skull) at 6 -150 (height 125.9): walked to from -24 -150, no way back out
+Tatooine | --placements | LEDGE TRAP | hot_hermit step 1 (Squill Skull) | 1
+# e.g. LEDGE TRAP: lair of cave_squill at 2 -146 (height 125.5): walked to from -28 -146, no way back out
+Tatooine | --placements | LEDGE TRAP | lair of cave_squill | 1
+# e.g. LEDGE TRAP: person Hermit at 10 -215 (height 87.3): walked to from -20 -215, no way back out
+Tatooine | --placements | LEDGE TRAP | person Hermit | 1
+Tatooine | --placements | TOTAL |  | 3
+Tatooine | --quests | TOTAL |  | 0
+Tatooine | --shuttleports | TOTAL |  | 0
+Tatooine | --terminals | TOTAL |  | 0
+Tatooine | people | TOTAL |  | 4
+# e.g. UNREACHABLE Rebel Mission Terminal at 131 -5353 (Anchorhead): closest 8.5 m away at 131.2 -5344.2
+Tatooine | people | UNREACHABLE | Rebel Mission Terminal | 2
+# e.g. UNREACHABLE Smuggler Captain Dorn Vecka at 3485 -4638 (Mos Eisley): closest 3.2 m away at 3482.8 -4640.2
+Tatooine | people | UNREACHABLE | Smuggler Captain Dorn Vecka | 1
+# e.g. UNREACHABLE Tusken Fanatic at 3424 -4840 (Mos Eisley): closest 2.4 m away at 3424.8 -4837.8
+Tatooine | people | UNREACHABLE | Tusken Fanatic | 1
+# e.g. ROOM NOT WALKED TO: r11 (595 m2) at 5032 5535 (floor 67.7)
+Yavin 4 | --caves | ROOM NOT WALKED TO | shared_temple_exar_kun / r11 (# m2) | 1
+# e.g. ROOM NOT WALKED TO: r12 (93 m2) at 5048 5512 (floor 67.7)
+Yavin 4 | --caves | ROOM NOT WALKED TO | shared_temple_exar_kun / r12 (# m2) | 1
+# e.g. ROOM NOT WALKED TO: r13 (93 m2) at 5048 5563 (floor 67.7)
+Yavin 4 | --caves | ROOM NOT WALKED TO | shared_temple_exar_kun / r13 (# m2) | 1
+# e.g. ROOM NOT WALKED TO: r14 (88 m2) at 5053 5545 (floor 67.2)
+Yavin 4 | --caves | ROOM NOT WALKED TO | shared_temple_exar_kun / r14 (# m2) | 1
+# e.g. ROOM NOT WALKED TO: r15 (88 m2) at 5053 5532 (floor 67.2)
+Yavin 4 | --caves | ROOM NOT WALKED TO | shared_temple_exar_kun / r15 (# m2) | 1
+Yavin 4 | --caves | TOTAL |  | 5
+Yavin 4 | --clone-bays | TOTAL |  | 0
+Yavin 4 | --indoor-camps | TOTAL |  | 0
+Yavin 4 | --kills | TOTAL |  | 0
+Yavin 4 | --objects | TOTAL |  | 0
+Yavin 4 | --placements | TOTAL |  | 0
+Yavin 4 | --quests | TOTAL |  | 0
+Yavin 4 | --shuttleports | TOTAL |  | 0
+Yavin 4 | --terminals | TOTAL |  | 0
+Yavin 4 | people | TOTAL |  | 0
+axkva_min | --indoor-camps | TOTAL |  | 0
+axkva_min | --objects | TOTAL |  | 0
+corvette_imperial | --caves | TOTAL |  | 0
+corvette_imperial | --indoor-camps | TOTAL |  | 0
+corvette_imperial | --objects | TOTAL |  | 0
+corvette_neutral | --caves | TOTAL |  | 0
+corvette_neutral | --indoor-camps | TOTAL |  | 0
+corvette_neutral | --objects | TOTAL |  | 0
+corvette_rebel | --caves | TOTAL |  | 0
+corvette_rebel | --indoor-camps | TOTAL |  | 0
+corvette_rebel | --objects | TOTAL |  | 0
+echo_base_imperial | --caves | TOTAL |  | 0
+echo_base_imperial | --indoor-camps | TOTAL |  | 0
+echo_base_imperial | --objects | TOTAL |  | 0
+echo_base_rebel | --caves | TOTAL |  | 0
+echo_base_rebel | --indoor-camps | TOTAL |  | 0
+echo_base_rebel | --objects | TOTAL |  | 0
+exar_kun | --indoor-camps | TOTAL |  | 0
+exar_kun | --objects | TOTAL |  | 0
+ig88 | --indoor-camps | TOTAL |  | 0
+ig88 | --objects | TOTAL |  | 0
+lsd | --caves | TOTAL |  | 0
+lsd | --indoor-camps | TOTAL |  | 0
+lsd | --objects | TOTAL |  | 0
+tusken_king | --indoor-camps | TOTAL |  | 0
+tusken_king | --objects | TOTAL |  | 0
