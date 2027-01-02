@@ -258,6 +258,8 @@ Pilot content: phase 1's table, about 16 patrons (seats in the alcoves, a few at
 
 *Third part done (2027-01-01).* A performer has a pool of colored light on the floor round them, and fights light the rooms too: see "Moving lights in rooms" and "A performer's pool of light" in docs/LIGHTING.md.
 
+*Dimmer (2027-01-01, admin report 401).* In game the main room was lit flat and bright: Galaxies' own even fill. The three cantinas are dim now, lit by the bar's lights under its canopy, the round lamps on the walls (each with a halo and a pool of light) and the alcoves' lamps and small wall lights; corners far from any of them are dark. The stage has a lamp over the band. Set in `game/cantinas/lighting.ini` (see "Dim rooms" in docs/LIGHTING.md); another building takes a section there.
+
 ## 5. Decisions for the owner
 
 | # | Question | Recommended default |

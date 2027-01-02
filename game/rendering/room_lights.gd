@@ -258,7 +258,9 @@ static func make_rig(bounds: AABB, lights: Array) -> Node3D:
 		var color := SwgBuilding.vec3(light["color"])
 		match str(light["kind"]):
 			"ambient":
-				ambient += color
+				# (A dim room's is brighter on people than on its walls: RoomMood.)
+				ambient += SwgBuilding.vec3(light[SwgBuilding.RoomMood.PEOPLE]) \
+						if light.has(SwgBuilding.RoomMood.PEOPLE) else color
 			"parallel":
 				parallels.append([SwgBuilding.vec3(light["direction"]), color])
 			"point":

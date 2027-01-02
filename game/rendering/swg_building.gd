@@ -8,6 +8,7 @@ const CELL_SHADER = preload("res://rendering/swg_cell.gdshader")
 const CELL_ALPHA_SHADER = preload("res://rendering/swg_cell_alpha.gdshader")
 const CELL_CUTOUT_SHADER = preload("res://rendering/swg_cell_cutout.gdshader")
 const ADD_SHADER = preload("res://rendering/swg_add.gdshader")
+const RoomMood = preload("res://rendering/room_mood.gd")
 # A room's second pass: what laser fire, lightsabers, explosions and
 # performers add to it (light_surface; only while one reaches it, RoomLights'
 # light_rooms: every room drawn twice cost about 1 ms a frame). By its first
@@ -22,7 +23,8 @@ const SURFACES := "swg_room_surfaces"    # meta: by room, its surfaces' material
 const FURNITURE := "swg_room_furniture"  # meta: by cell, its furniture's (on the building placed: SwgCity)
 const ROOM_CELLS := "swg_room_cells"     # meta: the cell each of ROOMS is
 const INTERIOR_LAYER := 1 << 7  # what rooms are drawn on: the sun, moon and street lamps don't light it (RoomLights.OUTDOOR_LIGHTS)
-const MAX_CELL_LIGHTS := 8  # per kind; matches the shader
+const MAX_CELL_LIGHTS := 8  # parallel lights; matches the shader
+const MAX_CELL_POINTS := RoomMood.MAX_POINTS  # point lights; matches the shader
 
 
 # Loads a building and its sidecar, lights its interior cells with their own
@@ -44,6 +46,7 @@ static func load_lit(path: String) -> Node3D:
 	var room_cells: Array[int] = []  # and the cell each of rooms is
 	var surfaces: Array = []  # and its surfaces' materials
 	var parts := cell_parts(building, cells)
+	RoomMood.apply(building, layout, parts, path)  # (a dim room's: cantinas/lighting.ini)
 	for i in cells.size():
 		var cell: Dictionary = cells[i]
 		var mesh := parts[i].get("mesh") as MeshInstance3D
@@ -963,7 +966,7 @@ static func apply_cell_lighting(mesh: MeshInstance3D, cell: Dictionary,
 					parallel_direction.append(vec3(light["direction"]))
 					parallel_color.append(color)
 			"point":
-				if point_position.size() < MAX_CELL_LIGHTS:
+				if point_position.size() < MAX_CELL_POINTS:
 					point_position.append(vec3(light["position"]))
 					point_color.append(color)
 					point_attenuation.append(vec3(light["attenuation"]))
@@ -971,9 +974,10 @@ static func apply_cell_lighting(mesh: MeshInstance3D, cell: Dictionary,
 	var point_count := point_position.size()
 	parallel_direction.resize(MAX_CELL_LIGHTS)
 	parallel_color.resize(MAX_CELL_LIGHTS)
-	point_position.resize(MAX_CELL_LIGHTS)
-	point_color.resize(MAX_CELL_LIGHTS)
-	point_attenuation.resize(MAX_CELL_LIGHTS)
+	point_position.resize(MAX_CELL_POINTS)
+	point_color.resize(MAX_CELL_POINTS)
+	point_attenuation.resize(MAX_CELL_POINTS)
+	var glows: Dictionary = cell.get(RoomMood.GLOW, {})  # (a dim room's glowing parts)
 
 	for surface in mesh.mesh.get_surface_count():
 		var active := mesh.get_active_material(surface)
@@ -1005,6 +1009,10 @@ static func apply_cell_lighting(mesh: MeshInstance3D, cell: Dictionary,
 		material.set_shader_parameter("point_color", point_color)
 		material.set_shader_parameter("point_attenuation", point_attenuation)
 		material.set_shader_parameter("to_building", Projection(to_building))
+		if original != null:
+			for part: String in glows:
+				if original.resource_name.contains(part):
+					material.set_shader_parameter("glow", float(glows[part]))
 		made.append(material)
 		mesh.set_surface_override_material(surface, material)
 	return made

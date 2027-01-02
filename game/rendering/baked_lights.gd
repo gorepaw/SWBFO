@@ -97,6 +97,7 @@ static func warm(camera: Camera3D) -> void:
 	_warmed = true
 	var shaders: Array = RoomLights.SwgBuilding.LIGHTS_SHADERS.values()
 	shaders.append(TERRAIN_LIGHTS)
+	shaders.append(RoomLights.SwgBuilding.RoomMood.HALO_SHADER)  # (a dim room's halos, at its door)
 	for cull: int in [BaseMaterial3D.CULL_BACK, BaseMaterial3D.CULL_DISABLED]:
 		for transparency: int in [BaseMaterial3D.TRANSPARENCY_DISABLED, BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR,
 				BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS]:

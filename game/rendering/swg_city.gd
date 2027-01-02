@@ -522,7 +522,9 @@ static func _light_furniture(node: Node3D, building: Node3D, building_file: Stri
 	if cell <= 0:
 		return
 	if not cells.has(building_file):
-		var layout: Variant = JSON.parse_string(FileAccess.get_file_as_string(building_file.get_basename() + ".json"))
+		# (As load_lit lit its rooms: a dim room's lights, RoomMood's.)
+		var layout: Variant = building.get_meta(SwgBuilding.LAYOUT) if building.has_meta(SwgBuilding.LAYOUT) \
+				else JSON.parse_string(FileAccess.get_file_as_string(building_file.get_basename() + ".json"))
 		cells[building_file] = layout["cells"] if layout is Dictionary else []
 	var list: Array = cells[building_file]
 	if cell >= list.size():

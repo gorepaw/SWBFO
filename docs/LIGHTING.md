@@ -181,6 +181,27 @@ doesn't respond to the sun at all.
   down on them, about 5 m across the floor each way, in the effects' colors.
   Performers together share it out, and a flourish pulses it. The rest of a
   cantina stays dim.
+- **Dim rooms** (`room_mood.gd`, `game/cantinas/lighting.ini`; admin report
+  401: "its really bright in here for a cantina"): Galaxies lit every room
+  with an ambient and three parallel lights that reach every wall alike, so
+  a cantina's far corners were as bright as its bar. A building named in
+  lighting.ini (Galaxies' three cantinas, which share one layout) has that
+  fill and ambient turned down, its own point lights made to end (a
+  quadratic falloff added), its glowing parts glow (the bar canopy's bulbs
+  and ceiling panels: the texture's alpha, as Galaxies' emissive shaders had
+  it, added past white), and each fitting found by its material (the round
+  lamps on the walls, the alcoves' red and blue lights) given a point light
+  before it and a halo (Galaxies' `light_blink_glow_add`, one MultiMesh a
+  building, `swg_fixture_halo.gdshader`). The bar's three lights are made
+  four times as bright and light the main room, the alcoves' and back
+  rooms' lamps are turned down a little, the stage gets a lamp over the
+  band, and the entrance stays lighter. It all goes into the
+  cells' own light lists before the rooms are lit, so the walls take it in
+  their shader (no Godot lights) and RoomLights lights the people by the
+  same list, with more ambient on them than on the walls (`people_ambient`)
+  so a face turned from the lamps isn't black. A cell's shader takes up to
+  16 point lights now. Other buildings are lit as Galaxies lit them. `SWBFO_ROOM_MOOD=0` turns it off
+  for comparison shots. `game/tests/room_mood_test.gd`.
 - **People in rooms** (`room_lights.gd`): anyone standing in a room (us,
   players, NPCs, creatures, and what they carry) is lit by that room's
   Galaxies lights, as its walls are, not by the sun and sky. Before this
