@@ -83,7 +83,7 @@ func _check_venues() -> void:
 				looks[file.get_basename()] = true
 	var objects := {}
 	var venues := CantinaLife.venues()
-	_check(venues.size() >= 45, "only %d venues" % venues.size())
+	_check(venues.size() >= 46, "only %d venues" % venues.size())
 	for venue: Dictionary in venues:
 		var ini: ConfigFile = venue["ini"]
 		var file: String = venue["file"]

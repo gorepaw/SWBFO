@@ -262,7 +262,7 @@ Pilot content: phase 1's table, about 16 patrons (seats in the alcoves, a few at
 
 ### The other venues
 
-*Done 2027-01-01 (the owner: "now bring the other cantinas to life too").* 45 venues have people, 660 in all, 5 to 20 each: the 17 cantinas, 23 hotels, both Lucky Despots and the 3 military messes. Jabba's Palace and player cities' cantinas don't yet.
+*Done 2027-01-01 (the owner: "now bring the other cantinas to life too").* 45 venues have people, 660 in all, 5 to 20 each: the 17 cantinas, 23 hotels, both Lucky Despots and the 3 military messes. (Jabba's Palace followed: below.) Player cities' cantinas don't yet.
 
 - A file a venue, its people chosen for its town (the table in section 3), with a barman and a band (the messes have neither), and lines of its own: about one every 13 to 22 seconds near you, in a chat bubble over whoever says it, never in the chat log. Groups talk in turns.
 - Places are named once a kind of building (`plans/`): cantina, hotel, mess. The hotels Galaxies furnished (Tatooine's three, Nym's) and the Despots use its own chairs and couches.
@@ -272,7 +272,15 @@ Pilot content: phase 1's table, about 16 patrons (seats in the alcoves, a few at
 - The cantinas' music plays in any venue with a band.
 - A Sabacc table in every one of the 45 that had none (39), all in the planet's pool as decided (decisions 1 and 9).
 
-Left: Jabba's court with Max Rebo's band and the robot bartender (both need new exports), player cities' cantinas, small quests.
+*Jabba's court and the robot bartender, done 2027-01-01 (the owner: "do: Jabba's Palace with Max Rebo's band, the robot bartender").*
+
+- The throne room (`game/cantinas/jabbas_palace.ini`): Max Rebo at his organ, Sy Snootles and Droopy McCool at the top of the steps, Oola on the grate, Greeata and a Twi'lek dancing, Salacious Crumb on the dais, two Gamorreans, hangers-on with lines, a drinks astromech and a B'omarr monk pacing behind the arches. 20 people.
+- Jabba lay on the floor before his dais: he's on it now, Bib Fortuna beside it (`game/hubs/wayfar.ini`).
+- Only the throne room is dim (docs/LIGHTING.md, "Dim rooms").
+- The robot bartender tends the bar in the hotels of Coronet, Nashal, Theed (east) and Bestine, and in Mos Entha's Lucky Despot. It sells nothing, like the other barmen.
+- `swgtool export-people` 10: a body whose skeleton has no clips of its own moves by the table its appearance names. Ephant Mon, the Gungans, IG-88, the Dark Troopers and the LE repair droids stood in their bind pose before. Probe droids and the bartender idle.
+
+Left: player cities' cantinas, small quests. Also in the archives, checked to draw and animate, and used nowhere: the Tonnika sisters, BoShek and Muftak (Mos Eisley's cantina), 4-LOM, the RA-7 protocol droid, Wald and Kitster Banai (Mos Espa), Talon Karrde, Maul's probe droid, an Arcona, the Wookiee Life Day elder.
 
 ## 5. Decisions for the owner
 

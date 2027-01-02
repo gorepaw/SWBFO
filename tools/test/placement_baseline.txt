@@ -166,7 +166,9 @@ Tatooine | --placements | TOTAL |  | 3
 Tatooine | --quests | TOTAL |  | 0
 Tatooine | --shuttleports | TOTAL |  | 0
 Tatooine | --terminals | TOTAL |  | 0
-Tatooine | people | TOTAL |  | 4
+Tatooine | people | TOTAL |  | 5
+# (On his dais, which nobody walks on; players talk to him from the floor 2 m before it.)
+Tatooine | people | UNREACHABLE | Jabba the Hutt | 1
 # e.g. UNREACHABLE Rebel Mission Terminal at 131 -5353 (Anchorhead): closest 8.5 m away at 131.2 -5344.2
 Tatooine | people | UNREACHABLE | Rebel Mission Terminal | 2
 # e.g. UNREACHABLE Smuggler Captain Dorn Vecka at 3485 -4638 (Mos Eisley): closest 3.2 m away at 3482.8 -4640.2

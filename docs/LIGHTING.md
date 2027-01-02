@@ -206,6 +206,8 @@ doesn't respond to the sun at all.
   lanterns on tables, the hotels' standing and bar lamps:
   `game/cantinas/plans/`) have their light here, as `[<section>.lamp*]` at the
   same places, and each Despot strip and mess ceiling panel is a fitting. `game/tests/room_mood_test.gd`.
+  Jabba's palace has one for its throne room alone (by `cells`; the rooms it
+  opens on are about half as bright as before).
 - **People in rooms** (`room_lights.gd`): anyone standing in a room (us,
   players, NPCs, creatures, and what they carry) is lit by that room's
   Galaxies lights, as its walls are, not by the sun and sky. Before this

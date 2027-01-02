@@ -251,11 +251,13 @@ std::vector<SnapshotNode> recruiters(const CityExport& city) {
 // a dewback: its own skeleton, whose name its clips are named by) walks,
 // stands breathing, and kneels for sit (else lies down: a bantha lies on its
 // side, which reads as dead). Throws std::runtime_error if it can't.
-// `bounds`, if given: its meshes' bounds in their bind pose.
+// `bounds`, if given: its meshes' bounds in their bind pose. With `emotes`, a
+// body of its own skeleton keeps that skeleton's emotes too, by their own
+// names (Max Rebo's emt_play_organ): a cantina's scenery plays them.
 std::string export_person(TreLibrary& library, ObjectTemplates& templates, const std::string& look,
                           const std::filesystem::path& people_dir, std::ostream& log,
                           CharacterBounds* bounds = nullptr,
-                          const HubClipProvider& extra_clips = {}) {
+                          const HubClipProvider& extra_clips = {}, bool emotes = false) {
     const SharedObjectTemplate& shared = templates.shared(look);
     if (!shared.appearance.ends_with(".sat")) {
         throw std::runtime_error("no skeletal appearance (" + shared.appearance + ")");
@@ -279,8 +281,40 @@ std::string export_person(TreLibrary& library, ObjectTemplates& templates, const
     const bool female = walks_as_woman(shared.appearance, shared.gender);
     const Skeleton skeleton = load_appearance_skeleton(library, shared.appearance);
     const SkeletalAppearance appearance = parse_skeletal_appearance(library.read(shared.appearance));
-    const std::string kind =
+    std::string kind =
         appearance.skeletons.empty() ? "all_b" : std::filesystem::path(appearance.skeletons[0].path).stem().string();
+    static std::vector<std::string> animations;  // every .ans in the archives, once
+    if (animations.empty()) {
+        for (const std::string& p : library.paths()) {
+            if (p.starts_with("appearance/animation/") && p.ends_with(".ans")) animations.push_back(p);
+        }
+        std::sort(animations.begin(), animations.end());
+    }
+    // A body of its own build whose skeleton has no clips of its own moves by
+    // the table its appearance names (its .lat): the people's (a Gamorrean,
+    // Droopy McCool, a Gungan: all_m.lat), a protocol droid's, a chevin's
+    // (Ephant Mon). Those fit its joints by name.
+    const std::vector<uint8_t> sat = library.read(shared.appearance);
+    const auto raw_has = [](std::span<const uint8_t> bytes, std::string_view text) {
+        return std::search(bytes.begin(), bytes.end(), text.begin(), text.end()) != bytes.end();
+    };
+    constexpr std::string_view lat_dir = "appearance/lat/";
+    std::vector<uint8_t> table;  // its .lat
+    if (const auto at = std::search(sat.begin(), sat.end(), lat_dir.begin(), lat_dir.end()); at != sat.end()) {
+        const std::string lat(at, std::find(at, sat.end(), uint8_t(0)));
+        if (lat.ends_with(".lat") && library.contains(lat)) table = library.read(lat);
+    }
+    const bool own_build = kind != "all_b";
+    const std::string own = "appearance/animation/" + kind + "_";
+    if (const auto first = std::lower_bound(animations.begin(), animations.end(), own);
+        first == animations.end() || !first->starts_with(own)) {
+        for (const char* other : {"all_b", "droid_2", "protocol_droid", "chevin"}) {
+            if (raw_has(table, std::format("appearance/animation/{}_", other))) {
+                kind = other;
+                break;
+            }
+        }
+    }
     const std::string clip_prefix = "appearance/animation/" + kind;
     const auto first_existing = [&](std::initializer_list<std::string> candidates) -> std::string {
         for (const std::string& p : candidates) {
@@ -299,13 +333,6 @@ std::string export_person(TreLibrary& library, ObjectTemplates& templates, const
         // Where a skeleton names its clips its own way (a droideka's
         // cbt_attack_ranged, a mouse droid's loc_move_fast), the first of its
         // clips with every one of `words` in its name after the prefix.
-        static std::vector<std::string> animations;  // every .ans in the archives, once
-        if (animations.empty()) {
-            for (const std::string& p : library.paths()) {
-                if (p.starts_with("appearance/animation/") && p.ends_with(".ans")) animations.push_back(p);
-            }
-            std::sort(animations.begin(), animations.end());
-        }
         const auto named = [&](std::initializer_list<std::string_view> words) -> std::string {
             const std::string start = clip_prefix + "_";
             for (auto it = std::lower_bound(animations.begin(), animations.end(), start);
@@ -330,23 +357,8 @@ std::string export_person(TreLibrary& library, ObjectTemplates& templates, const
         // on its feet (griffon.lat's kai-tok and perlek hover, while
         // griffon_ground.lat's stand). Its fall is its incapacitated clip,
         // which lies on the ground.
-        const auto raw_has = [](std::span<const uint8_t> bytes, std::string_view text) {
-            return std::search(bytes.begin(), bytes.end(), text.begin(), text.end()) != bytes.end();
-        };
-        bool flier = false;
-        {
-            const std::vector<uint8_t> sat = library.read(shared.appearance);
-            constexpr std::string_view lat_dir = "appearance/lat/";
-            const auto at = std::search(sat.begin(), sat.end(), lat_dir.begin(), lat_dir.end());
-            if (at != sat.end()) {
-                const std::string lat(at, std::find(at, sat.end(), uint8_t(0)));
-                if (lat.ends_with(".lat") && library.contains(lat)) {
-                    const std::vector<uint8_t> table = library.read(lat);
-                    flier = !raw_has(table, "stand_breathe") &&
-                            (raw_has(table, "_idl_hover.ans") || raw_has(table, "_loc_hover.ans"));
-                }
-            }
-        }
+        const bool flier = !table.empty() && !raw_has(table, "stand_breathe") &&
+                           (raw_has(table, "_idl_hover.ans") || raw_has(table, "_loc_hover.ans"));
         const auto hover = [&](std::initializer_list<std::string> candidates) {
             return flier ? first_existing(candidates) : std::string();
         };
@@ -356,7 +368,9 @@ std::string export_person(TreLibrary& library, ObjectTemplates& templates, const
             {"run", either(hover({clip_prefix + "_loc_fly_fast.ans", clip_prefix + "_loc_fly.ans"}),
                            either(first_existing({clip_prefix + "_loc_run.ans"}), named({"loc_move_fast"})))},
             {"idle", either(hover({clip_prefix + "_idl_hover.ans", clip_prefix + "_loc_hover.ans"}),
-                            either(first_existing({clip_prefix + "_idl_stand_breathe.ans"}), named({"idl_stand"})))},
+                            either(either(first_existing({clip_prefix + "_idl_stand_breathe.ans"}), named({"idl_stand"})),
+                                   // (A droid that floats: the bartender's idl_idle_hover, a probot's idl_normal.)
+                                   either(named({"idl_idle"}), named({"idl_normal"}))))},
             {"sit", first_existing({clip_prefix + "_idl_kneel_breathe.ans", clip_prefix + "_idl_lie_breathe.ans"})},
             {"attack", either(hover({clip_prefix + "_cbt_hover_attack_light.ans",
                                      clip_prefix + "_cbt_hover_attack_heavy.ans"}),
@@ -384,6 +398,11 @@ std::string export_person(TreLibrary& library, ObjectTemplates& templates, const
             {"ranged", either(hover({clip_prefix + "_cbt_hover_attack_ranged.ans"}),
                               first_existing({clip_prefix + "_cbt_attack_ranged.ans"}))},
         };
+        const std::string emt = clip_prefix + "_emt_";
+        for (auto it = std::lower_bound(animations.begin(), animations.end(), emt);
+             emotes && it != animations.end() && it->starts_with(emt); ++it) {
+            clips.emplace_back(std::filesystem::path(*it).stem().string().substr(kind.size() + 1), *it);
+        }
     }
     for (const auto& [name, path] : clips) {
         if (!path.empty() && library.contains(path)) {
@@ -391,9 +410,19 @@ std::string export_person(TreLibrary& library, ObjectTemplates& templates, const
         }
     }
     if (kind == "all_b" && extra_clips) {
-        auto extra = extra_clips(skeleton);
-        request.clips.insert(request.clips.end(), std::make_move_iterator(extra.begin()),
-                             std::make_move_iterator(extra.end()));
+        // (A Dark Trooper's skeleton lacks joints they need: it fights with
+        // Galaxies' clips alone.)
+        try {
+            auto extra = extra_clips(skeleton);
+            request.clips.insert(request.clips.end(), std::make_move_iterator(extra.begin()),
+                                 std::make_move_iterator(extra.end()));
+        } catch (const std::exception& error) {
+            if (own_build) {
+                log << std::format("  person {}: no Battlefront clips: {}\n", request.name, error.what());
+            } else {
+                throw;
+            }
+        }
     }
     std::ostringstream quiet;
     const CharacterBounds extent = export_character(library, request, people_dir, quiet);
@@ -442,6 +471,7 @@ void export_people(TreLibrary& library, const CityExport& city, const std::files
                    std::ostream& log, const HubClipProvider& bandit_clips = {}) {
     const core::Ini hub = core::Ini::load(city.hub);
     std::vector<std::pair<std::string, bool>> looks;
+    std::vector<std::string> scenery;  // the cantinas', who keep their emotes
     const auto add_look = [&](const std::string& tpl, bool is_bandit) {
         // (A Battlefront II character, "characters/<name>": drawn from its own
         // export, not Galaxies'. Bug report 116's clone quartermaster.)
@@ -565,7 +595,8 @@ void export_people(TreLibrary& library, const CityExport& city, const std::files
             for (const core::Ini::Section& section : layout.sections()) {
                 if (!section.name.starts_with("spot")) continue;
                 if (const auto look = section.get("look")) {
-                    add_look("object/mobile/shared_" + unquoted(*look) + ".iff", false);
+                    scenery.push_back("object/mobile/shared_" + unquoted(*look) + ".iff");
+                    add_look(scenery.back(), false);
                 }
             }
         }
@@ -590,7 +621,8 @@ void export_people(TreLibrary& library, const CityExport& city, const std::files
     for (const auto& [look, is_bandit] : looks) {
         try {
             export_person(library, templates, look, out_dir / "people", log, nullptr,
-                          is_bandit ? bandit_clips : HubClipProvider{});
+                          is_bandit ? bandit_clips : HubClipProvider{},
+                          std::find(scenery.begin(), scenery.end(), look) != scenery.end());
         } catch (const std::exception& error) {
             log << std::format("  person {}: {}\n", look, error.what());
         }

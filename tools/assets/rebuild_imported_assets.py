@@ -989,11 +989,15 @@ def run(steps, log_dir):
 # from any wall (bug report 395; swg::samples_near_holes).
 # swgtool export-species 11: <species>_social.gltf, Galaxies' drinking clips
 # (--social; the cantinas' patrons).
+# swgtool export-people 10: a body whose skeleton has no clips of its own moves
+# by the table its appearance names (a Gamorrean, a Gungan, IG-88, Ephant Mon
+# stood in their bind pose), floating droids idle, and the cantinas' scenery
+# keeps its skeleton's emotes (Max Rebo's emt_play_organ).
 EXPORT_VERSIONS = {"bf2tool": 3, "bf2tool export-weapon": 8, "bf2tool export-map": 7, "bf2tool export-vehicle": 17, "bf2tool export-effects": 9,
                    "bf2tool export-loadout": 8, "bf2tool export-character": 8, "bf2tool export-hud": 4,
                    "bf2tool export-loadscreens": 2, "bf2tool export-shell": 1, "bf2tool export-audio": 8, "swgtool": 1,
                    "swgtool export-city": 29, "swgtool export-ui-skin": 3, "swgtool bake-terrain": 2, "swgtool export-species": 11, "swgtool export-character": 6,
-                   "swgtool export-vehicles": 2, "swgtool export-structures": 8, "swgtool export-decor": 1, "swgtool export-people": 9,
+                   "swgtool export-vehicles": 2, "swgtool export-structures": 8, "swgtool export-decor": 1, "swgtool export-people": 10,
                    "swgtool export-effects": 2, "swgtool export-flora": 6, "swgtool export-ships": 4,
                    # (At the tools' own versions, which they had before: a
                    # bump to one command's re-runs only its steps.)

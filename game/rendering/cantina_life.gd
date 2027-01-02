@@ -36,7 +36,7 @@ const FURNITURE := "res://imported_assets/terrain/tatooine_city"  # what a plane
 const AMBIENCE := "res://imported_assets/audio/swg/amb_cantina_medium_lp.wav"
 const GROUP := &"cantina_life"       # these nodes
 const CAP := 20                      # people built, at most
-const BUILD_NEAR := 45.0             # m from the building the camera is before it's built
+const BUILD_NEAR := 45.0             # m from the building (or its `middle`) the camera is before it's built
 const FREE_FAR := 80.0               # m before it's freed again
 const TICK := 0.5                    # s between the timer's steps
 const AMBIENCE_DB := -12.0
@@ -76,6 +76,9 @@ const SITS: Array[StringName] = [&"root", &"lThigh", &"lShin", &"lAnkle", &"lToe
 		&"rAnkle", &"rToe", &"spine1", &"spine2", &"spine3"]
 const GLASS_MODEL := "edb_con_glass_s2_full"  # in a drinker's left hand
 const GLASS_GRIP := 0.09                      # m up the glass it's held
+# The people's hold_r, from the right wrist, as the sax loop turns it.
+const WRIST_HOLD := Transform3D(Quaternion(0.9871337, 0.0608438, 0.0557389, 0.1369609),
+		Vector3(-0.014557571, 0.092809536, -0.023874816))
 const CUP_MODEL := "edb_con_tato_cup_s1"      # on the table by the others (modeled at table height)
 const CUP_REACH := 0.55                       # m from a sitter toward the table
 
@@ -164,7 +167,7 @@ static func head(speaker: int) -> Variant:
 	var skeletons := body.find_children("*", "Skeleton3D", true, false)
 	if not skeletons.is_empty():
 		var skeleton := skeletons[0] as Skeleton3D
-		var bone := skeleton.find_bone("head")
+		var bone := maxi(skeleton.find_bone("Head"), skeleton.find_bone("head"))
 		if bone >= 0:
 			return skeleton.global_transform * skeleton.get_bone_global_pose(bone).origin + Vector3.UP * 0.45
 	return body.global_position + Vector3.UP * 1.9
@@ -218,7 +221,9 @@ func step(delta: float) -> void:
 	if camera == null or _building == null:
 		return
 	var eye := camera.global_position
-	var far := eye.distance_to(_building.global_position)
+	# (From its people: Jabba's are 45 m from the middle of his palace.)
+	var far := eye.distance_to(_building.global_transform
+			* ((_venue["ini"] as ConfigFile).get_value("cantina", "middle", Vector3.ZERO) as Vector3))
 	if _holder == null:
 		if _task >= 0:
 			if WorkerTasks.is_loaded(_task):
@@ -295,7 +300,9 @@ static func read_spots(venue: Dictionary) -> Array[Dictionary]:
 				"table": str(value.call("table", "")), "chair": bool(value.call("chair", true)),
 				"seat": float(value.call("seat", ini.get_value("cantina", "seat", SEAT_HIPS))),
 				"route": value.call("route", []), "pause": float(value.call("pause", 4.0)),
-				"says": value.call("says", []), "floor": floor_y}
+				"says": value.call("says", []), "floor": floor_y,
+				"clip": str(value.call("clip", "")), "idle": str(value.call("idle", "idle")),
+				"moves": value.call("moves", []), "colors": value.call("colors", {})}
 		if spot["at"] is Vector3:  # (a room whose floor isn't the layout's)
 			spot["floor"] = (spot["at"] as Vector3).y
 			spot["at"] = Vector2((spot["at"] as Vector3).x, (spot["at"] as Vector3).z)
@@ -313,7 +320,7 @@ static func read_spots(venue: Dictionary) -> Array[Dictionary]:
 			var chair := {"id": table + side, "role": "chair", "at": plan.get_value(table + side, "at"),
 					"face": plan.get_value(table + side, "face"), "group": "", "look": "", "drink": false,
 					"instrument": "", "table": table, "chair": true, "seat": SEAT_HIPS, "route": [],
-					"pause": 4.0, "says": [], "floor": floor_y}
+					"pause": 4.0, "says": [], "floor": floor_y, "clip": "", "idle": "idle", "moves": [], "colors": {}}
 			if chair["at"] is Vector3:
 				chair["floor"] = (chair["at"] as Vector3).y
 				chair["at"] = Vector2((chair["at"] as Vector3).x, (chair["at"] as Vector3).z)
@@ -390,6 +397,8 @@ static func _wanted_clips(spot: Dictionary) -> Dictionary:
 	var drinks: bool = spot["drink"]
 	if drinks:
 		out[clip_file(look, "_social")] = [HOLD, SIP]
+	if not (spot["moves"] as Array).is_empty() or spot["clip"] != "":
+		return out  # (its own skeleton's, in its own file)
 	if spot["role"] == "barman":
 		emotes = BARMAN.duplicate()
 	if spot["role"] == "play":
@@ -561,15 +570,18 @@ func _build() -> void:
 			continue
 		var body := (loaded["model"] as Node3D).duplicate() as Node3D
 		seed_value += 977
-		SwgColors.apply(body, loaded.get("colors", {}), seed_value)
+		var colors: Dictionary = loaded.get("colors", {})
+		if not (spot["colors"] as Dictionary).is_empty():  # (as PeopleLooks fixes them: Max Rebo's blue)
+			colors = colors.merged({"fixed": spot["colors"]}, true)
+		SwgColors.apply(body, colors, seed_value)
 		var player := body.find_child("AnimationPlayer", true, false) as AnimationPlayer
 		if player == null:
 			body.free()
 			continue
-		var base := "idle"
+		var base: String = spot["idle"]
 		var sip := ""
 		if spot["role"] == "sit":
-			base = "sit" if player.has_animation("sit") else "idle"
+			base = "sit" if player.has_animation("sit") else base
 			if player.has_animation(SEATED_HOLD):
 				base = SEATED_HOLD
 				sip = SEATED_SIP
@@ -582,10 +594,10 @@ func _build() -> void:
 			sip = SIP
 		if spot["role"] == "band":
 			var perform := str(Soldier.instrument_of(spot["instrument"])[1])
-			spot["play"] = str(Soldier.MUSIC_CLIPS.get(perform, Soldier.MUSIC))
+			spot["play"] = spot["clip"] if spot["clip"] != "" else str(Soldier.MUSIC_CLIPS.get(perform, Soldier.MUSIC))
 			if player.has_animation(spot["play"]):
 				player.get_animation(spot["play"]).loop_mode = Animation.LOOP_LINEAR
-		for name: String in [base, "idle"]:
+		for name: String in [base, spot["idle"]]:
 			if player.has_animation(name):
 				player.get_animation(name).loop_mode = Animation.LOOP_LINEAR
 		_place(body, spot_at, yaw)
@@ -660,12 +672,16 @@ static func _give_instrument(body: Node3D, id: String, model: Variant) -> Node3D
 		return null
 	var info := Soldier.instrument_of(id)
 	var parent: Node3D = body if bool(info[2]) else _hold(body, "hold_r")
+	var held := Transform3D.IDENTITY
+	if parent == null:  # (Droopy McCool's hand has no hold point: where the others' is)
+		parent = _hold(body, "rWrist")
+		held = WRIST_HOLD
 	if parent == null:
 		return null
 	var instrument := (model as Node3D).duplicate() as Node3D
 	parent.add_child(instrument)
 	if not bool(info[2]):
-		instrument.transform.basis = Soldier.HELD_TURNS.get(str(info[1]), Soldier.HELD_TURNS["sax"])
+		instrument.transform = held * Transform3D(Soldier.HELD_TURNS.get(str(info[1]), Soldier.HELD_TURNS["sax"]))
 	_no_shadow(instrument)
 	return instrument
 
@@ -813,7 +829,15 @@ func _act() -> void:
 			continue
 		var role: String = spot["role"]
 		if role == "band":
-			_rest(spot, spot["play"] if playing else "idle")
+			_rest(spot, spot["play"] if playing else spot["idle"])
+			continue
+		var own: Array = spot["moves"]
+		if not own.is_empty():  # (a droid's or a monkey-lizard's)
+			if _clock >= float(spot.get("move", 3.0 + float(i % 4))):
+				var nth := int(spot.get("turn", 0))
+				_gesture(spot, str(own[nth % own.size()]))
+				spot["turn"] = nth + 1
+				spot["move"] = _clock + 7.0 + float(nth % 3) * 3.0
 			continue
 		if role == "barman" or role == "play":
 			if _clock >= float(spot.get("move", 4.0 + float(i % 5))):

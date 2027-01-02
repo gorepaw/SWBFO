@@ -7,7 +7,8 @@ can't click them, and the server knows nothing of them. At most 20 people are
 built a venue. `plans/` names the places in each kind of building, and
 `lighting.ini` lights the rooms (docs/LIGHTING.md, "Dim rooms").
 
-Checks: `game/tests/cantina_life_test.gd` reads every venue.
+Checks: `game/tests/cantina_life_test.gd` reads every venue, and
+`game/tests/jabbas_court_test.gd` checks that each `clip`, `idle` and `moves` is in its person's export.
 
 ## A venue
 
@@ -27,6 +28,7 @@ Also in `[cantina]`, all optional:
 | `ambience` | The crowd's sound in dB (-12) |
 | `furnished` | `true`: Galaxies furnished this one, so the plan's `always` tables stay out |
 | `without` | The plan's lamps left out here |
+| `middle` | Where its crowd is, if the building's own middle is far off (Jabba's palace): it's built from 45 m of this |
 
 `[tables]` moves a table of the plan's or adds one; `[lamps]` adds lamps.
 
@@ -44,6 +46,9 @@ over it.
 | `drink`, `instrument`, `table` | Holds a glass; plays this item; sits at this table |
 | `chair` | `false`: sits on the building's own, `seat` high |
 | `route`, `pause` | A walker's turns after `at`, and its stop at each in seconds |
+| `clip`, `idle` | For a body with its own skeleton: what it plays in the band (Max Rebo's `emt_play_organ`), and what it does at rest |
+| `moves` | Its own gestures, in turn, now and then (`emt_laugh`, the robot bartender's `emt_special_1`) |
+| `colors` | Fixes some of its colors: `{"index_color_1": 52}`, a variable and a palette entry of its `.colors.json` |
 | `says` | Lines said alone, now and then, to a player near |
 
 `[talk*]`: `group` and its `lines`, said in turn by its people.
@@ -60,4 +65,5 @@ the model: its light is a `[<section>.lamp*]` at the same place in
 
 If no planet has the look exported, `swgtool export-people` has to make it.
 Both it and `tools/assets/rebuild_imported_assets.py` read
-the looks from these files.
+the looks from these files. A look here with its own skeleton also gets that
+skeleton's emotes (`emt_*`).
