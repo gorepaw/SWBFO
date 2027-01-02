@@ -20,16 +20,22 @@ const ACCENT := Color(1.0, 0.8, 0.35)
 # translucent dark grey, the "Press E" bar's, never black (bug report 255).
 const BAR_TRACK := Color(0.1, 0.1, 0.1, 0.8)
 const FIT_MARGIN := 8.0   # units kept clear at either side of a box as wide as the window (fit_width)
-# A gambling table placed while dock_left: 14 units from the left edge, then
-# 24 units clear before the chat docked at the right, which is at least 180
-# full-height units wide plus its 14 units' margin (game_session's dock_width).
+# A gambling table placed while dock_left: centered in the room left of the
+# chat docked at the right (bug report 402), with at least (DOCK_LEFT +
+# DOCK_GAP) / 2 units clear at either side. The docked chat is CHAT_LEAST to
+# CHAT_MOST full-height units wide (dock_chat_units) plus CHAT_MARGIN at its
+# right: at least DOCK_CHAT in all.
 const DOCK_LEFT := 14.0
 const DOCK_GAP := 24.0
-const DOCK_CHAT := 194.0
+const DOCK_TABLE := 820.0   # the widest gambling table, in units
+const CHAT_LEAST := 180.0
+const CHAT_MOST := 330.0    # (ChatPanel.WIDTH)
+const CHAT_MARGIN := 14.0
+const DOCK_CHAT := CHAT_LEAST + CHAT_MARGIN
 
 var art: RefCounted
 var u := 1.0              # pixels per unit (screen height / 600 x the UI Scale, or less where it doesn't fit: fit_width)
-var dock_left := false    # placed() boxes against the left edge (room for the chat at the right)
+var dock_left := false    # placed() boxes beside the chat docked at the right
 var _regions: Array = []  # [{rect, id}] painted this frame
 var _hover := ""
 var _pressed := ""        # held since a press (sliders drag)
@@ -295,14 +301,23 @@ func confirm_popup(area: Rect2, title: String, body: String, yes_label: String, 
 	return box
 
 
-# A box as centered() places it, or against the screen's left edge while
-# dock_left (a gambling table beside the chat, docked at the right).
+# How wide the chat docked beside a gambling table is in a `window` this
+# size, in full-height units: the room the widest table leaves, within
+# CHAT_LEAST and CHAT_MOST.
+static func dock_chat_units(window: Vector2) -> float:
+	var across: float = window.x / Bf2Art.unit(window.y)
+	return clampf(across - CHAT_MARGIN - DOCK_LEFT - DOCK_TABLE - DOCK_GAP, CHAT_LEAST, CHAT_MOST)
+
+
+# A box as centered() places it, or while dock_left (a gambling table beside
+# the chat) centered between the screen's left edge and the docked chat's.
 func placed(w: float, h: float, offset := Vector2.ZERO) -> Rect2:
 	var r := centered(w, h, offset)
 	if dock_left:
 		if _painting:
 			_fits.append(Vector2(DOCK_LEFT + w + DOCK_GAP, DOCK_CHAT))
-		r.position.x = DOCK_LEFT * u
+		var chat_left: float = size.x - (dock_chat_units(size) + CHAT_MARGIN) * Bf2Art.unit(size.y)
+		r.position.x = maxf(0.0, (chat_left - r.size.x) * 0.5)
 	return r
 
 

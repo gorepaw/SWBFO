@@ -9,8 +9,8 @@
 #    at 4:3 and 5:4).
 # 2. At 1920x1080 and 1600x900 nothing changes: a unit is still the window's
 #    height / 600.
-# 3. A gambling table docked at the left leaves the docked chat's room at the
-#    right.
+# 3. A gambling table beside the docked chat sits centered in the room left
+#    of it: the gap at its left is the gap to the chat's frame (bug report 402).
 # 4. The same at the UI Scale's least and most (50% and 125%, request 303) at
 #    1920x1080 and 1360x768: everything inside the window, no buttons on top of
 #    each other, and never under Bf2Art.MIN_UNIT_PX pixels a unit (legible).
@@ -20,12 +20,13 @@ extends SceneTree
 
 const Bf2Art = preload("res://ui/bf2_art.gd")
 const Settings = preload("res://ui/settings.gd")
+const ChatPanel = preload("res://ui/chat_panel.gd")
 const SIZES := [Vector2(1920, 1080), Vector2(1600, 900), Vector2(1366, 768), Vector2(1280, 720),
 		Vector2(1280, 1024), Vector2(1024, 768)]
 const UNCHANGED := [Vector2(1920, 1080), Vector2(1600, 900)]
 # [UI Scale, window] painted besides SIZES (at 100%).
 const SCALED := [[0.5, Vector2(1920, 1080)], [0.5, Vector2(1360, 768)], [1.25, Vector2(1920, 1080)],
-		[1.25, Vector2(1360, 768)]]
+		[1.25, Vector2(1360, 768)], [0.75, Vector2(1600, 900)], [0.75, Vector2(2560, 1080)]]
 const SCREENS := [
 	"ability_bar", "arcade_screen", "bank_screen", "bazaar_screen", "character_creator_screen", "chat_bubbles", "chat_panel",
 	"city_battle_hud", "confirm_screen", "container_screen", "datapad_screen", "group_hud", "hub_hud",
@@ -353,11 +354,28 @@ func _check(screen: Control, label: String, props: Dictionary) -> void:
 				if a.grow(-0.5).intersects(b.grow(-0.5)):
 					_failures.append("%s: buttons \"%s\" %s and \"%s\" %s overlap" % [where, buttons[i][0], a, buttons[j][0], b])
 		if screen.dock_left:
-			# The chat docks at the right, at least DOCK_CHAT full-height units wide.
-			var chat_x: float = s.x - screen.DOCK_CHAT * tall
+			var table := Rect2()
+			for r: Rect2 in frames:
+				if r.get_area() > table.get_area():
+					table = r
+			# The chat docked as game_session docks it, painted.
+			var chat := ChatPanel.new(_art)
+			root.add_child(chat)
+			chat.set_anchors_preset(Control.PRESET_TOP_LEFT)
+			chat.size = s
+			chat.docked = true
+			chat.dock_width = ChatPanel.dock_chat_units(s)
+			chat.queue_redraw()
+			await process_frame
+			await process_frame
+			var chat_x: float = chat.painted_frames[0].position.x
+			chat.queue_free()
 			for r: Rect2 in frames:
 				if r.end.x > chat_x + 0.5:
 					_failures.append("%s: a frame %s reaches under the docked chat (from x %.0f)" % [where, r, chat_x])
+			if absf(table.position.x - (chat_x - table.end.x)) > 2.0:
+				_failures.append("%s: %.1f px left of the table %s, %.1f px to the chat (from x %.0f)" % [where,
+						table.position.x, table, chat_x - table.end.x, chat_x])
 	Bf2Art.ui_factor = 1.0
 	screen.queue_free()
 	await process_frame

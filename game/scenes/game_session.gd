@@ -638,15 +638,15 @@ func step_frame(delta: float) -> void:
 		if _chat_bubbles != null:
 			_chat_bubbles.add(said)
 			_chat_bubbles.tick(delta, _camera, _bubble_anchors())
-		# Gambling: the table moves left and the chat docks, full height, at
-		# the right (as wide as the room left: the tables are 780-820 across).
+		# Gambling: the chat docks, full height, at the right (as wide as the
+		# room left: the tables are 780-820 across) and the table is centered
+		# in what's left of it.
 		var gambling := _hub_ui != null and _hub_ui.is_gambling_open()
 		if _hub_ui != null:
 			_hub_ui.set_gambling_docked(gambling)
 		_chat.docked = gambling
 		if gambling:
-			var unit := _chat.u if _chat.u > 0.0 else 1.0
-			_chat.dock_width = clampf(_chat.size.x / unit - 14.0 - 820.0 - 24.0, 180.0, ChatPanel.WIDTH)
+			_chat.dock_width = ChatPanel.dock_chat_units(_chat.size)
 	_empty_click_cd = maxf(0.0, _empty_click_cd - delta)
 	_fire_lockout = maxf(0.0, _fire_lockout - delta)
 	if _wait_fire_release and not Input.is_action_pressed("fire"):

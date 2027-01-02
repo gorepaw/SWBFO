@@ -17,7 +17,7 @@ const SHOWN_OPEN := 10      # and while typing
 const KEEP := 60            # lines kept
 const LINGER := 12.0        # s a line shows once said (not typing), then fades
 const FADE := 2.0
-const WIDTH := 330.0        # units across
+const WIDTH := CHAT_MOST    # units across
 const NAME_COLOR := Color(0.55, 0.85, 1.0)
 const SAY_COLOR := Color(1.0, 1.0, 1.0)
 const YELL_COLOR := Color(1.0, 0.66, 0.32)
@@ -187,7 +187,7 @@ func _paint() -> void:
 	var height := 16 * u + rows.size() * lh + input_h
 	if docked:
 		height = size.y - 28 * u
-	var box := Rect2(Vector2(size.x - width - 14 * u, size.y - height - 14 * u), Vector2(width, height))
+	var box := Rect2(Vector2(size.x - width - CHAT_MARGIN * u, size.y - height - 14 * u), Vector2(width, height))
 	_drawn = box
 	draw_rect(box.grow(-2 * u), ui(Color(0.02, 0.03, 0.05, 0.55 * box_alpha)))
 	frame(box, "border_3_pieces", Color(1, 1, 1, box_alpha))
