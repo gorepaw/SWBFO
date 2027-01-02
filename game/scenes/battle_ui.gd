@@ -116,6 +116,7 @@ var _part_anchor: Node3D    # where it stands
 var _part_tags: TeamTags    # whose holograms it's among: the match's, or in the world the hub's (bug report 79)
 var _shot_target := ""      # what you last hit (its candidate key), shown for SHOT_TARGET_TIME
 var _shot_time := 0.0
+var _aim_held_by: Array = []  # [vehicle, seat] the aim above was taken in ([] not alive)
 # The open world's tactical refill (status tactical_next: whole seconds to
 # the next charge): counted down here between the server's seconds
 # (tactical_countdown).
@@ -652,6 +653,24 @@ func _perk_lines(client: Object, delta: float) -> Array:
 	return out
 
 
+# Our death, respawn, getting into or out of a vehicle (or changing seats):
+# what the reticle was on and what we last hit are forgotten, so the target
+# readout never carries over (admin report 404: "that targeting ... persisted
+# through death and stuck"). `own` is get_presented's; {} not spawned.
+func _keep_target(own: Dictionary) -> void:
+	var alive := bool(own.get("alive", false)) and str(own.get("life", "alive")) == "alive"
+	var held: Array = [int(own.get("vehicle", -1)), int(own.get("seat", 0))] if alive else []
+	if held == _aim_held_by:
+		return
+	_aim_held_by = held
+	_aimed = {}
+	_shot_target = ""
+	_shot_time = 0.0
+	_gun_from = Vector3.INF
+	_flyer_depth = 0.0
+	_forget_part_tag()
+
+
 func note_fired(entity_id: int) -> void:
 	_fired[entity_id] = 0.0
 
@@ -1052,6 +1071,7 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 	_bf2_hud.locked_target = {}
 	_bf2_hud.map_player = {}
 	if not client.is_spawned():
+		_keep_target({})
 		_forget_part_tag()
 		_bf2_hud.queue_redraw()
 		return
@@ -1062,6 +1082,7 @@ func _update_bf2_hud(client: Object, weapons: Array, max_health: float, delta: f
 	_bf2_hud.perks = _perk_lines(client, delta) if alive else []
 	if not alive:
 		_note_reticle_death()
+	_keep_target(own)
 	if alive:
 		b["player1.weaponsEnable"] = true
 		b["player1.weapon1.reticule.position"] = true
