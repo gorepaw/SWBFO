@@ -57,7 +57,7 @@ The world snapshots place every themepark building already, at the wikis' coordi
 
 ### Content filed under `theme_park` that isn't a themepark
 
-These are smaller quest sets, but the client keeps them with the themeparks, and none are ported. They're [T10](#t10-the-smaller-sets-optional):
+These are smaller quest sets, but the client keeps them with the themeparks. They're [T10](#t10-the-smaller-sets-optional), since built; what Galaxies' other quest givers had is [T11](#t11-galaxies-own-quest-givers-and-the-last-set-pieces):
 
 - **Bestine**: the museum curator's four thefts (a Tusken robe, a chief miner's armor, a mineral scanner, a piece of the Hutts' first feast) and Om Aynat's four escorts (a supplier, an advocate, a chef, a Dune-Hearts client) *(TE: `theme_park_bestine/*`)*.
 - **Cries of Alderaan**: the Galactic Civil War story arc's acts 2 and 3, Rebel and Imperial, about Dr. Vacca's Dead Eye drug (decoders, a grav unit repair, a flora warehouse, a research facility to blow up) *(TE: `theme_park/alderaan/act2`, `act3`)*.
@@ -925,6 +925,36 @@ After the parks, by decision 4: Bestine's museum and Om Aynat, Hero of Tatooine,
   - `quest_test`, `hub_test`, `services_test` and `crafting_test` pass. crafting_test now names the bomb beside the traps among the neutral weapons nobody crafts.
   - The Tatooine and Rori servers start, warning only about people on other planets and Feinu's escort.
 - **Still to check in game:** the bomb's model in hand and its throw, and Feinu's walk into Wayfar.
+
+### T11: Galaxies' own quest givers and the last set pieces
+
+**Built 2027-01-01** (the owner: "is there other random set pieces like that dj for jabbas palace that we just havent implemented yet?", then "ok do all the rest"). What the archives hold that nothing in the game used. 36 quests. The lines, people, order and kinds of job are Galaxies' (`static_npc`, `conversation` and `quest` strings); the givers stand at SWGEmu's spots. Galaxies picked each job's place afresh, so those are ours.
+
+**T11a, Corellia's spies and smugglers** (levels 30-39, 27 quests):
+
+- **Sergeant Tarl and Captain Pellaeon** (Coronet's south civilian hall, `Park = pellaeon`): seven jobs. Pellaeon's need an Imperial in good standing.
+- **Irenez and Garm Bel Iblis** (Coronet's Capitol, `garm_bel_iblis`): three jobs for anyone, then seven for a Rebel in good standing.
+- **Corran Horn** (Doaba Guerfel's combat guild, `corran_horn`) and **Hal Horn** (by the steps of Tyrena's civilian hall, `hal_horn`): three each.
+- **Two moved off their Galaxies spots:** the first step of Coronet's north civilian hall and of Tyrena's is a hair over the 0.5 m a player walks up, so you'd have to jump it. Coronet's south hall has the same rooms and can be walked into.
+- **Zakarisz Ghent** (Doaba Guerfel's cantina, `talon_karrde`): four jobs for Talon Karrde, who sits in Mos Eisley's cantina.
+- Ten camps and some ambushes of their own; the camps are never a terminal mission's (`Missions = no`).
+
+**T11b, Tatooine** (9 quests):
+
+- **Bestine's election** (`bestine_election`, levels 12-18): Governor Tour Aryon, then Victor Visalis's campaign or Sean Trenwell's (`Excludes`): three pieces of evidence for a vote, dirt on the rival, and a last job. Victor's is the Tusken Executioner in Fort Tusken's lower hall. Sean's is the log of the Red-Sin Valon, whose wreck is the snapshot's own, south-east of Bestine, and had never been exported.
+- **The museum's showcase** (`bestine_museum`): the six artists in Mos Eisley, Mos Entha, Mos Espa and Wayfar. You keep a copy of the painting you pick.
+- **Life Day** (`life_day`, level 5): Kkatamk in Anchorhead sends you to four Wookiees in the Lake Retreat's courtyard. The orb or one of three paintings.
+- **Left out:** the election's monthly vote with a winner who changes the town, Sean's Hutt informant, Victor's stones, and Galaxies' weapon rewards. Life Day is all year, once a character.
+
+**T11c, people, beasts and wrecks** (scenery):
+
+- Chewbacca with Han Solo in Nym's cantina; 4-LOM and an RA-7 droid at Jabba's; an RA-7 in the Emperor's Retreat; the Jawa Traders' five droids, one of them Darth Maul's probe; a varactyl in Mos Espa; two tauntauns in the Rebels' Echo Base.
+- The Dim-U: a nun in Mos Entha, and an open-air chapel of seven and a bantha south of it.
+- In the cantinas ([CANTINAS.md](CANTINAS.md)): Talon Karrde, a Gotal and an Arcona in Mos Eisley's, a Nautolan in Kaadara's, and the nine murder mystery guests in Kaadara's hotel.
+- Wrecks, composed of Galaxies' debris in `themeparks/sites/`: a TIE fighter and the X-wing it fought (Tatooine, 4200 -2920 and 4417 -2795), an AT-AT (Lok, -1500 -2320) and droid fighters (Naboo, 1169 -1202).
+- **Already in the game:** the Geonosian bunker (the Bio-Lab, Yavin 4) and Luke Skywalker (the Rebel camp, Yavin 4). **Not here, by earlier decisions:** the Avatar Platform and the Myyydril Caverns (Kashyyyk), and the Force-sensitive village.
+
+**Files:** the `T11a`, `T11b` and `T11c` blocks of the towns' hub files and of `themeparks/quests`, `spawns` and `sites`; the quest items in the catalog; the decor in `items/placeables.ini`.
 
 ---
 

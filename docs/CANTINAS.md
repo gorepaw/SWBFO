@@ -292,7 +292,9 @@ Pilot content: phase 1's table, about 16 patrons (seats in the alcoves, a few at
 - Mos Eisley: Brea and Senni Tonnika talking by the bar, BoShek at it, and Muftak the Talz at a table, looking for Kabe.
 - Mos Espa: Kitster Banai at the bar. Wald was in the game already, a quest giver in Watto's shop drawn as an unnamed Rodian; he has his own body there now (`game/hubs/mos_espa.ini`, `people_looks.ini`), and Kitster sends you to him.
 
-Left: player cities' cantinas, small quests. Also in the archives, checked to draw and animate, and used nowhere: 4-LOM, the RA-7 protocol droid, Talon Karrde, Maul's probe droid, an Arcona, the Wookiee Life Day elder.
+*The rest of them, done 2027-01-01 (the owner: "ok do all the rest").* Talon Karrde, a Gotal and an Arcona are in Mos Eisley's, a Nautolan in Kaadara's. Kaadara's hotel has Galaxies' nine murder mystery guests, at a dinner party that has lost its host. 4-LOM, the RA-7 droids, Maul's probe droid and the Life Day Wookiees are the server's people, clickable ([THEMEPARKS.md](THEMEPARKS.md), T11).
+
+Left: player cities' cantinas, small quests.
 
 ## 5. Decisions for the owner
 

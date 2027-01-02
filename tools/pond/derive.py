@@ -264,7 +264,10 @@ PARKS = {"jabba": "Jabba's Palace", "nym": "Nym's Stronghold", "meatlump": "The 
          "coa_rebel": "The Cries of Alderaan (Rebel)", "coa_imperial": "The Cries of Alderaan (Imperial)",
          "bestine_museum": "The Bestine Museum", "om_aynat": "Om Aynat's collection", "warren": "The Warren",
          "krayt_skull_borvo": "The Krayt Skull (Borvo)", "krayt_skull_huff": "The Krayt Skull (Huff Darklighter)",
-         "racing": "Racing", "royal_kidnapping": "The Royal Kidnapping", "zicx": "The Zicx Bug Bomb"}
+         "racing": "Racing", "royal_kidnapping": "The Royal Kidnapping", "zicx": "The Zicx Bug Bomb",
+         "pellaeon": "Captain Pellaeon", "garm_bel_iblis": "Garm Bel Iblis", "corran_horn": "Corran Horn",
+         "hal_horn": "Hal Horn", "talon_karrde": "Talon Karrde", "bestine_election": "The Bestine Election",
+         "life_day": "Life Day"}
 # Dungeon quest files with no instance of their own (open-world dungeons, shared names).
 DUNGEON_FILES = {"corellian_corvette": "Corellian Corvette", "geonosian_lab": "Geonosian Bio-Lab",
                  "death_watch_bunker": "Death Watch Bunker", "echo_base": "The Battle of Echo Base"}
