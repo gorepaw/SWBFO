@@ -3034,7 +3034,7 @@ func _world_holograms() -> TeamTags:
 					# (A War Terminal's: the Republic's left half, the Empire's right.)
 					"war": "splice:%scom_icon_republic.gltf|%scom_icon_imperial.gltf" % [models, models],
 					"neutral": "hud/textures/hud_flag_icon.png", "quest": "gen:quest", "coins": "gen:coins",
-					"chest": "gen:chest", "star": "gen:star", "trainer": "gen:trainer", "trainer_perk": "gen:trainer_perk",
+					"chest": "gen:chest", "dice": "gen:dice", "star": "gen:star", "trainer": "gen:trainer", "trainer_perk": "gen:trainer_perk",
 					"cross": "gen:cross", "clone": "gen:clone",
 					"wrench": "gen:wrench", "shuttle": "gen:shuttle", "fighter": "gen:fighter", "news": "gen:news"}})
 			if tags.available():
@@ -3165,12 +3165,13 @@ func _place_holograms(client: Object) -> void:
 		if kind == "travel_offworld" or (v["position"] as Vector3).distance_squared_to(eye) > far:
 			continue  # another planet's starport (Stage 13), or too far to see
 		if not is_shop(kind):
-			# A service point: a star (gambling, data_terminal; a trainer's smaller and sharper, with a
+			# A service point: chance cubes (gambling: slots, roulette, Sabacc, the arcade), a star
+			# (data_terminal; a trainer's smaller and sharper, with a
 			# chevron over it while they've a perk you could learn), a holoprojector (newsnet), coins (the
 			# bank, bazaar), a shuttle (travel), a cross (clinics) or a ringed one, larger (cloning), in the
 			# terminals' blue.
 			var symbol: String = {"trainer": "trainer", "bank": "coins", "bazaar": "coins", "newsnet": "news",
-					"gambling": "star", "data_terminal": "star", "travel": "shuttle", "starport": "shuttle",
+					"gambling": "dice", "data_terminal": "star", "travel": "shuttle", "starport": "shuttle",
 					"camp_travel": "shuttle", "cloning": "clone"}.get(kind, "cross")
 			if kind == "trainer" and _perk_waiting(client, str(v.get("detail", "")), mine):
 				symbol = "trainer_perk"

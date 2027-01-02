@@ -1,7 +1,7 @@
 # The flat symbols floating over the world's places, for the ones Battlefront
 # has no picture of: an exclamation mark (a quest giver), a stack of coins
-# (somewhere to sell, the bank), a chest (a shop), a star (gambling, a data
-# terminal), a trainer's own smaller, sharper star (with a long chevron
+# (somewhere to sell, the bank), a chest (a shop), chance cubes (gambling and
+# the arcade), a star (a data terminal), a trainer's own smaller, sharper star (with a long chevron
 # pointing up over it while they've a perk you could learn), a cross (a clinic), a ringed cross (a cloning facility), a wrench (crafting:
 # Battlefront's own, hud_active_repair_icon, is too small to stay sharp), a
 # shuttle (travel), a starfighter (a space battle terminal) and a holoprojector
@@ -14,7 +14,7 @@
 extends RefCounted
 
 const SIZE := 96
-const NAMES := ["quest", "coins", "chest", "star", "trainer", "trainer_perk", "cross", "clone", "wrench", "shuttle",
+const NAMES := ["quest", "coins", "chest", "dice", "star", "trainer", "trainer_perk", "cross", "clone", "wrench", "shuttle",
 		"fighter", "news"]
 const BODY := 0.32      # how solid a symbol's inside is (its outline is 1.0)
 const STROKE := 4.5     # outline width, pixels
@@ -38,6 +38,8 @@ static func texture(name: String) -> Texture2D:
 			_coins(image)
 		"chest":
 			_chest(image)
+		"dice":
+			_dice(image)
 		"star":
 			_star(image)
 		"trainer":
@@ -83,6 +85,19 @@ static func _segment(p: Vector2, a: Vector2, b: Vector2) -> float:
 	var ab := b - a
 	var t := clampf((p - a).dot(ab) / maxf(ab.length_squared(), 0.0001), 0.0, 1.0)
 	return p.distance_to(a + ab * t)
+
+
+# A closed polygon: the nearest edge's distance, negative inside (even-odd).
+static func _polygon(p: Vector2, points: PackedVector2Array) -> float:
+	var d := INF
+	var inside := false
+	for i in points.size():
+		var a := points[i]
+		var b := points[(i + 1) % points.size()]
+		d = minf(d, _segment(p, a, b))
+		if (a.y > p.y) != (b.y > p.y) and p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x:
+			inside = not inside
+	return -d if inside else d
 
 
 # Paints a shape over what's there: its body (`BODY` opaque; an `inside` of 1
@@ -269,6 +284,36 @@ static func _news(image: Image) -> void:
 			var q := p - emitter
 			var off_up := absf(atan2(q.x, -q.y)) - 0.8  # radians past the arc's ends
 			return maxf(absf(q.length() - r) - 3.2, off_up * q.length()), false, 1.0)
+
+
+# Chance cubes (the owner's pick, 2027-01-01, over a Sabacc fan and a credit
+# chip, for "a new overhead symbol for the games. the flower is lame"): two
+# dice seen corner-on, the smaller behind, each face's pips solid.
+static func _dice(image: Image) -> void:
+	_die(image, Vector2(62, 36), 27.0, [Vector2.ZERO], [Vector2(-0.6, -0.6), Vector2(0.6, 0.6)],
+			[Vector2(-0.7, -0.5), Vector2.ZERO, Vector2(0.7, 0.5)])
+	_die(image, Vector2(36, 60), 30.0, [Vector2(-0.9, 0), Vector2(0.9, 0), Vector2(0, -0.5), Vector2(0, 0.5)],
+			[Vector2.ZERO], [Vector2(-0.7, -0.5), Vector2(0.7, 0.5)])
+
+
+# One die: a hexagon (its outline), the three edges meeting at its near
+# corner, and each face's pips (offsets from the face's middle, in fifths of
+# the radius).
+static func _die(image: Image, center: Vector2, r: float, top: Array, left: Array, right: Array) -> void:
+	var v := PackedVector2Array()
+	for k in 6:
+		var t := deg_to_rad(90.0 + 60.0 * k)
+		v.append(center + Vector2(cos(t), -sin(t)) * r)
+	_paint(image, func(p: Vector2) -> float: return _polygon(p, v))
+	for corner: int in [3, 1, 5]:
+		_line(image, center, v[corner], 3.2)
+	var faces := [[(v[0] + v[1] + v[5] + center) / 4.0, top], [(v[1] + v[2] + v[3] + center) / 4.0, left],
+			[(v[3] + v[4] + v[5] + center) / 4.0, right]]
+	for face: Array in faces:
+		var middle: Vector2 = face[0]
+		for offset: Vector2 in face[1]:
+			var at := middle + offset * r * 0.2
+			_paint(image, func(p: Vector2) -> float: return _circle(p, at, r * 0.085), false, 1.0)
 
 
 static func _chest(image: Image) -> void:
